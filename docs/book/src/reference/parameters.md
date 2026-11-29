@@ -22,6 +22,9 @@ the board stores them across resets, by name (see
 | `RATE_Y_I` | float | 0.1 | 0 .. 1 | - | no | Yaw rate I (PX4 MC_YAWRATE_I; PX4's default) |
 | `GYRO_LPF_HZ` | float | 40 | 10 .. 200 | Hz | yes | Main gyro low-pass cutoff from the next boot (second order). The rate loop's P and D act on the filtered gyro. Lower is smoother and slower (PX4 IMU_GYRO_CUTOFF and its default); small, stiff frames fly higher |
 | `GYRO_DLPF_HZ` | float | 20 | 10 .. 200 | Hz | yes | Low-pass cutoff on the rate loop's D term (the derivative of the filtered gyro), from the next boot (PX4 IMU_DGYRO_CUTOFF and its default). Lower is quieter motors and less phase margin; PX4's Crazyflie airframe flies 70 |
+| `GYRO_RPM_EN` | int32 | 0 | 0 .. 1 | - | yes | RPM notch on the gyro: 0 (default) off; 1 notches that follow each motor's speed, which needs bidirectional DShot (MOT_BIDIR 1) and MOT_POLES right. A motor without a fresh reply is not notched (PX4 IMU_GYRO_DNF_EN bit 0) |
+| `GYRO_RPM_HMC` | int32 | 3 | 1 .. 3 | - | yes | RPM notch: harmonics notched per motor, the rotor frequency and its multiples (PX4 IMU_GYRO_DNF_HMC and its default; ours stops at 3) |
+| `GYRO_RPM_MIN` | float | 25 | 10 .. 200 | Hz | no | RPM notch: lowest notch frequency; a harmonic below it (a stopped or idling motor) is not notched (PX4 IMU_GYRO_DNF_MIN and its default) |
 
 ## Manual (rate) mode
 
@@ -112,7 +115,9 @@ the board stores them across resets, by name (see
 | `RC_MAP_PITCH` | int32 | 2 | 1 .. 16 | - | yes | Receiver channel of the pitch stick |
 | `RC_MAP_THR` | int32 | 3 | 1 .. 16 | - | yes | Receiver channel of the throttle stick |
 | `RC_MAP_YAW` | int32 | 4 | 1 .. 16 | - | yes | Receiver channel of the yaw stick |
-| `RC_ARM_CH` | int32 | 5 | 0 .. 16 | - | yes | Arm switch channel (0: none): arms on low-to-high with throttle low, disarms when low on the ground or at low throttle |
+| `RC_ARM_CH` | int32 | 5 | 0 .. 16 | - | yes | Arm switch channel (0: none): arms on entering its band (RC_ARM_LO..RC_ARM_HI) with throttle low, disarms out of it on the ground or at low throttle |
+| `RC_ARM_LO` | int32 | 1700 | 900 .. 2100 | - | yes | Arm switch on from this pulse (us, inclusive); on while RC_ARM_LO <= pulse < RC_ARM_HI. LO >= HI refuses arming |
+| `RC_ARM_HI` | int32 | 2100 | 900 .. 2100 | - | yes | Arm switch on below this pulse (us, exclusive); 2100 also takes every pulse at and above 2100 |
 | `RC_MODE_CH` | int32 | 6 | 0 .. 16 | - | no | Mode switch channel (0: none); six positions, RC_MODE1..6 |
 | `RC_MODE1` | int32 | 2 | 1 .. 7 | - | no | Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
 | `RC_MODE2` | int32 | 2 | 1 .. 7 | - | no | Flight mode at mode switch position 2: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |

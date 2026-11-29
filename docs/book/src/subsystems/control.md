@@ -174,8 +174,42 @@ noise into the motors (they run hot), too low costs phase and the vehicle
 wobbles: the simulated 5-inch on PX4's base gains is in a roll limit cycle
 at 60 Hz, diverges at 40, and is clean at 80 or at half the gains. The
 right value for an airframe comes from its gyro spectrum
-(`logdec --gyro-spectrum`). The dynamic notch and the RPM filter of
-ADR-0021 are not implemented yet.
+(`logdec --gyro-spectrum`). The dynamic notch of ADR-0021 (stage 2) is
+not implemented yet.
+
+**RPM notch (ADR-0021 stage 3, DL359).** With bidirectional DShot
+(`MOT_BIDIR` 1) every ESC reports its motor's speed, and
+`core_control::rpm_notch` puts a narrow notch on the gyro at each motor's
+rotation frequency and its multiples, after the low-pass: rotor frequency
+`f = eRPM / (MOT_POLES / 2) / 60` Hz, harmonic `h` notched at `h · f`,
+15 Hz wide (PX4's `IMU_GYRO_DNF_BW` default, a constant here). Three
+parameters, all PX4's ESC-RPM dynamic notch by behaviour and defaults:
+
+| Parameter | Default | PX4 | Meaning |
+|---|---|---|---|
+| `GYRO_RPM_EN` | 0 | `IMU_GYRO_DNF_EN` bit 0 | 1: the notches run (disarmed only) |
+| `GYRO_RPM_HMC` | 3 | `IMU_GYRO_DNF_HMC` (3, up to 7) | harmonics per motor, 1..3 (disarmed only) |
+| `GYRO_RPM_MIN` | 25 Hz | `IMU_GYRO_DNF_MIN` (25) | a harmonic below it is not notched |
+
+A notch is bypassed, and the gyro passes it unchanged, when the bank is
+off, when its motor has not answered for 100 ms (PX4 keeps the last
+speed 3 s; a notch at a speed the motor no longer turns at only adds
+lag), when its frequency is below `GYRO_RPM_MIN` (a stopped or idling
+motor; PX4 instead holds the notch at the minimum) or above 0.45 of the
+loop rate (near Nyquist). A motor without a reply keeps only its own
+notches out. A notch that comes back in starts from its input, so it
+does not kick the gyro, and a NaN through the bank settles every notch
+and passes the input. `MOT_POLES` must be right: a wrong pole count puts
+every notch at the wrong frequency.
+
+Cost on the F405 (release build, the control interrupt): an active notch
+is about 90 instructions per step for the three axes, a bypassed one
+nothing once its motor row is past the last active one; following one
+motor's new reply (one `sincosf`, three coefficient sets, one division
+each) about 200. Four motors at three harmonics are 12 notches, roughly
+1 900 instructions, about 1.5 % of the 1 ms step at 168 MHz; eight
+motors double it. The bank is fixed at 8 motors × 3 harmonics (no
+allocation, 1.6 kB of state); off (the default) it costs a few tests.
 
 ### Hover thrust: learned in flight (ADR-0030, ADR-0022)
 

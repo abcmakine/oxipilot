@@ -728,7 +728,7 @@ fn the_arm_switch_arms_on_a_rising_edge_and_must_be_cycled_when_high_at_start() 
     // Low again on the ground disarms.
     let _ = rc_step(&mut a, 504, rc8(1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
-    // Between the thresholds nothing changes.
+    // Out of the band (1500 is low) while disarmed: nothing changes.
     let _ = rc_step(&mut a, 505, rc8(1000, 1500, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
 }
@@ -762,6 +762,132 @@ fn a_bumped_arm_switch_does_not_cut_the_motors_in_flight() {
     // Throttle to the bottom: now it disarms.
     let _ = rc_step(&mut a, 503, rc8(1000, 1000, 1000));
     assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+/// A still SITL autopilot with the arm switch's band set and the switch
+/// read low once (at 1000 us, or at `low_us`), so the next frame in the
+/// band is a rising edge.
+fn arm_banded(lo: i32, hi: i32, low_us: u16) -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    for (name, v) in [("RC_ARM_LO", lo), ("RC_ARM_HI", hi)] {
+        a.params
+            .set(&ParamId::from_name(name), ParamValue::I32(v), false)
+            .unwrap();
+    }
+    let _ = rc_step(&mut a, 500, rc8(1000, low_us, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    a
+}
+
+/// The arm switch's reading with channel 5 at `us` and a fresh frame.
+fn arm_band_at(a: &mut Autopilot, us: u16) -> Option<bool> {
+    a.rc = Some(rc8(1000, us, 1000));
+    a.rc_fresh = true;
+    let rc = a.params.rc;
+    a.band_switch(rc.arm_ch, rc.arm_lo_us, rc.arm_hi_us)
+}
+
+#[test]
+fn the_default_arm_band_starts_at_1700_us_without_hysteresis() {
+    assert_eq!(Params::DEFAULT.rc.arm_lo_us, 1700);
+    assert_eq!(Params::DEFAULT.rc.arm_hi_us, 2100);
+    let mut a = arm_banded(1700, 2100, 1000);
+    for (us, on) in [(1000, false), (1500, false), (1699, false), (1700, true)] {
+        assert_eq!(arm_band_at(&mut a, us), Some(on), "{us} us");
+    }
+    // 1699 is low: no arming; 1700 is the band's first pulse: arms.
+    let mut a = arm_banded(1700, 2100, 1000);
+    let _ = rc_step(&mut a, 501, rc8(1000, 1699, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    let _ = rc_step(&mut a, 502, rc8(1000, 1700, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // The old 1300..1700 dead zone is gone: 1500 on the ground disarms.
+    let _ = rc_step(&mut a, 503, rc8(1000, 1500, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn a_middle_arm_band_arms_in_the_centre_and_disarms_above_it() {
+    let mut a = arm_banded(1300, 1700, 1000);
+    for (us, on) in [
+        (1299, false),
+        (1300, true),
+        (1699, true),
+        (1700, false),
+        (2000, false),
+    ] {
+        assert_eq!(arm_band_at(&mut a, us), Some(on), "{us} us");
+    }
+    let mut a = arm_banded(1300, 1700, 1000);
+    let _ = rc_step(&mut a, 501, rc8(1000, 1500, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // Past the band (HI is exclusive) is out of it: disarms on the ground.
+    let _ = rc_step(&mut a, 502, rc8(1000, 1700, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn the_top_arm_band_takes_every_pulse_at_and_above_2100_us() {
+    let mut a = arm_banded(1700, 2100, 1000);
+    for us in [2099, 2100, 2150, 2500] {
+        assert_eq!(arm_band_at(&mut a, us), Some(true), "{us} us");
+    }
+    let mut a = arm_banded(1700, 2100, 1000);
+    let _ = rc_step(&mut a, 501, rc8(1000, 2150, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // A band ending below the top is exclusive there.
+    let mut a = arm_banded(1700, 2075, 1000);
+    assert_eq!(arm_band_at(&mut a, 2074), Some(true));
+    assert_eq!(arm_band_at(&mut a, 2075), Some(false));
+    assert_eq!(arm_band_at(&mut a, 2200), Some(false));
+}
+
+#[test]
+fn an_inverted_arm_band_arms_with_the_switch_low() {
+    // Band 900..1300: the switch's low end is "armed"; 2000 reads low.
+    let mut a = arm_banded(900, 1300, 2000);
+    let _ = rc_step(&mut a, 501, rc8(1000, 1000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    let _ = rc_step(&mut a, 502, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+}
+
+#[test]
+fn an_empty_arm_band_refuses_arming_from_the_switch_and_the_ground_station() {
+    let (a, o) = gcs_arm(Config::sitl(), |a| {
+        for (name, v) in [("RC_ARM_LO", 2000), ("RC_ARM_HI", 1500)] {
+            a.params
+                .set(&ParamId::from_name(name), ParamValue::I32(v), false)
+                .unwrap();
+        }
+    });
+    assert!(refused(&o, RejectReason::RcChannels), "{:?}", o.events);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    // The switch itself is never on: no pulse arms.
+    let mut a = arm_banded(1800, 1800, 1000);
+    for (k, us) in [(501, 1800), (502, 1000), (503, 2100)] {
+        assert_eq!(arm_band_at(&mut a, us), Some(false), "{us} us");
+        let _ = rc_step(&mut a, k, rc8(1000, us, 1000));
+        assert_eq!(a.mode(), FlightMode::Disarmed, "{us} us");
+    }
+}
+
+#[test]
+fn without_fresh_rc_the_arm_switch_neither_arms_nor_reads() {
+    let mut a = arm_banded(1700, 2100, 1000);
+    assert_eq!(arm_band_at(&mut a, 2000), Some(true));
+    // A stale frame (older than RC_TIMEOUT_T) is no switch position.
+    a.rc_fresh = false;
+    let rc = a.params.rc;
+    assert_eq!(a.band_switch(rc.arm_ch, rc.arm_lo_us, rc.arm_hi_us), None);
+    // The receiver's failsafe flag with the switch in the band: no arming.
+    let mut a = arm_banded(1700, 2100, 1000);
+    let mut r = rc8(1000, 2000, 1000);
+    r.link.failsafe = true;
+    let o = rc_step(&mut a, 501, r);
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(!events(&o).any(|e| matches!(e, Event::ArmRejected { .. })));
 }
 
 #[test]
@@ -1862,6 +1988,33 @@ fn unidirectional_dshot_needs_no_esc_reply_to_arm() {
     let _ = rpm_step(&mut a, 500, rc8(1000, 1000, 1000), None);
     let _ = rpm_step(&mut a, 501, rc8(1000, 2000, 1000), None);
     assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
+#[test]
+fn the_gyro_rpm_notch_follows_the_escs_only_when_enabled() {
+    // 1000 us per electrical revolution, 14 poles: 143 Hz rotor, three
+    // harmonics on 4 motors (the third, 429 Hz, under 0.45 · 1 kHz).
+    let spinning = [1000_u16; 4];
+    // GYRO_RPM_EN 0 (default): replies leave the gyro alone.
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 10, 0.0);
+    let _ = rpm_step(&mut a, 10, rc8(1000, 1000, 1000), Some(&spinning));
+    assert_eq!(a.att_ctrl.rpm_notch().active(), 0);
+    // Enabled: every notch runs, and goes out once the replies stop.
+    let mut c = Config::sitl();
+    let _ = c.params.set(
+        &core_types::ParamId::from_name("GYRO_RPM_EN"),
+        core_types::ParamValue::I32(1),
+        false,
+    );
+    let mut a = Autopilot::new(c);
+    let _ = run_still(&mut a, 0, 10, 0.0);
+    let _ = rpm_step(&mut a, 10, rc8(1000, 1000, 1000), Some(&spinning));
+    assert_eq!(a.att_ctrl.rpm_notch().active(), 12);
+    for k in 11..=200 {
+        let _ = rpm_step(&mut a, k, rc8(1000, 1000, 1000), None);
+    }
+    assert_eq!(a.att_ctrl.rpm_notch().active(), 0);
 }
 
 /// An RC step with the platform's control loop overloaded (or not).

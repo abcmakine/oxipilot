@@ -414,4 +414,6 @@ marked "not used" was not used on `main` when the log was split
 | DL355 | 2026-11-29 | Owner | crash protection: runaway take-off guard always on, `CRASH_AIR` (tilt cut-off, default 0: off, a change) and `CRASH_GND` (no take-off, impact, upside down; default 0) ... |
 | DL356 | 2026-11-29 | Owner | one mode-number contract (`FlightMode::code`) and one `DO_SET_MODE` decoder for board and SITL; a malformed request is DENIED, never a disarm ... |
 | DL357 | 2026-11-29 | Owner | kill and return switch bands `RC_KILL_LO`/`HI`, `RC_RTL_LO`/`HI` (default 1700..2100, HI 2100 open above; LO >= HI refuses arming; inactive without fresh RC); the return switch loses its hysteresis ... |
+| DL358 | 2026-11-29 | Owner | arm switch band `RC_ARM_LO`/`HI` (default 1700..2100, HI 2100 open above; LO >= HI refuses arming); the arm switch loses its 1300/1700 hysteresis ... |
+| DL359 | 2026-11-29 | Owner | gyro RPM notches (ADR-0021 stage 3): `GYRO_RPM_EN` (default 0), `GYRO_RPM_HMC` 3, `GYRO_RPM_MIN` 25 Hz; bypassed without a fresh reply (100 ms), below the minimum or near Nyquist ... |
 | DL-new | 2026-11-29 | Coordinator | firmware version 0.1.0 from Cargo.toml plus git hash: `AUTOPILOT_VERSION` (148/520), a version line with the board image uid on connect, `fwstamp pack/apj --version` ... |

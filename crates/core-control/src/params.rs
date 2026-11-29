@@ -28,6 +28,16 @@ oxi_params::group! {
         /// next boot (PX4 IMU_DGYRO_CUTOFF and its default). Lower is quieter motors and less phase
         /// margin; PX4's Crazyflie airframe flies 70
         pub gyro_dlpf_hz: f32 = 20.0 as "GYRO_DLPF_HZ", range 10.0..=200.0, unit "Hz", flags [DISARMED_ONLY];
+        /// RPM notch on the gyro: 0 (default) off; 1 notches that follow each motor's speed, which
+        /// needs bidirectional DShot (MOT_BIDIR 1) and MOT_POLES right. A motor without a fresh reply
+        /// is not notched (PX4 IMU_GYRO_DNF_EN bit 0)
+        pub rpm_en: i32 = 0 as "GYRO_RPM_EN", range 0..=1, flags [DISARMED_ONLY];
+        /// RPM notch: harmonics notched per motor, the rotor frequency and its multiples (PX4
+        /// IMU_GYRO_DNF_HMC and its default; ours stops at 3)
+        pub rpm_hmc: i32 = 3 as "GYRO_RPM_HMC", range 1..=3, flags [DISARMED_ONLY];
+        /// RPM notch: lowest notch frequency; a harmonic below it (a stopped or idling motor) is not
+        /// notched (PX4 IMU_GYRO_DNF_MIN and its default)
+        pub rpm_min_hz: f32 = 25.0 as "GYRO_RPM_MIN", range 10.0..=200.0, unit "Hz";
     }
 }
 
