@@ -7,9 +7,10 @@
 //! 2. Map slot A into the data bus's flash window through the PRO CPU's
 //!    cache and check it there ([`oxiboot::esp::firmware`]).
 //! 3. Refused: say why on UART0 and stay (the UART update path is OB-E2).
-//! 4. Accepted: copy its RAM segments, map its IROM and DROM runs, set
-//!    UART0's divider for the firmware's 80 MHz APB clock, jump to its
-//!    entry on the ROM's stack.
+//! 4. Accepted: copy its RAM segments, map its IROM and DROM runs into
+//!    both CPUs' MMU tables (the firmware turns the APP CPU's cache on
+//!    itself and relies on its table), set UART0's divider for the
+//!    firmware's 80 MHz APB clock, jump to its entry on the ROM's stack.
 //!
 //! Every hardware access goes through the ROM's own functions or a
 //! register named below; nothing else on the chip is touched.
@@ -24,13 +25,20 @@ const DROM_BASE: u32 = 0x3F40_0000;
 const DROM_PAGES: u32 = 64;
 /// The cache's page, KB, as the ROM's `cache_flash_mmu_set` takes it.
 const PAGE_KB: i32 = 64;
-/// The PRO CPU.
+/// The PRO CPU and the APP CPU.
 const PRO: i32 = 0;
+const APP: i32 = 1;
 
-/// DPORT `PRO_CACHE_CTRL1`: bit 2 masks IROM0, bit 4 DROM0 (esp32 PAC
-/// 0.41.0, `dport::pro_cache_ctrl1`).
+/// DPORT `PRO_CACHE_CTRL1` and `APP_CACHE_CTRL1` (esp32 PAC 0.41.0,
+/// `dport::{pro,app}_cache_ctrl1`): bit 0 masks the cache's IRAM0 region
+/// (`0x4000_0000..0x4040_0000`, which holds the firmware's code window
+/// `0x400D_0000..`), bit 4 DROM0 (`0x3F40_0000..`). Bit 2, IROM0, is
+/// `0x4080_0000..`, which no firmware uses: clearing it instead of IRAM0
+/// left code fetches masked (OB-E1 bench, IllegalInstruction at
+/// `0x400d1d5a`).
 const PRO_CACHE_CTRL1: u32 = 0x3FF0_0044;
-const MASK_IROM0: u32 = 1 << 2;
+const APP_CACHE_CTRL1: u32 = 0x3FF0_005C;
+const MASK_IRAM0: u32 = 1 << 0;
 const MASK_DROM0: u32 = 1 << 4;
 
 /// Timer group 0's watchdog: `WDTCONFIG0` and `WDTWPROTECT` (esp32 PAC
@@ -169,26 +177,30 @@ fn watchdogs_off() {
     }
 }
 
-/// Maps `runs` (vaddr, paddr, pages) through the PRO CPU's cache, every
-/// other entry invalid, and turns the cache on for IROM0 and DROM0.
+/// Maps `runs` (vaddr, paddr, pages) into both CPUs' MMU tables, every
+/// other entry invalid, unmasks IRAM0 and DROM0 for both, and turns the
+/// PRO CPU's cache on. The APP CPU's cache stays off: OxiBoot runs from
+/// its cache block, and the firmware turns it on when it starts that CPU.
 fn cache_map(runs: &[Option<Map>]) -> bool {
     let mut ok = true;
-    // SAFETY: the ROM's cache and MMU routines for CPU 0, run from IRAM
-    // (OxiBoot executes from the APP CPU's cache block, not through this
-    // cache), with the cache off while its table changes.
+    // SAFETY: the ROM's cache and MMU routines, run from IRAM (OxiBoot
+    // executes from the APP CPU's cache block, not through a cache), with
+    // the PRO CPU's cache off while the tables change; the APP CPU is held
+    // in reset and its cache is off.
     unsafe {
         Cache_Read_Disable_rom(PRO);
         Cache_Flush_rom(PRO);
-        mmu_init(PRO);
-        for m in runs.iter().flatten() {
-            let n = i32::try_from(m.pages).unwrap_or(0);
-            ok &= cache_flash_mmu_set_rom(PRO, 0, m.vaddr, m.paddr, PAGE_KB, n) == 0;
+        for cpu in [PRO, APP] {
+            mmu_init(cpu);
+            for m in runs.iter().flatten() {
+                let n = i32::try_from(m.pages).unwrap_or(0);
+                ok &= cache_flash_mmu_set_rom(cpu, 0, m.vaddr, m.paddr, PAGE_KB, n) == 0;
+            }
         }
     }
-    reg_write(
-        PRO_CACHE_CTRL1,
-        reg_read(PRO_CACHE_CTRL1) & !(MASK_IROM0 | MASK_DROM0),
-    );
+    for ctrl in [PRO_CACHE_CTRL1, APP_CACHE_CTRL1] {
+        reg_write(ctrl, reg_read(ctrl) & !(MASK_IRAM0 | MASK_DROM0));
+    }
     // SAFETY: as above; the table is complete.
     unsafe { Cache_Read_Enable_rom(PRO) };
     ok

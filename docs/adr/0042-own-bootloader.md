@@ -1251,8 +1251,13 @@ same id its own images carry). The chip has no id register, so
    `0x3FFF0000..0x40000000` and the ROM's own stack. Neither is a load
    region.
 5. Remap: DROM and IROM runs from their flash pages, every other entry
-   invalid. Only the PRO CPU's cache is on (the firmware starts the APP
-   CPU).
+   invalid, in **both** CPUs' MMU tables. The cache's IRAM0 and DROM0
+   masks are cleared for both CPUs. IRAM0 covers `0x40000000..0x40400000`,
+   so it holds the code window `0x400D0000`; IROM0 is `0x40800000..`.
+   Only the PRO CPU's cache is on. esp-hal turns the APP CPU's cache on
+   when it starts that core and relies on the table. The OB-E1 bench
+   showed the first build masking IRAM0 by mistake: an IllegalInstruction
+   at the firmware's first fetch from flash.
 6. Program UART0's divider for the 80 MHz APB clock the firmware runs
    at. ESP-IDF's bootloader leaves it that way, and `esp-println`
    prints through the ROM's `uart_tx_one_char` without setting it.

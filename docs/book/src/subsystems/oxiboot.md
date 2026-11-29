@@ -292,7 +292,10 @@ DL-new-esp32boot records the decisions.
   3. Copy the RAM segments; OxiBoot runs from IRAM
      `0x40078000..0x40080000` (the APP CPU's cache block), with DRAM
      `0x3FFF0000..0x40000000` and the ROM's stack.
-  4. Map the IROM and DROM runs.
+  4. Map the IROM and DROM runs into both CPUs' MMU tables. Unmask
+     the cache's IRAM0 region (it holds `0x400D0000`; IROM0 is
+     `0x40800000..`) and DROM0 for both. Only the PRO CPU's cache is
+     turned on; esp-hal turns on the APP CPU's when it starts that core.
   5. Set UART0's divider for the firmware's 80 MHz APB.
   6. Jump.
   A refused image is reported on UART0. OxiBoot then stays: the UART
