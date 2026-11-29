@@ -18,5 +18,5 @@
   lines is split by topic, code moved only. `core-autopilot/src/lib.rs`
   (types, constants, `step`) and `firmware/src/main.rs` (statics, the
   loop interrupt, `main`) are thin roots; a new topic gets its own
-  module, a new guard goes into `core-autopilot/src/multirotor/guards.rs` or a
+  module, a new guard goes into `core-autopilot/src/multirotor/guards/` or a
   module beside it.

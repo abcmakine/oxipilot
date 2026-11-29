@@ -8,7 +8,7 @@
 pub(crate) mod blind;
 mod flight;
 pub(crate) mod ground;
-mod guards;
+pub(crate) mod guards;
 pub mod hop;
 pub mod hover;
 mod landed;

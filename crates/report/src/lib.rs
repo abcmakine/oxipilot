@@ -369,6 +369,21 @@ pub const RETURN_NO_PROGRESS: &str = "Return: no way home, landing";
 /// `Return: cannot climb, landing` (critical): a Return's climb gained
 /// nothing for its bounded time (D7c).
 pub const RETURN_NO_CLIMB: &str = "Return: cannot climb, landing";
+/// `runaway take-off (roll): disarmed` (critical), and the same for pitch
+/// and yaw: the runaway take-off guard disarmed.
+pub const RUNAWAY_ROLL: &str = "runaway take-off (roll): disarmed";
+/// See [`RUNAWAY_ROLL`].
+pub const RUNAWAY_PITCH: &str = "runaway take-off (pitch): disarmed";
+/// See [`RUNAWAY_ROLL`].
+pub const RUNAWAY_YAW: &str = "runaway take-off (yaw): disarmed";
+/// `no take-off in 10 s: disarmed` (warning, `CRASH_GND` 1 and above).
+pub const NO_TAKEOFF: &str = "no take-off in 10 s: disarmed";
+/// `impact: landed` (warning, `CRASH_GND` 2).
+pub const IMPACT_LANDED: &str = "impact: landed";
+/// `impact: disarmed` (warning, `CRASH_GND` 3).
+pub const IMPACT_DISARMED: &str = "impact: disarmed";
+/// `upside down: disarmed` (warning, `CRASH_GND` 2 and above).
+pub const UPSIDE_DOWN: &str = "upside down: disarmed";
 
 /// A warning line with a fixed text.
 #[must_use]
@@ -389,9 +404,9 @@ pub fn critical_text(text: &str) -> StatusText {
 }
 
 /// The line for a core event the operator must see at once that has no
-/// other home (the thrust hop's start and end, the tilt cut-off, an arm
-/// without a position, a home set in the air); `None` for every other
-/// event. The SITL sends these as they come; the board
+/// other home (the thrust hop's start and end, the tilt cut-off and the
+/// crash guards, an arm without a position, a home set in the air);
+/// `None` for every other event. The SITL sends these as they come; the board
 /// packs them into its notice queue and calls the functions above.
 #[must_use]
 pub fn event_text(e: &Event) -> Option<StatusText> {
@@ -413,6 +428,15 @@ pub fn event_text(e: &Event) -> Option<StatusText> {
         Event::GeofenceEscalated { level: true, .. } => Some(critical_text(FENCE_ESCALATED_LEVEL)),
         Event::ReturnStalled { climbing: false } => Some(critical_text(RETURN_NO_PROGRESS)),
         Event::ReturnStalled { climbing: true } => Some(critical_text(RETURN_NO_CLIMB)),
+        Event::RunawayTakeoff { axis: 0 } => Some(critical_text(RUNAWAY_ROLL)),
+        Event::RunawayTakeoff { axis: 1 } => Some(critical_text(RUNAWAY_PITCH)),
+        Event::RunawayTakeoff { .. } => Some(critical_text(RUNAWAY_YAW)),
+        Event::NoTakeoff => Some(warning_text(NO_TAKEOFF)),
+        Event::Impact {
+            disarmed: false, ..
+        } => Some(warning_text(IMPACT_LANDED)),
+        Event::Impact { disarmed: true, .. } => Some(warning_text(IMPACT_DISARMED)),
+        Event::UpsideDown => Some(warning_text(UPSIDE_DOWN)),
         _ => None,
     }
 }

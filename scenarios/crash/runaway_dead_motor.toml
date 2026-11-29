@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# DL355: the runaway take-off guard. The nano takes off at full throttle
+# and one motor dies at lift-off, 0.1 s later (the core is not told). The
+# other three turn it over: the rate loop's roll and pitch torque reach
+# their limit while the vehicle turns, and after 75 ms of both the guard
+# disarms with a critical RunawayTakeoff event, a few centimetres up. The
+# guard is always on, with the default parameters (CRASH_AIR 0: no tilt
+# cut-off).
+#
+# What it does not catch here, as specified: at full throttle the steady
+# time counts double, so 0.25 s of steady climb switch the guard off (the
+# same fault at 0.25 s after the throttle-up is then the pilot's); the
+# simulated floor cannot tip a vehicle over, so a motor dead before the
+# take-off just keeps it on the floor (a bench case, no trip); reversed
+# propellers diverge in yaw slower than the guard deactivates.
+
+[scenario]
+name = "runaway_dead_motor"
+description = "Nano, Stabilize: a motor dies at lift-off; the runaway guard disarms"
+vehicle = "quad_nano"
+duration_s = 10.0
+seed = 141
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+# Full throttle for the take-off.
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 2000, 1500]
+
+[[events]]
+t_s = 5.6
+kind = "motor_fault"
+motor = 0
+scale = 0.0
+
+[[assert]]
+check = "events"
+event = "RunawayTakeoff"
+severity = "critical"
+from_s = 5.5
+to_s = 7.0
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "RunawayTakeoff"
+to_s = 5.5
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 7.0
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0
+from_s = 7.0
+
+[[assert]]
+check = "max_alt_m"
+max = 1.0
+
+[[assert]]
+check = "dropped_events"
+max = 0

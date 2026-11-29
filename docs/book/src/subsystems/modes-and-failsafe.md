@@ -20,8 +20,8 @@ losses go to SafetyOverride without the hold, a lost position in
 PositionHold falls back to AltHold, a lost height in AltHold to Stabilize
 when RC frames are fresh. A critical battery lands (or returns), a fence
 breach returns or lands. Every armed mode ends in Disarmed: a detected
-landing, a disarm on the ground, the kill switch, a forced disarm, the
-tilt cut-off or idling on the ground. The sections below give each rule
+landing, a disarm on the ground, the kill switch, a forced disarm, a
+crash guard or idling on the ground. The sections below give each rule
 with its tests.
 
 *Text version:* Disarmed -(arm accepted)-> Stabilize. Operator modes <->
@@ -450,24 +450,117 @@ both must be back). Tests:
 `nano_lands_when_the_ground_station_goes_silent_in_the_climb`; scenarios
 `link_loss_in_hover.toml`, `link_loss_on_the_ground.toml`.
 
-The **tilt cut-off** (`supervise_tilt`, `multirotor/guards.rs`) stops the motors of a
-multirotor that tipped over or crashed: armed in a self-levelling mode
-(every mode but Manual, where the pilot may fly upside down) with a valid
-attitude, a tilt beyond 60 degrees (or `STAB_TILT_MAX` + 20 degrees, if
-that is more) for 0.3 s in a row disarms, with `Event::TiltCutoff {
-tilt_deg }` (critical; `TILT CUT-OFF: 87 deg, motors stopped`). 60
-degrees is twice the default stick tilt and above every commanded tilt
-(`POS_TILT_MAX` at most 45); 0.3 s keeps a single wrong sample or an
-estimator transient from reaching it. Disarmed, without an attitude
-estimate, or in Manual it does nothing; arming already refuses a tilt
-above 30 degrees. Tests: `a_vehicle_on_its_side_is_stopped_after_the_cut_off_time`,
+A loss of attitude, or of position in Return and Mission, goes to
+SafetyOverride without the hold; a silent IMU disarms after 1 s (IMU
+loss, below). On the ground the vehicle disarms after `DISARM_IDLE_T` at
+idle. The guards that cut the motors after a crash (the tilt cut-off, the
+runaway take-off guard and the guards on the ground) are in
+[Crash protection](#crash-protection).
+
+### Crash protection
+
+Three guards stop the motors after a crash, from the behaviour of
+Betaflight and PX4 (clean room, DL355); all live in
+`multirotor/guards/` (`mod.rs` the tilt cut-off and the wiring,
+`crash.rs` the state machines, `params.rs` the two parameters). The
+defaults are Betaflight's: **only the runaway guard acts**, so the tilt
+cut-off, which acted the whole flight before DL355, is **off by
+default**. PX4's behaviour is `CRASH_AIR` 1 and `CRASH_GND` 1.
+
+The **runaway take-off guard** has no parameter and acts in every armed
+mode, Manual too, under `BENCH_PROFILE` too. After the control step
+(`Autopilot::crash_guards`) it reads the rate loop's torque before
+allocation, normalised as the mixer's demand (1 is the full demand about
+that axis, as Betaflight's PID sum of 1000), and the gyro. When on any
+axis the torque is at least 0.6 and the vehicle turns faster than
+15 deg/s (roll, pitch) or 50 deg/s (yaw) for 75 ms in a row, it disarms
+with `Event::RunawayTakeoff { axis }` (critical; `runaway take-off (roll):
+disarmed`). The rotation condition keeps a bench without propellers from
+tripping it: there the rate loop may ask for its full torque, but the
+vehicle does not turn. It deactivates for the rest of the arm after 0.5 s
+of accumulated steady flight: a collective set point of at least 0.2 with
+a stick (roll, pitch or yaw) deflected at least 15 %, or at least 0.4
+alone, with every axis' torque under 0.1; from 0.75 the time counts
+double. It never touches the integrator, and it sets no arming block: the
+next arm is the normal one. Tests (`multirotor/guards/tests.rs`,
+`tests_crash.rs`): `a_saturated_axis_that_turns_for_75_ms_is_a_runaway`,
+`a_bench_without_propellers_never_trips_the_runaway_guard`,
+`a_bench_without_propellers_holding_full_sticks_stays_armed`,
+`a_vehicle_that_turns_against_full_torque_after_arming_is_disarmed`,
+`steady_flight_switches_the_runaway_guard_off_for_the_arm`; scenario
+`crash/runaway_dead_motor.toml` (a motor dies at lift-off). What it does
+not catch: a fault after the deactivation (at full throttle 0.25 s of
+steady climb), and a vehicle the simulated floor holds (it cannot tip
+over in SITL).
+
+The **tilt cut-off** (`supervise_tilt`) stops the motors of a multirotor
+that tipped over: armed with a valid attitude, a tilt beyond 60 degrees
+(or `STAB_TILT_MAX` + 20 degrees, if that is more) for 0.3 s in a row
+disarms, with `Event::TiltCutoff { tilt_deg }` (critical; `TILT CUT-OFF:
+87 deg, motors stopped`). 60 degrees is twice the default stick tilt and
+above every commanded tilt (`POS_TILT_MAX` at most 45); 0.3 s keeps a
+single wrong sample or an estimator transient from reaching it.
+`CRASH_AIR` says when it acts. The self-levelling modes are every armed
+mode but Manual, where the pilot may fly upside down; the launch window
+runs from arming until 4 s after the take-off (the first time `landed`
+clears in the arm; PX4 counts 3 s after its 1 s spool-up from arming):
+
+| `CRASH_AIR` | Self-levelling modes | Manual |
+|---|---|---|
+| 0 (default) | never | never |
+| 1 | launch window | never |
+| 2 | the whole flight (the behaviour before DL355) | never |
+| 3 | the whole flight | launch window |
+
+Disarmed or without an attitude estimate it does nothing; arming already
+refuses a tilt above 30 degrees. Tests:
+`a_vehicle_on_its_side_is_stopped_after_the_cut_off_time`,
 `a_tilt_under_the_limit_or_too_short_does_not_stop_the_motors`,
-`the_tilt_cut_off_is_not_in_manual_nor_while_disarmed`; scenario
-`thrust_hop_tip_over.toml` (a motor dies in the hop: stopped within a
-second). A loss of attitude, or of position in Return and Mission, goes
-to SafetyOverride without the hold; a silent IMU disarms after 1 s (IMU
-loss, below). On the ground the
-vehicle disarms after `DISARM_IDLE_T` at idle.
+`the_tilt_cut_off_is_not_in_manual_nor_while_disarmed`,
+`the_tilt_cut_off_is_off_by_default_and_each_level_names_its_modes`,
+`the_launch_window_runs_until_4_s_after_the_take_off`; scenario
+`thrust_hop_tip_over.toml` (`CRASH_AIR` 2: a motor dies in the hop,
+stopped within a second).
+
+**`CRASH_GND`** adds guards on the ground (`DISARM_IDLE_T` stays as it
+is):
+
+- 1: no take-off within 10 s of arming disarms, `Event::NoTakeoff`
+  (`no take-off in 10 s: disarmed`; PX4's `COM_DISARM_PRFLT`).
+- 2: as 1, and two more. An **impact** after the take-off, with the
+  throttle stick at the bottom (5 %), the other sticks centred (5 %) and
+  the vehicle not yet landed, latches landed at once and clears the rate
+  integrator, so airmode does not bounce the vehicle back up; the idle
+  disarm follows. The impact is the jerk of the specific force through a
+  25 Hz low-pass above 1000 g/s (Betaflight's "relatively safe" landing
+  disarm setting): a sudden change of 6 to 7 g; a touchdown whose force
+  rises over 10 ms or more stays under it up to about 10 g. `Event::Impact
+  { jerk_gps, disarmed: false }` (`impact: landed`). Lying **upside
+  down**, a tilt beyond 90 degrees, turning slower than 20 deg/s, the
+  specific force within 20 % of 1 g (on the ground, not falling) and the
+  throttle stick at the bottom, all for 1 s, disarms in every mode,
+  Manual too: `Event::UpsideDown` (`upside down: disarmed`). Arming then
+  refuses it as not level.
+- 3: as 2, but an impact disarms at once: `Event::Impact { disarmed:
+  true }` (`impact: disarmed`).
+
+The impact and upside-down guards read the RC sticks: without fresh RC
+frames neither acts. In SITL, flight with the scenarios' strongest
+vibration peaks at 132 g/s, but the simulated floor stops the vehicle at
+15 g at any speed, so every SITL touchdown (about 2100 g/s) is an
+impact; the soft-touchdown side is shown by
+`a_normal_landing_is_no_impact_at_3` with a gradual touchdown profile, not by
+the plant. Tests: `no_take_off_within_10_s_disarms_from_crash_gnd_1`,
+`no_take_off_within_10_s_of_arming_disarms_at_crash_gnd_1`,
+`an_impact_latches_landed_at_2_and_disarms_at_3`,
+`an_impact_needs_a_take_off_the_sticks_at_rest_and_the_air`,
+`lying_upside_down_for_1_s_disarms_from_crash_gnd_2`,
+`lying_upside_down_with_the_throttle_down_disarms_at_crash_gnd_2`,
+`a_flip_at_zero_throttle_in_manual_is_not_upside_down`; scenarios
+`crash/hard_landing_crash_gnd_2.toml` (a fall from 3 m at 7.6 m/s:
+landed at once, no bounce, the idle disarm 2 s later) and
+`crash/zero_throttle_flip_crash_gnd_3.toml` (the airmode flip with every
+guard at its strictest: none acts).
 
 ### IMU loss
 

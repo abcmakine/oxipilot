@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# DL355: CRASH_GND 2. The nano climbs in Stabilize, the pilot cuts the
+# throttle at about 3 m with the sticks centred: it falls and hits the
+# floor. The impact (the accelerometer's jerk) latches landed at once and
+# clears the rate integrator, so airmode does not bounce it back up; it
+# stays armed at idle and the idle disarm (DISARM_IDLE_T, 2 s) disarms it.
+# Without the guard the 8 s "stick at the bottom" path would latch landed.
+# (The simulated floor stops the vehicle at 15 g at any speed, so a soft
+# SITL touchdown would be an impact too: the soft side is in the unit
+# tests.)
+
+[scenario]
+name = "hard_landing_crash_gnd_2"
+description = "Nano, Stabilize: throttle cut at 3 m; the impact latches landed, the idle disarm follows"
+vehicle = "quad_nano"
+duration_s = 16.0
+seed = 142
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, CRASH_GND = 2 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1800, 1500]
+
+[[events]]
+t_s = 7.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[assert]]
+check = "max_alt_m"
+min = 1.5
+to_s = 7.5
+
+[[assert]]
+check = "touchdown_speed_mps"
+min = 3.0
+from_s = 7.0
+
+[[assert]]
+check = "events"
+event = "Impact"
+severity = "warning"
+from_s = 7.0
+to_s = 9.0
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "Impact"
+to_s = 7.0
+max = 0
+
+# No bounce: after the hit it stays on the floor.
+[[assert]]
+check = "max_alt_m"
+max = 0.05
+from_s = 9.0
+
+# Armed at idle until the idle disarm, 2 s after the impact.
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 12.5
+
+[[assert]]
+check = "dropped_events"
+max = 0

@@ -4,7 +4,8 @@
 # is not told: the plant's thrust scale for that motor goes to 0). Three
 # motors cannot hold a quad level: it rolls over. The tilt cut-off sees the
 # tilt beyond 60 degrees, waits its 0.3 s and stops the motors (disarm, a
-# critical TiltCutoff event); the hop ends with the disarm.
+# critical TiltCutoff event); the hop ends with the disarm. CRASH_AIR 2:
+# the cut-off the whole flight (the default 0 is off, DL355).
 
 [scenario]
 name = "thrust_hop_tip_over"
@@ -13,7 +14,7 @@ vehicle = "quad_nano"
 duration_s = 10.0
 seed = 73
 rate_hz = 500.0
-params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, AIRMODE = 1 }
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, AIRMODE = 1, CRASH_AIR = 2 }
 
 [[events]]
 t_s = 0.0

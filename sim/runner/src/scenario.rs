@@ -764,6 +764,10 @@ pub enum EventName {
     HomeSetInAir,
     GeofenceEscalated,
     ReturnStalled,
+    RunawayTakeoff,
+    NoTakeoff,
+    Impact,
+    UpsideDown,
 }
 
 impl EventName {
@@ -808,6 +812,10 @@ impl EventName {
             Event::HomeSetInAir => Self::HomeSetInAir,
             Event::GeofenceEscalated { .. } => Self::GeofenceEscalated,
             Event::ReturnStalled { .. } => Self::ReturnStalled,
+            Event::RunawayTakeoff { .. } => Self::RunawayTakeoff,
+            Event::NoTakeoff => Self::NoTakeoff,
+            Event::Impact { .. } => Self::Impact,
+            Event::UpsideDown => Self::UpsideDown,
         }
     }
 }

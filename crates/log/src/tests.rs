@@ -437,6 +437,13 @@ fn events_with_a_payload_added_late_round_trip() {
             reason: core_types::HopEnd::LinkLost,
         },
         Event::TiltCutoff { tilt_deg: 87 },
+        Event::RunawayTakeoff { axis: 2 },
+        Event::NoTakeoff,
+        Event::Impact {
+            jerk_gps: 1234,
+            disarmed: true,
+        },
+        Event::UpsideDown,
         Event::ArmRejected {
             reason: RejectReason::NoGroundStation,
         },

@@ -21,7 +21,7 @@ fn gcs(command: Command) -> StampedCommand {
     }
 }
 
-fn events(o: &Outputs) -> impl Iterator<Item = Event> + '_ {
+pub(super) fn events(o: &Outputs) -> impl Iterator<Item = Event> + '_ {
     o.events.iter().map(|(_, e)| e)
 }
 
@@ -84,7 +84,7 @@ fn step(
 }
 
 /// Level, still steps from `k0` for `n` ms; the last output.
-fn run(a: &mut Autopilot, k0: u64, n: u64) -> Outputs {
+pub(super) fn run(a: &mut Autopilot, k0: u64, n: u64) -> Outputs {
     let mut o = Outputs::default();
     for k in k0..k0 + n {
         o = step(a, k, 0.0, 0.0, &[]);
@@ -97,7 +97,7 @@ fn command(a: &mut Autopilot, k: u64, c: Command) -> Outputs {
 }
 
 /// Booted, the estimate ready, armed at 500 ms in Stabilize.
-fn armed(config: Config) -> Autopilot {
+pub(super) fn armed(config: Config) -> Autopilot {
     let mut a = ap(config);
     let _ = run(&mut a, 0, 500);
     let o = command(&mut a, 500, Command::Arm);
@@ -422,7 +422,7 @@ fn the_inverse_of_the_bench_squeeze_is_exact() {
 
 /// Armed level, then rolled from level to `roll` at 4 rad/s and held
 /// there; the step at which the motors stopped (`None`: never in `ms`).
-fn tip_to(a: &mut Autopilot, roll: f32, ms: u64) -> (Option<u64>, Option<u8>) {
+pub(super) fn tip_to(a: &mut Autopilot, roll: f32, ms: u64) -> (Option<u64>, Option<u8>) {
     let rate = 4.0;
     #[allow(
         clippy::cast_possible_truncation,
@@ -457,6 +457,10 @@ fn tip_to(a: &mut Autopilot, roll: f32, ms: u64) -> (Option<u64>, Option<u8>) {
 #[test]
 fn a_vehicle_on_its_side_is_stopped_after_the_cut_off_time() {
     let mut a = armed(Config::sitl());
+    // The whole flight (CRASH_AIR 2; the default 0 is off), after steady
+    // flight (the runaway guard would take the forced tip first).
+    a.params.crash.crash_air = 2;
+    a.crash.deactivate_runaway();
     let _ = run(&mut a, 501, 99);
     let (cut, deg) = tip_to(&mut a, core::f32::consts::FRAC_PI_2, 2000);
     // 60 degrees are reached after about 260 ms of the turn; then 300 ms.
@@ -469,17 +473,29 @@ fn a_vehicle_on_its_side_is_stopped_after_the_cut_off_time() {
 fn a_tilt_under_the_limit_or_too_short_does_not_stop_the_motors() {
     // 50 degrees held: under the limit.
     let mut a = armed(Config::sitl());
+    // The whole flight (CRASH_AIR 2; the default 0 is off), after steady
+    // flight (the runaway guard would take the forced tip first).
+    a.params.crash.crash_air = 2;
+    a.crash.deactivate_runaway();
     let _ = run(&mut a, 501, 99);
     assert_eq!(tip_to(&mut a, 0.87, 2000).0, None);
     // A single sample far off (an IMU spike the estimator does not
     // follow) is not a tilt either.
     let mut a = armed(Config::sitl());
+    // The whole flight (CRASH_AIR 2; the default 0 is off), after steady
+    // flight (the runaway guard would take the forced tip first).
+    a.params.crash.crash_air = 2;
+    a.crash.deactivate_runaway();
     let _ = run(&mut a, 501, 99);
     let _ = step(&mut a, 600, core::f32::consts::PI, 0.0, &[]);
     let _ = run(&mut a, 601, 1000);
     assert!(a.mode().allows_armed());
     // Beyond the limit for 0.2 s, then back level.
     let mut a = armed(Config::sitl());
+    // The whole flight (CRASH_AIR 2; the default 0 is off), after steady
+    // flight (the runaway guard would take the forced tip first).
+    a.params.crash.crash_air = 2;
+    a.crash.deactivate_runaway();
     let _ = run(&mut a, 501, 99);
     for i in 0..600u64 {
         #[allow(clippy::cast_precision_loss, reason = "test")]
@@ -504,6 +520,10 @@ fn the_tilt_cut_off_is_not_in_manual_nor_while_disarmed() {
     }
     // Manual (rate mode) may fly upside down.
     let mut a = armed(Config::sitl());
+    // The whole flight (CRASH_AIR 2; the default 0 is off), after steady
+    // flight (the runaway guard would take the forced tip first).
+    a.params.crash.crash_air = 2;
+    a.crash.deactivate_runaway();
     a.mode = FlightMode::Manual;
     a.rc_used = false;
     let _ = run(&mut a, 501, 99);

@@ -86,6 +86,15 @@ const HOME_IN_AIR: u32 = 17;
 const FENCE_ESCALATED: u32 = 18;
 /// A Return stalled and lands: `b` 1 its climb, 0 the way home.
 const RETURN_STALLED: u32 = 19;
+/// The runaway take-off guard disarmed: `b` the axis (0 roll, 1 pitch,
+/// 2 yaw).
+const RUNAWAY: u32 = 20;
+/// No take-off within 10 s of arming: disarmed (no payload).
+const NO_TAKEOFF: u32 = 21;
+/// An impact: `b` 1 disarmed (`CRASH_GND` 3), 0 landed.
+const IMPACT: u32 = 22;
+/// Lying upside down: disarmed (no payload).
+const UPSIDE_DOWN: u32 = 23;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -137,6 +146,10 @@ pub fn scan(o: &Outputs) {
                 FENCE_ESCALATED << 16 | u32::from(level) << 8 | u32::from(zone)
             }
             Event::ReturnStalled { climbing } => RETURN_STALLED << 16 | u32::from(climbing),
+            Event::RunawayTakeoff { axis } => RUNAWAY << 16 | u32::from(axis),
+            Event::NoTakeoff => NO_TAKEOFF << 16,
+            Event::Impact { disarmed, .. } => IMPACT << 16 | u32::from(disarmed),
+            Event::UpsideDown => UPSIDE_DOWN << 16,
             // Outcome in the top 4 bits of the payload, field mG below.
             Event::MagCalibration { outcome, field_mg } => {
                 MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
@@ -311,6 +324,18 @@ pub fn take() -> Option<StatusText> {
         RETURN_STALLED => {
             return Some(oxi_report::critical_text(oxi_report::RETURN_NO_PROGRESS));
         }
+        RUNAWAY => {
+            let text = match b {
+                0 => oxi_report::RUNAWAY_ROLL,
+                1 => oxi_report::RUNAWAY_PITCH,
+                _ => oxi_report::RUNAWAY_YAW,
+            };
+            return Some(oxi_report::critical_text(text));
+        }
+        NO_TAKEOFF => return Some(oxi_report::warning_text(oxi_report::NO_TAKEOFF)),
+        IMPACT if b == 1 => return Some(oxi_report::warning_text(oxi_report::IMPACT_DISARMED)),
+        IMPACT => return Some(oxi_report::warning_text(oxi_report::IMPACT_LANDED)),
+        UPSIDE_DOWN => return Some(oxi_report::warning_text(oxi_report::UPSIDE_DOWN)),
         GYRO_CAL if b == 1 => {
             let _ = write!(t, "gyro calibration done");
             severity::INFO

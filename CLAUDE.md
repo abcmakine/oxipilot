@@ -174,7 +174,7 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   roots (types, constants, `step`; statics, the loop interrupt, `main`).
   A new `Autopilot` method goes into the file of its topic, a new guard
   (a supervision rule that cuts, lands or disarms) into
-  `core-autopilot/src/multirotor/guards.rs` or a module of its own beside it.
+  `core-autopilot/src/multirotor/guards/` or a module of its own beside it.
   Multirotor-only code lives in `core-autopilot/src/multirotor/`; a new
   vehicle class gets its own folder beside it (ADR-0046).
 - **Everything public-facing is English** (decided 2026-11-10): names,
