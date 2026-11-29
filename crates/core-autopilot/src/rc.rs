@@ -3,6 +3,26 @@
 
 use super::*;
 
+/// The arm and return switches' last readings; only this module reads or
+/// writes them.
+#[derive(Clone, Debug)]
+pub(crate) struct Switches {
+    /// Arm switch state (`None` until the first reading).
+    arm_sw: Option<bool>,
+    /// Return switch state (`None` until the first reading).
+    rtl_sw: Option<bool>,
+}
+
+impl Switches {
+    /// No reading yet.
+    pub(crate) const fn new() -> Self {
+        Self {
+            arm_sw: None,
+            rtl_sw: None,
+        }
+    }
+}
+
 impl Autopilot {
     /// The pilot's stick is the thrust (Stabilize, Manual).
     pub(crate) fn manual_throttle(&self) -> bool {
@@ -77,13 +97,13 @@ impl Autopilot {
             let high = match us {
                 0..1300 => false,
                 1700.. => true,
-                _ => self.arm_sw.unwrap_or(false),
+                _ => self.switches.arm_sw.unwrap_or(false),
             };
             // The first reading sets the state without an edge: a switch
             // already high at boot must be cycled. Said once, so the pilot
             // knows why the vehicle does not arm.
-            let rising = self.arm_sw == Some(false) && high;
-            if self.arm_sw.is_none() && high && self.mode == FlightMode::Disarmed {
+            let rising = self.switches.arm_sw == Some(false) && high;
+            if self.switches.arm_sw.is_none() && high && self.mode == FlightMode::Disarmed {
                 events.push(
                     t,
                     Event::ArmRejected {
@@ -91,7 +111,7 @@ impl Autopilot {
                     },
                 );
             }
-            self.arm_sw = Some(high);
+            self.switches.arm_sw = Some(high);
             if rising && self.mode == FlightMode::Disarmed {
                 self.handle_command(t, &cmd(Command::Arm), events);
                 // A refused arm keeps the switch high: cycle it to retry.
@@ -117,9 +137,9 @@ impl Autopilot {
             let high = match us {
                 0..1300 => false,
                 1700.. => true,
-                _ => self.rtl_sw.unwrap_or(false),
+                _ => self.switches.rtl_sw.unwrap_or(false),
             };
-            (high, self.rtl_sw.replace(high))
+            (high, self.switches.rtl_sw.replace(high))
         });
         // Mode switch: acts on a change of position, and once after arming.
         // In the failsafe only on a change (PX4's takeover by the mode

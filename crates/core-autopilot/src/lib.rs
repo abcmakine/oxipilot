@@ -567,10 +567,8 @@ pub struct Autopilot {
     /// the height the vehicle was armed at (HL3: on flat ground, a vehicle
     /// cannot be there; the estimate has run off).
     below_arming: bool,
-    /// Arm switch state (`None` until the first reading).
-    arm_sw: Option<bool>,
-    /// Return switch state (`None` until the first reading).
-    rtl_sw: Option<bool>,
+    /// The arm and return switches' last readings (`rc.rs` owns them).
+    switches: rc::Switches,
     /// Mode switch position acted on (`None`: act on the next reading).
     mode_pos: Option<usize>,
     /// Normalised collective that holds the vehicle in a hover, learned in
@@ -736,8 +734,7 @@ impl Autopilot {
             low_thrust_s: 0.0,
             manual_low_s: 0.0,
             below_arming: false,
-            arm_sw: None,
-            rtl_sw: None,
+            switches: rc::Switches::new(),
             mode_pos: None,
             hover: hover::HoverThrust::new(stored_hover(&config.params)),
             hover_learned_s: 0.0,
