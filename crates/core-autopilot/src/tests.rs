@@ -1070,6 +1070,146 @@ fn the_kill_switch_refuses_a_ground_station_arm_too() {
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
 
+/// An autopilot with the return switch on channel 7 and the kill switch
+/// on channel 8, their bands set, and no step run.
+fn banded(kill: (i32, i32), rtl: (i32, i32)) -> Autopilot {
+    let mut a = Autopilot::new(Config::sitl());
+    for (name, v) in [
+        ("RC_RTL_CH", 7),
+        ("RC_KILL_CH", 8),
+        ("RC_KILL_LO", kill.0),
+        ("RC_KILL_HI", kill.1),
+        ("RC_RTL_LO", rtl.0),
+        ("RC_RTL_HI", rtl.1),
+    ] {
+        a.params
+            .set(&ParamId::from_name(name), ParamValue::I32(v), false)
+            .unwrap();
+    }
+    a
+}
+
+/// The kill and return switches' readings with both channels at `us`.
+fn bands_at(a: &mut Autopilot, us: u16) -> (bool, Option<bool>) {
+    a.rc = Some(rc_sw(1000, 1000, 1000, us, us));
+    a.rc_fresh = true;
+    let rc = a.params.rc;
+    (
+        a.kill_switch_on(),
+        a.band_switch(rc.rtl_ch, rc.rtl_lo_us, rc.rtl_hi_us),
+    )
+}
+
+#[test]
+fn the_default_switch_bands_keep_the_old_1700_us_threshold() {
+    let mut a = banded((1700, 2100), (1700, 2100));
+    assert_eq!(Params::DEFAULT.rc.kill_lo_us, 1700);
+    assert_eq!(Params::DEFAULT.rc.kill_hi_us, 2100);
+    assert_eq!(Params::DEFAULT.rc.rtl_lo_us, 1700);
+    assert_eq!(Params::DEFAULT.rc.rtl_hi_us, 2100);
+    for (us, on) in [
+        (1000, false),
+        (1500, false),
+        (1699, false),
+        (1700, true),
+        (2000, true),
+    ] {
+        assert_eq!(bands_at(&mut a, us), (on, Some(on)), "{us} us");
+    }
+}
+
+#[test]
+fn a_middle_band_reads_the_centre_of_a_three_position_switch() {
+    let mut a = banded((1300, 1700), (1300, 1700));
+    for (us, on) in [
+        (1000, false),
+        (1299, false),
+        (1300, true),
+        (1500, true),
+        (1699, true),
+    ] {
+        assert_eq!(bands_at(&mut a, us), (on, Some(on)), "{us} us");
+    }
+    assert_eq!(
+        bands_at(&mut a, 1700),
+        (false, Some(false)),
+        "HI is exclusive"
+    );
+    assert_eq!(bands_at(&mut a, 2000), (false, Some(false)));
+}
+
+#[test]
+fn the_top_band_takes_every_pulse_at_and_above_2100_us() {
+    let mut a = banded((1700, 2100), (1700, 2100));
+    for us in [2099, 2100, 2150, 2500] {
+        assert_eq!(bands_at(&mut a, us), (true, Some(true)), "{us} us");
+    }
+    // A band ending below the top is exclusive there.
+    let mut a = banded((1700, 2075), (1700, 2075));
+    assert_eq!(bands_at(&mut a, 2074), (true, Some(true)));
+    assert_eq!(bands_at(&mut a, 2075), (false, Some(false)));
+    assert_eq!(bands_at(&mut a, 2200), (false, Some(false)));
+}
+
+#[test]
+fn an_inverted_return_band_starts_return_with_the_switch_low() {
+    let mut a = with_switches_and_position();
+    for (name, v) in [("RC_RTL_LO", 900), ("RC_RTL_HI", 1300)] {
+        a.params
+            .set(&ParamId::from_name(name), ParamValue::I32(v), false)
+            .unwrap();
+    }
+    // Return switch high (2000) is off with this band; arm in AltHold.
+    let _ = rc_gnss_step(&mut a, 3000, rc_sw(1000, 1000, 1500, 2000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3001, rc_sw(1000, 2000, 1500, 2000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3002, rc_sw(1000, 2000, 1500, 2000, 1000), &[]);
+    assert_eq!(a.mode(), FlightMode::AltHold);
+    // Switch low: in the band, Return starts.
+    let _ = rc_gnss_step(&mut a, 3003, rc_sw(1000, 2000, 1500, 1000, 1000), &[]);
+    assert_eq!(a.mode(), FlightMode::ReturnToLaunch);
+    // Back high: the mode switch has the vehicle again.
+    let _ = rc_gnss_step(&mut a, 3004, rc_sw(1000, 2000, 1500, 2000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3005, rc_sw(1000, 2000, 1500, 2000, 1000), &[]);
+    assert_eq!(a.mode(), FlightMode::AltHold);
+}
+
+#[test]
+fn an_empty_switch_band_refuses_arming() {
+    for (lo, hi) in [("RC_KILL_LO", "RC_KILL_HI"), ("RC_RTL_LO", "RC_RTL_HI")] {
+        let (a, o) = gcs_arm(Config::sitl(), |a| {
+            for (name, v) in [("RC_RTL_CH", 7), ("RC_KILL_CH", 8), (lo, 2000), (hi, 1500)] {
+                a.params
+                    .set(&ParamId::from_name(name), ParamValue::I32(v), false)
+                    .unwrap();
+            }
+        });
+        assert!(
+            refused(&o, RejectReason::RcChannels),
+            "{lo}: {:?}",
+            o.events
+        );
+        assert_eq!(a.mode(), FlightMode::Disarmed);
+    }
+}
+
+#[test]
+fn without_fresh_rc_neither_band_switch_is_on() {
+    let mut a = banded((1700, 2100), (1700, 2100));
+    assert_eq!(bands_at(&mut a, 2000), (true, Some(true)));
+    // A stale frame (older than RC_TIMEOUT_T) is no switch position.
+    a.rc_fresh = false;
+    assert!(!a.kill_switch_on());
+    let rc = a.params.rc;
+    assert_eq!(a.band_switch(rc.rtl_ch, rc.rtl_lo_us, rc.rtl_hi_us), None);
+    // The receiver's own failsafe flag likewise.
+    let mut r = rc_sw(1000, 1000, 1000, 2000, 2000);
+    r.link.failsafe = true;
+    a.rc = Some(r);
+    a.rc_fresh = true;
+    assert!(!a.kill_switch_on());
+    assert_eq!(a.band_switch(rc.rtl_ch, rc.rtl_lo_us, rc.rtl_hi_us), None);
+}
+
 #[test]
 fn manual_cannot_override_a_forced_fence_action() {
     let mut a = Autopilot::new(Config::sitl());

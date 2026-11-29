@@ -125,11 +125,24 @@ oxi_params::group! {
         /// Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4
         /// PositionHold, 5 Mission, 6 Return, 7 Land
         pub mode6: i32 = 4 as "RC_MODE6", range 1..=7;
-        /// Return switch channel (0: none): high starts Return, low gives the mode switch back
+        /// Return switch channel (0: none): in its band (RC_RTL_LO..RC_RTL_HI) starts Return, out
+        /// of it gives the mode switch back
         pub rtl_ch: i32 = 0 as "RC_RTL_CH", range 0..=16, flags [DISARMED_ONLY];
-        /// Kill switch channel (0: none): high stops the motors at once, also in the air; arming is
-        /// refused while it is high
+        /// Kill switch channel (0: none): in its band (RC_KILL_LO..RC_KILL_HI) stops the motors at
+        /// once, also in the air; arming is refused while it is on
         pub kill_ch: i32 = 0 as "RC_KILL_CH", range 0..=16, flags [DISARMED_ONLY];
+        /// Kill switch on from this pulse (us, inclusive); on while RC_KILL_LO <= pulse <
+        /// RC_KILL_HI. LO >= HI refuses arming
+        pub kill_lo_us: i32 = 1700 as "RC_KILL_LO", range 900..=2100, flags [DISARMED_ONLY];
+        /// Kill switch on below this pulse (us, exclusive); 2100 also takes every pulse at and
+        /// above 2100
+        pub kill_hi_us: i32 = 2100 as "RC_KILL_HI", range 900..=2100, flags [DISARMED_ONLY];
+        /// Return switch on from this pulse (us, inclusive); on while RC_RTL_LO <= pulse <
+        /// RC_RTL_HI. LO >= HI refuses arming
+        pub rtl_lo_us: i32 = 1700 as "RC_RTL_LO", range 900..=2100, flags [DISARMED_ONLY];
+        /// Return switch on below this pulse (us, exclusive); 2100 also takes every pulse at and
+        /// above 2100
+        pub rtl_hi_us: i32 = 2100 as "RC_RTL_HI", range 900..=2100, flags [DISARMED_ONLY];
         /// Which link supervises the flight: 1 (default) the RC transmitter, arming needs its frames
         /// and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT within the last
         /// 3 s instead, and its silence for 3 s while armed starts the failsafe as an RC loss does
@@ -337,12 +350,20 @@ pub fn motor_outputs_valid(
     seen[..frame.motors()].iter().all(|&n| n == 1)
 }
 
-/// The four sticks and the two switches each have their own channel
-/// (a switch set to 0 is unused).
+/// The four sticks and the switches each have their own channel (a switch
+/// set to 0 is unused), and an assigned kill or return switch has a band
+/// that can be on (`LO < HI`).
 #[must_use]
 pub fn rc_channels_valid(p: &Params) -> bool {
     let mut used = 0u32;
     let rc = &p.rc;
+    let bands = [
+        (rc.kill_ch, rc.kill_lo_us, rc.kill_hi_us),
+        (rc.rtl_ch, rc.rtl_lo_us, rc.rtl_hi_us),
+    ];
+    if bands.iter().any(|&(ch, lo, hi)| ch != 0 && lo >= hi) {
+        return false;
+    }
     let chans = rc
         .map()
         .into_iter()
@@ -458,8 +479,9 @@ mod tests {
         // The count is the move's 104 plus SER7_FUNC and
         // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
         // OUT_TIM1..OUT_TIM8 (AO3), LAUNCH_CTL (DL351) and CRASH_AIR and
-        // CRASH_GND (DL355), which the image predates.
-        assert_eq!(Params::COUNT, 125);
+        // CRASH_GND (DL355), RC_KILL_LO, RC_KILL_HI, RC_RTL_LO and
+        // RC_RTL_HI (DL-new, switch bands), which the image predates.
+        assert_eq!(Params::COUNT, 129);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();
@@ -598,6 +620,25 @@ mod tests {
         assert!(rc_channels_valid(&p), "an unused switch does not count");
         set_i32(&mut p, "RC_MAP_YAW", 3);
         assert!(!rc_channels_valid(&p), "yaw and throttle share channel 3");
+    }
+
+    #[test]
+    fn a_switch_band_that_can_never_be_on_is_not_valid() {
+        let mut p = Params::DEFAULT;
+        set_i32(&mut p, "RC_KILL_LO", 1700);
+        set_i32(&mut p, "RC_KILL_HI", 1700);
+        assert!(
+            rc_channels_valid(&p),
+            "an unused kill switch does not count"
+        );
+        set_i32(&mut p, "RC_KILL_CH", 8);
+        assert!(!rc_channels_valid(&p), "kill band 1700..1700 is empty");
+        set_i32(&mut p, "RC_KILL_HI", 2100);
+        assert!(rc_channels_valid(&p));
+        set_i32(&mut p, "RC_RTL_CH", 7);
+        set_i32(&mut p, "RC_RTL_LO", 1500);
+        set_i32(&mut p, "RC_RTL_HI", 1300);
+        assert!(!rc_channels_valid(&p), "return band LO above HI");
     }
 
     #[test]
