@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# DL-new-crash: the flight of regression/zero_throttle_flip_airmode.toml (a full
+# DL355: the flight of regression/zero_throttle_flip_airmode.toml (a full
 # roll at zero throttle in Manual, recovered in the air) with every crash
 # guard at its strictest, CRASH_GND 3 and CRASH_AIR 3. The flip turns too
 # fast to be "lying upside down", it falls at well under 1 g and the sticks

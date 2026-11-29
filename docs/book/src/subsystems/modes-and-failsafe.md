@@ -460,11 +460,11 @@ runaway take-off guard and the guards on the ground) are in
 ### Crash protection
 
 Three guards stop the motors after a crash, from the behaviour of
-Betaflight and PX4 (clean room, DL-new-crash); all live in
+Betaflight and PX4 (clean room, DL355); all live in
 `multirotor/guards/` (`mod.rs` the tilt cut-off and the wiring,
 `crash.rs` the state machines, `params.rs` the two parameters). The
 defaults are Betaflight's: **only the runaway guard acts**, so the tilt
-cut-off, which acted the whole flight before DL-new-crash, is **off by
+cut-off, which acted the whole flight before DL355, is **off by
 default**. PX4's behaviour is `CRASH_AIR` 1 and `CRASH_GND` 1.
 
 The **runaway take-off guard** has no parameter and acts in every armed
@@ -509,7 +509,7 @@ clears in the arm; PX4 counts 3 s after its 1 s spool-up from arming):
 |---|---|---|
 | 0 (default) | never | never |
 | 1 | launch window | never |
-| 2 | the whole flight (the behaviour before DL-new-crash) | never |
+| 2 | the whole flight (the behaviour before DL355) | never |
 | 3 | the whole flight | launch window |
 
 Disarmed or without an attitude estimate it does nothing; arming already

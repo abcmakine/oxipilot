@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# DL-new-crash: the runaway take-off guard. The nano takes off at full throttle
+# DL355: the runaway take-off guard. The nano takes off at full throttle
 # and one motor dies at lift-off, 0.1 s later (the core is not told). The
 # other three turn it over: the rate loop's roll and pitch torque reach
 # their limit while the vehicle turns, and after 75 ms of both the guard

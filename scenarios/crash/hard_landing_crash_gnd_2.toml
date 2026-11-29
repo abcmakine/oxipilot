@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# DL-new-crash: CRASH_GND 2. The nano climbs in Stabilize, the pilot cuts the
+# DL355: CRASH_GND 2. The nano climbs in Stabilize, the pilot cuts the
 # throttle at about 3 m with the sticks centred: it falls and hits the
 # floor. The impact (the accelerometer's jerk) latches landed at once and
 # clears the rate integrator, so airmode does not bounce it back up; it

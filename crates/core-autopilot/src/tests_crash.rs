@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The crash guards at the `step()` contract (DL-new-crash): the runaway take-off
+//! The crash guards at the `step()` contract (DL355): the runaway take-off
 //! guard, `CRASH_AIR` on the tilt cut-off and `CRASH_GND`, with no plant.
 //! The state machines are tested in `multirotor/guards/tests.rs`, the
 //! flight in `scenarios/crash/`.

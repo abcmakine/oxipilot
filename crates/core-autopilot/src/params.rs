@@ -458,7 +458,7 @@ mod tests {
         // The count is the move's 104 plus SER7_FUNC and
         // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
         // OUT_TIM1..OUT_TIM8 (AO3), LAUNCH_CTL (DL351) and CRASH_AIR and
-        // CRASH_GND (DL-new-crash), which the image predates.
+        // CRASH_GND (DL355), which the image predates.
         assert_eq!(Params::COUNT, 125);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());

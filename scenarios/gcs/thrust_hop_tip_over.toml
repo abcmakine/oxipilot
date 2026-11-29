@@ -5,7 +5,7 @@
 # motors cannot hold a quad level: it rolls over. The tilt cut-off sees the
 # tilt beyond 60 degrees, waits its 0.3 s and stops the motors (disarm, a
 # critical TiltCutoff event); the hop ends with the disarm. CRASH_AIR 2:
-# the cut-off the whole flight (the default 0 is off, DL-new-crash).
+# the cut-off the whole flight (the default 0 is off, DL355).
 
 [scenario]
 name = "thrust_hop_tip_over"

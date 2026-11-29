@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The crash guards (DL-new-crash): the runaway take-off guard, always on, and
+//! The crash guards (DL355): the runaway take-off guard, always on, and
 //! the guards on the ground of `CRASH_GND`. Plain state machines, one
 //! sample per armed step; [`crate::Autopilot`] builds the sample after the
 //! control step and acts on the verdict. Clean room: from the behaviour
@@ -56,7 +56,7 @@ const IMPACT_LPF_HZ: f32 = 25.0;
 /// flight with the scenarios' strongest vibration (3 m/s² per unit motor
 /// command) peaks at 132 g/s; the simulated floor stops the vehicle at
 /// 15 g at every speed, so every SITL touchdown shows about 2100 g/s and is
-/// an impact there (DL-new-crash).
+/// an impact there (DL355).
 pub(crate) const IMPACT_JERK_GPS: f32 = 1000.0;
 /// Impact and upside down: the throttle stick at the bottom, `[0, 1]`.
 const THROTTLE_LOW: f32 = 0.05;
