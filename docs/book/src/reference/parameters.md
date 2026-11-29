@@ -120,8 +120,12 @@ the board stores them across resets, by name (see
 | `RC_MODE4` | int32 | 3 | 1 .. 7 | - | no | Flight mode at mode switch position 4: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
 | `RC_MODE5` | int32 | 4 | 1 .. 7 | - | no | Flight mode at mode switch position 5: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
 | `RC_MODE6` | int32 | 4 | 1 .. 7 | - | no | Flight mode at mode switch position 6: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
-| `RC_RTL_CH` | int32 | 0 | 0 .. 16 | - | yes | Return switch channel (0: none): high starts Return, low gives the mode switch back |
-| `RC_KILL_CH` | int32 | 0 | 0 .. 16 | - | yes | Kill switch channel (0: none): high stops the motors at once, also in the air; arming is refused while it is high |
+| `RC_RTL_CH` | int32 | 0 | 0 .. 16 | - | yes | Return switch channel (0: none): in its band (RC_RTL_LO..RC_RTL_HI) starts Return, out of it gives the mode switch back |
+| `RC_KILL_CH` | int32 | 0 | 0 .. 16 | - | yes | Kill switch channel (0: none): in its band (RC_KILL_LO..RC_KILL_HI) stops the motors at once, also in the air; arming is refused while it is on |
+| `RC_KILL_LO` | int32 | 1700 | 900 .. 2100 | - | yes | Kill switch on from this pulse (us, inclusive); on while RC_KILL_LO <= pulse < RC_KILL_HI. LO >= HI refuses arming |
+| `RC_KILL_HI` | int32 | 2100 | 900 .. 2100 | - | yes | Kill switch on below this pulse (us, exclusive); 2100 also takes every pulse at and above 2100 |
+| `RC_RTL_LO` | int32 | 1700 | 900 .. 2100 | - | yes | Return switch on from this pulse (us, inclusive); on while RC_RTL_LO <= pulse < RC_RTL_HI. LO >= HI refuses arming |
+| `RC_RTL_HI` | int32 | 2100 | 900 .. 2100 | - | yes | Return switch on below this pulse (us, exclusive); 2100 also takes every pulse at and above 2100 |
 | `RC_NEED` | int32 | 1 | 0 .. 1 | - | yes | Which link supervises the flight: 1 (default) the RC transmitter, arming needs its frames and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT within the last 3 s instead, and its silence for 3 s while armed starts the failsafe as an RC loss does (FS_HOLD_T, then Return, Land or the level descent). With 0 an RC transmitter still works if present (sticks, switches, its own loss), and the stick modes stay refused without it |
 
 ## Arming
