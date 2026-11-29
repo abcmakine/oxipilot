@@ -27,7 +27,7 @@ Context is the cost: every turn re-reads the whole session. So:
    `ground`, `blind`), the firmware's in
    `firmware/src/` (`main.rs` holds the statics, the loop interrupt and
    `main`; `setup`, `io`, `link`, `commands`, `usb_io`, `telemetry`):
-   one writer per file at a time (DL-new).
+   one writer per file at a time (DL354).
 4. **Read narrowly.** Search first, then read the lines around the hit.
    Never read whole: `crates/core-autopilot/src/lib.rs` (1300 lines) and
    `control.rs` (880), `crates/firmware/src/main.rs` (1050) and `link.rs`
@@ -167,7 +167,7 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
 ## Code style and language
 
-- **Files stay small, by topic** (DL-new). A source file over about 800
+- **Files stay small, by topic** (DL354). A source file over about 800
   lines is split by topic in the same PR that crosses the line, code moved
   only. A new topic goes into its own module, never into
   `core-autopilot/src/lib.rs` or `firmware/src/main.rs`: those two are thin

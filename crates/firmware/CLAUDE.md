@@ -3,7 +3,7 @@
 Outside the main workspace: build from this folder. `src/main.rs` (1050
 lines: the statics, boot texts, the loop interrupt `TIM6_DAC`, `main`)
 and `src/link.rs` (840) are searched, not read whole. The rest of what
-was `main.rs` is split by topic (DL-new): `setup.rs` (clocks, IMU and
+was `main.rs` is split by topic (DL354): `setup.rs` (clocks, IMU and
 baro set-up, the loop timer, `install_ctrl`), `io.rs` (`io_main`),
 `link.rs` (the MAVLink link loop, stream, log, parameters, transport),
 `commands.rs` (`COMMAND_LONG` handling), `usb_io.rs` (USB transfers),
