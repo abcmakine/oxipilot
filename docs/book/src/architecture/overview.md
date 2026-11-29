@@ -117,7 +117,7 @@ scenarios/regression battery gcs  docs/  adr/ plan/ book/ roadmap work-packages
 Every crate and its license: [Crates](../reference/crates.md).
 
 Inside `core-autopilot` the `Autopilot` methods are split by topic
-(DL-new): the vehicle-independent part (modes and their dispatch,
+(DL354): the vehicle-independent part (modes and their dispatch,
 arming, RC, failsafe, mission, commands) at the crate root, the
 multirotor-only part (flight paths on a thrust vector, landed
 detection, take-off and the thrust hop, the guards, the hover
