@@ -85,7 +85,10 @@ pub(super) fn run(s: &Snapshot, reference: &[[u32; PROBE / 4]; 2]) {
         word(" ctrl2 ", reg_read(spi + CTRL2));
         say("\r\n");
     }
-    word("oxiboot: diag plus ", u32::from(s.plus[0]) | (u32::from(s.plus[1]) << 8));
+    word(
+        "oxiboot: diag plus ",
+        u32::from(s.plus[0]) | (u32::from(s.plus[1]) << 8),
+    );
     word(" sd_clk ", reg_read(IO_MUX_SD_CLK));
     word(" want ", want);
     say("\r\n");
