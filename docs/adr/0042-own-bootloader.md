@@ -1293,7 +1293,7 @@ ROM's SPI clock divider on its normal path: the divider (1 for an
 doubles when `rtc_clk_init` moves the CPU to the PLL (APB 80 MHz); its
 dummy cycles (`ESP_ROM_SPIFLASH_DUMMY_LEN_PLUS_*`: 80 MHz 2, 40 MHz 1,
 26 and 20 MHz 0, on a base of QIO 3, DIO 1) are for that speed. ES7
-(DL-new) does the same for a firmware whose header asks for
+(DL363) does the same for a firmware whose header asks for
 80 MHz, just before the jump: the BBPLL at 320 MHz from the 40 MHz
 crystal (only when the ROM detected 40 MHz), the CPU on it at 80 MHz,
 UART0 and the ROM's delay loop following; the flash read back at the

@@ -24,7 +24,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Cube Orange+ | `boards/cube-orange-plus.toml` | STM32H757 | no (data kept for the dual-core work, ADR-0033 BC8) | see the Cube page |
 | SpeedyBee F4 Wing | none | STM32F405 | in hand, never connected | [speedybee-f4-wing.md](bench/speedybee-f4-wing.md) |
 | Crazyflie 2.1+ | `boards/crazyflie-2-1.toml` | STM32F405 | set aside (DL296) | none; its record is roadmap track CF |
-| ESP-WROOM-32 (no sensors) | none (portability check, `extras/esp32-sih`) | ESP32, two Xtensa LX6 | yes, USB only; ran 2026-11-29: the core in a simulated flight, bit for bit the host's, two cores over `Smp`, a real 1 kHz loop (DL361); boots under OxiBoot (DL362, bench ES6), its flash at 80 MHz QIO with the CPU on the PLL, paced at 1000 us as under ESP-IDF's bootloader (DL-new, bench ES7) | [esp32.md](bench/esp32.md) |
+| ESP-WROOM-32 (no sensors) | none (portability check, `extras/esp32-sih`) | ESP32, two Xtensa LX6 | yes, USB only; ran 2026-11-29: the core in a simulated flight, bit for bit the host's, two cores over `Smp`, a real 1 kHz loop (DL361); boots under OxiBoot (DL362, bench ES6), its flash at 80 MHz QIO with the CPU on the PLL, paced at 1000 us as under ESP-IDF's bootloader (DL363, bench ES7) | [esp32.md](bench/esp32.md) |
 
 ## What runs
 
