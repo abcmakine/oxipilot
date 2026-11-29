@@ -600,6 +600,6 @@ impl Autopilot {
     /// Stabilize and AltHold: the yaw is a rate only and no heading is held
     /// (as PX4, DL70). Every other mode holds its heading.
     pub(crate) fn yaw_rate_only(&self) -> bool {
-        matches!(self.mode, FlightMode::Stabilize | FlightMode::AltHold)
+        self.mode.is_yaw_rate_only()
     }
 }

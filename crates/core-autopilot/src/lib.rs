@@ -1272,11 +1272,8 @@ const fn mode_switch_position(us: u16) -> usize {
 }
 
 /// Whether the mode is one the operator flies with RC (falls to failsafe on RC/estimate loss).
-fn is_operator_mode(m: FlightMode) -> bool {
-    matches!(
-        m,
-        FlightMode::Manual | FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold
-    )
+const fn is_operator_mode(m: FlightMode) -> bool {
+    m.is_operator()
 }
 
 /// Whether the command stops the vehicle. The acceptance path of these commands is never

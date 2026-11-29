@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::SimConfig;
+use oxi_mavlink::custom_mode;
 
 const GCS: Endpoint = Endpoint {
     sysid: 255,
@@ -154,6 +155,60 @@ fn unknown_command_gets_an_unsupported_reply() {
         last_of::<CommandAck>(&f).map(|a| a.result),
         Some(result::UNSUPPORTED)
     );
+}
+
+#[test]
+fn mode_codes_are_the_mavlink_contract() {
+    let contract = [
+        (FlightMode::Disarmed, custom_mode::DISARMED),
+        (FlightMode::Manual, custom_mode::MANUAL),
+        (FlightMode::Stabilize, custom_mode::STABILIZE),
+        (FlightMode::AltHold, custom_mode::ALT_HOLD),
+        (FlightMode::PositionHold, custom_mode::POSITION_HOLD),
+        (FlightMode::Mission, custom_mode::MISSION),
+        (FlightMode::ReturnToLaunch, custom_mode::RETURN_TO_LAUNCH),
+        (FlightMode::Land, custom_mode::LAND),
+        (FlightMode::SafetyOverride, custom_mode::SAFETY_OVERRIDE),
+    ];
+    assert_eq!(contract.len(), FlightMode::ALL.len());
+    for (m, c) in contract {
+        assert_eq!(m.code(), c, "{m:?}");
+        assert_eq!(FlightMode::from_code(c), Some(m));
+    }
+}
+
+fn set_mode_command(param2: f32) -> CommandLong {
+    CommandLong {
+        param2,
+        command: cmd::DO_SET_MODE,
+        target_system: 1,
+        target_component: 1,
+        ..CommandLong::default()
+    }
+}
+
+#[test]
+fn malformed_set_mode_is_denied_and_never_disarms() {
+    let mut sim = Sim::new(SimConfig::default());
+    let mut br = MavlinkBridge::new();
+    let low_throttle = joystick(0, 0, 0);
+    let _ = run_for(&mut sim, &mut br, 5.0, low_throttle);
+    br.handle(&frame_of(&arm_command()), &mut sim);
+    let _ = run_for(&mut sim, &mut br, 0.3, low_throttle);
+    let armed = sim.autopilot().mode();
+    assert!(armed.allows_armed());
+    // NaN, negative, 0 (Disarmed), 8 (SafetyOverride), unknown, fraction.
+    for p in [f32::NAN, -1.0, 0.0, 8.0, 9.0, 2.5] {
+        br.handle(&frame_of(&set_mode_command(p)), &mut sim);
+        let f = decode_all(&br.take_outbox());
+        assert_eq!(
+            last_of::<CommandAck>(&f).map(|a| a.result),
+            Some(result::DENIED),
+            "param2 {p}"
+        );
+        let _ = run_for(&mut sim, &mut br, 0.05, low_throttle);
+        assert_eq!(sim.autopilot().mode(), armed, "param2 {p}");
+    }
 }
 
 #[test]

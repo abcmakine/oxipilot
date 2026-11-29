@@ -87,7 +87,7 @@ use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry,
     LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
     ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
-    cmd, custom_mode, encode, mode_flag, result, severity, state,
+    cmd, encode, mode_flag, result, severity, state,
 };
 #[cfg(oxi_family = "stm32f4")]
 use platform_embassy::gpio::Pin;

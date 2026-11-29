@@ -67,7 +67,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | IMU axes to body frame | `oxi_board::image::mount_rotation`, `platform_embassy::board::rotate` |
 | Serial port roles | firmware `ports.rs` `assign`; `oxi_board::ports::check`, `Role::protocol` |
 | Which STATUSTEXT and when | firmware `notices.rs` `scan` (queue), `take`, `reason`; rotation in `link.rs` `mavlink_link` |
-| Heartbeat state | firmware `telemetry.rs` `heartbeat`, `mode_to_custom`; `boot_fault` (also arming, boot STATUSTEXT, LED) |
+| Heartbeat state | firmware `telemetry.rs` `heartbeat`, `FlightMode::code`; `boot_fault` (also arming, boot STATUSTEXT, LED) |
 | LED pattern | firmware `led.rs` `pattern` |
 | VTX power and channel | firmware `vtx.rs`; `oxi_drivers::vtx` (`Levels::pick`, `BANDS_MHZ`) |
 | What the OSD draws and where | `oxi_osd::render::render` (elements, warning order in firmware `osd.rs` `snapshot`); positions `oxi_osd::settings` (`DEFS`, `pack`) |

@@ -362,19 +362,11 @@ pub fn rc_channels_valid(p: &Params) -> bool {
     true
 }
 
-/// The flight mode of an `RC_MODEn` value (the heartbeat's mode numbers).
+/// The flight mode of an `RC_MODEn` value (the heartbeat's mode numbers,
+/// [`FlightMode::from_selected_code`]).
 #[must_use]
 pub const fn mode_from_code(c: i32) -> Option<FlightMode> {
-    match c {
-        1 => Some(FlightMode::Manual),
-        2 => Some(FlightMode::Stabilize),
-        3 => Some(FlightMode::AltHold),
-        4 => Some(FlightMode::PositionHold),
-        5 => Some(FlightMode::Mission),
-        6 => Some(FlightMode::ReturnToLaunch),
-        7 => Some(FlightMode::Land),
-        _ => None,
-    }
+    FlightMode::from_selected_code(c)
 }
 
 /// A parameter in seconds as a [`Duration`] (not finite or not positive:

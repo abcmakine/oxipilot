@@ -53,6 +53,13 @@ forced landing while the fence forces it). Any armed mode -> Disarmed.
 | SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost); with a silent IMU a sink thrust without torque, see [IMU loss](#imu-loss) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
+They are `FlightMode::code` (`core-types`), written once; a mode request
+(`DO_SET_MODE` on the board and in SITL, an `RC_MODEn` position) is
+decoded by `FlightMode::from_set_mode` / `from_selected_code`, which
+accept only the modes `FlightMode::is_selectable` lists (Manual ..
+Land). A request that is not a number, negative, a fraction, 0 or 8 is
+refused: a malformed mode request never disarms and never asks for
+SafetyOverride.
 
 PositionHold, Return and Land are flown together in SITL by
 `scenarios/position/` (roadmap D5, D6): 3.4 m/s wind with 1 m/s gusts,

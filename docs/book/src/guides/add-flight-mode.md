@@ -40,14 +40,17 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
 5. **Log.** `wire_enum!(FlightMode { ... })` in `crates/log/src/wire.rs`:
    next free number (0..=8 are taken), never reused; raise
    `SCHEMA_VERSION`.
-6. **MAVLink number.** `custom_mode` in `crates/mavlink/src/lib.rs` (next
-   free number), `mode_to_custom` in `crates/firmware/src/telemetry.rs`,
-   `mode_to_custom` and `custom_to_mode` in
-   `sim/runner/src/mavlink_link.rs`, and the table in
-   [MAVLink contract](../reference/mavlink.md).
-7. **Selectable from the board.** `core_command` (`DO_SET_MODE`) accepts
-   what `params::mode_from_code` returns (1..7). To put it on the
-   transmitter's mode switch, extend `mode_from_code` and raise `max` of
+6. **MAVLink number.** The variant's discriminant in `FlightMode`
+   (`crates/core-types/src/mode.rs`, next free number) and its place in
+   `FlightMode::ALL`; the same number in `custom_mode` in
+   `crates/mavlink/src/lib.rs` (the SITL test
+   `mode_codes_are_the_mavlink_contract` holds the two equal), and the
+   table in [MAVLink contract](../reference/mavlink.md). The board and the
+   SITL report and decode through `FlightMode::code` and `from_code`.
+7. **Selectable.** `DO_SET_MODE` (board and SITL) and `RC_MODEn` accept
+   what `FlightMode::from_set_mode` / `from_selected_code` return: the
+   modes `FlightMode::is_selectable` lists. To put it on the
+   transmitter's mode switch, add it there and raise `max` of
    `RC_MODE1` .. `RC_MODE6` in `DEFS` (then regenerate the parameter page,
    see [Add a parameter](add-parameter.md)).
 8. **Notices.** `crates/firmware/src/notices.rs`, `mode`: add it to `ALL`
@@ -68,7 +71,8 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
 
 | Miss | Caught by |
 |---|---|
-| Log, notices, scenario, SITL `custom_mode` mapping, firmware `mode_to_custom` | build (exhaustive matches): `test`, `lint`, `size` for the firmware |
+| Log, notices, scenario, `FlightMode::is_selectable` | build (exhaustive matches): `test`, `lint`, `size` for the firmware |
+| `FlightMode::ALL` or `custom_mode` out of step with the discriminants | `test` (`every_code_decodes_to_its_mode`, `mode_codes_are_the_mavlink_contract`) |
 | No `handle_command` arm or no `control` branch | only behaviour tests: both `match`es have a catch-all |
 | Notices `ALL` without the mode | nothing: the notice prints `?` |
 | `SCHEMA_VERSION` | nothing: review it |
