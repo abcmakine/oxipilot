@@ -5,7 +5,7 @@ An ESP-WROOM-32 (ESP32 rev 3.0, two Xtensa LX6 cores at 240 MHz, 4 MB
 flash, CP2102 USB serial) with no sensors. There is no board file: the
 core runs with the simulated vehicle on the chip (`extras/esp32-sih`,
 its README has the commands), as a check that the core ports to a chip
-family the project has no board for (DL-new). It is not part of the
+family the project has no board for (DL361). It is not part of the
 gates. Ids carry the prefix `ES`.
 
 ## Open
