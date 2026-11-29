@@ -412,4 +412,4 @@ marked "not used" was not used on `main` when the log was split
 | DL353 | 2026-11-29 | Owner | yaw torque low-pass at a fixed 2 Hz (PX4 `MC_YAW_TQ_CUTOFF` default) against the small vehicle's yaw limit cycle ... |
 | DL354 | 2026-11-29 | Owner | `core-autopilot` `lib.rs` and firmware `main.rs` split into topic modules, code moved only ... |
 | DL355 | 2026-11-29 | Owner | crash protection: runaway take-off guard always on, `CRASH_AIR` (tilt cut-off, default 0: off, a change) and `CRASH_GND` (no take-off, impact, upside down; default 0) ... |
-| DL-new | 2026-11-29 | Owner | one mode-number contract (`FlightMode::code`) and one `DO_SET_MODE` decoder for board and SITL; a malformed request is DENIED, never a disarm ... |
+| DL356 | 2026-11-29 | Owner | one mode-number contract (`FlightMode::code`) and one `DO_SET_MODE` decoder for board and SITL; a malformed request is DENIED, never a disarm ... |
