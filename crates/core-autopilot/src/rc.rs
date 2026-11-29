@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// The top of a band switch's range (us): a band ending here takes every
+/// pulse at and above it.
+const SWITCH_TOP_US: i32 = 2100;
+
 /// The arm and return switches' last readings; only this module reads or
 /// writes them.
 #[derive(Clone, Debug)]
@@ -69,11 +73,26 @@ impl Autopilot {
         rc.raw(usize::try_from(ch - 1).ok()?)
     }
 
-    /// The kill switch is high (above 1700 us). Off without the channel or
-    /// with a lost link.
+    /// A band switch (kill, return): `Some(true)` while `lo <= us < hi`,
+    /// where `hi` at the top of the range (2100 us) also takes every pulse
+    /// above it, so the stick's end is never lost. `None` without the
+    /// channel or without a fresh frame (PX4: a lost link is no switch
+    /// position). An empty band (`lo >= hi`) is never on; arming refuses
+    /// it (`rc_channels_valid`).
+    pub(crate) fn band_switch(&self, ch: i32, lo: i32, hi: i32) -> Option<bool> {
+        if !self.rc_fresh {
+            return None;
+        }
+        let us = i32::from(self.rc_channel_us(ch)?);
+        Some(lo < hi && us >= lo && (us < hi || hi >= SWITCH_TOP_US))
+    }
+
+    /// The kill switch is in its band (`RC_KILL_LO` .. `RC_KILL_HI`, by
+    /// default 1700 us and above). Off without the channel or a fresh
+    /// frame.
     pub(crate) fn kill_switch_on(&self) -> bool {
-        self.rc_channel_us(self.params.rc.kill_ch)
-            .is_some_and(|us| us >= 1700)
+        let rc = &self.params.rc;
+        self.band_switch(rc.kill_ch, rc.kill_lo_us, rc.kill_hi_us) == Some(true)
     }
 
     /// The arm and mode switches (ADR-0015), on every fresh RC frame. They
@@ -85,7 +104,7 @@ impl Autopilot {
             source: CommandSource::Rc,
             command,
         };
-        // Kill switch (PX4's kill switch): high stops the motors at once,
+        // Kill switch (PX4's kill switch): on stops the motors at once,
         // wherever the vehicle is; `arm_reject_reason` keeps it from
         // arming, whoever asks.
         if self.kill_switch_on() && self.mode.allows_armed() {
@@ -132,15 +151,17 @@ impl Autopilot {
         }
         // Return switch: tracked on every frame, armed or not, and the
         // first reading sets the state without an edge (as the arm switch):
-        // arming with it already high does not start Return.
-        let rtl = self.rc_channel_us(self.params.rc.rtl_ch).map(|us| {
-            let high = match us {
-                0..1300 => false,
-                1700.. => true,
-                _ => self.switches.rtl_sw.unwrap_or(false),
-            };
-            (high, self.switches.rtl_sw.replace(high))
-        });
+        // arming with it already high does not start Return. Without a
+        // fresh frame it is no position and is forgotten, so the first
+        // frame after a loss is not an edge either (PX4).
+        let rc = &self.params.rc;
+        let rtl = match self.band_switch(rc.rtl_ch, rc.rtl_lo_us, rc.rtl_hi_us) {
+            Some(high) => Some((high, self.switches.rtl_sw.replace(high))),
+            None => {
+                self.switches.rtl_sw = None;
+                None
+            }
+        };
         // Mode switch: acts on a change of position, and once after arming.
         // In the failsafe only on a change (PX4's takeover by the mode
         // switch, DL268): one that has not moved since does nothing, and a

@@ -152,7 +152,7 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
         Some(RejectReason::NotArmed) => "not armed",
         Some(RejectReason::UnexpectedReset) => "unexpected reset, reboot",
         Some(RejectReason::MotorOutputs) => "motor outputs (OUTn_FUNC)",
-        Some(RejectReason::RcChannels) => "two RC functions on one channel",
+        Some(RejectReason::RcChannels) => "RC channel shared or switch LO >= HI",
         Some(RejectReason::KillSwitch) => "kill switch is on",
         Some(RejectReason::NotLevel) => "not level (or IMU rotation wrong)",
         Some(RejectReason::PlatformFault) => platform.fault,

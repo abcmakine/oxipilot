@@ -314,7 +314,7 @@ path from the ground station is in
 | 12 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell; never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
 | 13 | `RcMissing` (11) | `RC_NEED` 1 (default) and no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
 | 14 | `NoGroundStation` (27) | `RC_NEED` 0 and no ground-station HEARTBEAT within 3 s (`Inputs::gcs_heartbeat`): nothing would notice the supervising link go silent | `no ground station heartbeat` | `rc_need_0_arms_without_any_rc_and_needs_the_ground_station_instead` |
-| 15 | `RcChannels` (16) | two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`) | `two RC functions on one channel` | `two_rc_functions_on_one_channel_refuse_arming` |
+| 15 | `RcChannels` (16) | two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`), or an assigned kill or return switch has an empty band (`RC_KILL_LO` >= `RC_KILL_HI`, `RC_RTL_LO` >= `RC_RTL_HI`) | `RC channel shared or switch LO >= HI` | `two_rc_functions_on_one_channel_refuse_arming`, `an_empty_switch_band_refuses_arming` |
 | 16 | `ThrottleNotLow` (12) | fresh RC frames (with `RC_NEED` 0 too, when a transmitter is there) and the throttle stick is not at the bottom (5 %) | `throttle not low` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`, `the_arm_switch_refuses_with_throttle_up_and_does_not_retry_until_cycled`, `rc_need_0_with_a_transmitter_keeps_the_throttle_low_rule` |
 
 Refusals outside `arm_reject_reason`:
@@ -415,16 +415,27 @@ ground station sends, so they get the same checks:
   stays until the switch moves; a mode that cannot start is refused and
   the old one stays. Not while the failsafe holds the vehicle.
 
-- **Return switch** `RC_RTL_CH` (default 0, not used; ADR-0017): low to
-  high asks for Return; low hands the mode back to the mode switch's
+- **Return switch** `RC_RTL_CH` (default 0, not used; ADR-0017): into its
+  band asks for Return; out of it hands the mode back to the mode switch's
   slot. It is tracked on every frame, disarmed too, and the first reading
-  is not an edge: arming with it already high does not start Return (cycle
+  is not an edge: arming with it already on does not start Return (cycle
   it). While Return flies the mode switch waits; a refused Return (no
   position or home) leaves the mode switch working.
-- **Kill switch** `RC_KILL_CH` (default 0, not used): high stops the
-  motors at once, also in the air (an emergency stop from the RC source),
-  and every arm is refused while it is high (`KillSwitch`), a ground
-  station's too.
+- **Kill switch** `RC_KILL_CH` (default 0, not used): in its band stops
+  the motors at once, also in the air (an emergency stop from the RC
+  source), and every arm is refused while it is on (`KillSwitch`), a
+  ground station's too.
+- **Switch bands** (DL357): the kill and the return switch are on while
+  `RC_KILL_LO` <= pulse < `RC_KILL_HI` (and `RC_RTL_LO`, `RC_RTL_HI`), in
+  us; a band ending at 2100 also takes every pulse above it, so the
+  stick's end is never lost. The default 1700..2100 is "1700 us and
+  above"; 1300..1700 is the middle of a three-position switch, 900..1300
+  an inverted switch. No hysteresis at the edges (as Betaflight's ranges;
+  OxiDeck sets them in 25 us steps, the firmware takes any value). An
+  assigned switch with LO >= HI can never be on and refuses arming
+  (`RcChannels`). Without a fresh RC frame both switches read off and the
+  return switch's last position is forgotten, so the first frame after a
+  loss is not an edge (PX4); the failsafe has the vehicle meanwhile.
 
 The channels are read every step, so a change applies at once. OxiDeck
 finds a channel by watching which one moves when the user presses
