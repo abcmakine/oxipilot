@@ -1864,6 +1864,33 @@ fn unidirectional_dshot_needs_no_esc_reply_to_arm() {
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
 
+#[test]
+fn the_gyro_rpm_notch_follows_the_escs_only_when_enabled() {
+    // 1000 us per electrical revolution, 14 poles: 143 Hz rotor, three
+    // harmonics on 4 motors (the third, 429 Hz, under 0.45 · 1 kHz).
+    let spinning = [1000_u16; 4];
+    // GYRO_RPM_EN 0 (default): replies leave the gyro alone.
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 10, 0.0);
+    let _ = rpm_step(&mut a, 10, rc8(1000, 1000, 1000), Some(&spinning));
+    assert_eq!(a.att_ctrl.rpm_notch().active(), 0);
+    // Enabled: every notch runs, and goes out once the replies stop.
+    let mut c = Config::sitl();
+    let _ = c.params.set(
+        &core_types::ParamId::from_name("GYRO_RPM_EN"),
+        core_types::ParamValue::I32(1),
+        false,
+    );
+    let mut a = Autopilot::new(c);
+    let _ = run_still(&mut a, 0, 10, 0.0);
+    let _ = rpm_step(&mut a, 10, rc8(1000, 1000, 1000), Some(&spinning));
+    assert_eq!(a.att_ctrl.rpm_notch().active(), 12);
+    for k in 11..=200 {
+        let _ = rpm_step(&mut a, k, rc8(1000, 1000, 1000), None);
+    }
+    assert_eq!(a.att_ctrl.rpm_notch().active(), 0);
+}
+
 /// An RC step with the platform's control loop overloaded (or not).
 fn load_step(
     a: &mut Autopilot,

@@ -477,8 +477,9 @@ mod tests {
         // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
         // OUT_TIM1..OUT_TIM8 (AO3), LAUNCH_CTL (DL351) and CRASH_AIR and
         // CRASH_GND (DL355), RC_KILL_LO, RC_KILL_HI, RC_RTL_LO and
-        // RC_RTL_HI (DL357, switch bands), which the image predates.
-        assert_eq!(Params::COUNT, 129);
+        // RC_RTL_HI (DL357, switch bands), GYRO_RPM_EN, GYRO_RPM_HMC and
+        // GYRO_RPM_MIN (the gyro's RPM notch), which the image predates.
+        assert_eq!(Params::COUNT, 132);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();

@@ -37,7 +37,9 @@ use core_math::filter::LowPass2V3;
 use core_types::{Quat, SaturationFlags, Vec3};
 
 pub mod params;
+pub mod rpm_notch;
 pub use params::{AltitudeParams, ManualParams, PositionParams, RateParams, StabilizeParams};
+pub use rpm_notch::{RpmNotch, RpmNotchConfig};
 
 /// Default cutoff of the first-order low-pass on the derivative term, Hz
 /// (PX4's `IMU_DGYRO_CUTOFF` default): the derivative of a gyro amplifies
@@ -117,6 +119,9 @@ pub struct AttitudeController {
     gains: AttitudeGains,
     dt_s: f32,
     gyro_f: LowPass2V3,
+    /// The motor-following notches after the low-pass (`GYRO_RPM_EN`,
+    /// ADR-0021 order).
+    rpm_notch: RpmNotch,
     prev_gyro_f: Vec3,
     /// Filtered derivative of the filtered gyro, rad/s².
     accel_f: Vec3,
@@ -160,6 +165,7 @@ impl AttitudeController {
             gains,
             dt_s,
             gyro_f: LowPass2V3::new(gains.filter_hz, loop_rate_hz),
+            rpm_notch: RpmNotch::new(loop_rate_hz),
             prev_gyro_f: Vec3::ZERO,
             accel_f: Vec3::ZERO,
             d_alpha: if dt_s > 0.0 { dt_s / (dt_s + rc) } else { 0.0 },
@@ -235,11 +241,29 @@ impl AttitudeController {
         self.unallocated = Vec3::new(f(u.x), f(u.y), f(u.z));
     }
 
+    /// Follows the ESC speed replies of this step with the gyro's RPM
+    /// notches ([`rpm_notch`]); call it every step, before the rate loop.
+    pub fn update_rpm(
+        &mut self,
+        t: core_types::Timestamp,
+        samples: &[core_types::EscRpmSample],
+        cfg: &RpmNotchConfig,
+    ) {
+        self.rpm_notch.update(t, samples, cfg);
+    }
+
+    /// The gyro's RPM notch bank (diagnostics).
+    #[must_use]
+    pub const fn rpm_notch(&self) -> &RpmNotch {
+        &self.rpm_notch
+    }
+
     /// Settles the filters to `gyro_rps` and clears the integrator (at
     /// arming and every step while control is disabled: no jump when it
     /// engages).
     pub fn reset(&mut self, gyro_rps: Vec3) {
         self.gyro_f.reset(gyro_rps);
+        self.rpm_notch.reset();
         self.prev_gyro_f = gyro_rps;
         self.accel_f = Vec3::ZERO;
         self.integ = Vec3::ZERO;
@@ -300,7 +324,7 @@ impl AttitudeController {
     pub fn update_rate(&mut self, gyro_rps: Vec3, w_sp: Vec3) -> Vec3 {
         self.att_sp = None;
         self.rate_sp_rps = if w_sp.is_finite() { w_sp } else { Vec3::ZERO };
-        let w_f = self.gyro_f.apply(gyro_rps);
+        let w_f = self.rpm_notch.apply(self.gyro_f.apply(gyro_rps));
         let raw = if self.dt_s > 0.0 {
             (w_f - self.prev_gyro_f) / self.dt_s
         } else {

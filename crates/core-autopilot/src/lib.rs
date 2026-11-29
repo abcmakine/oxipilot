@@ -868,6 +868,8 @@ impl Autopilot {
         {
             self.esc_rpm_ok_t = Some(t);
         }
+        self.att_ctrl
+            .update_rpm(t, input.esc_rpm, &self.rpm_notch_config());
 
         // 1. Time. Time going backwards is not accepted: the state does not advance, but
         //    the stop path is not closed and the actuators stay at the last command.
