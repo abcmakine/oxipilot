@@ -472,9 +472,9 @@ pub enum RejectReason {
     /// A motor position of the frame has no output, or two (`OUTn_FUNC`).
     MotorOutputs,
     /// Two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`,
-    /// `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`), or an assigned kill or
-    /// return switch has an empty band (`RC_KILL_LO` >= `RC_KILL_HI`,
-    /// `RC_RTL_LO` >= `RC_RTL_HI`).
+    /// `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`), or an assigned arm, kill
+    /// or return switch has an empty band (`RC_ARM_LO` >= `RC_ARM_HI`,
+    /// `RC_KILL_LO` >= `RC_KILL_HI`, `RC_RTL_LO` >= `RC_RTL_HI`).
     RcChannels,
     /// The kill switch is on.
     KillSwitch,

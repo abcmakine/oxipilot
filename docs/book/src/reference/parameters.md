@@ -112,7 +112,9 @@ the board stores them across resets, by name (see
 | `RC_MAP_PITCH` | int32 | 2 | 1 .. 16 | - | yes | Receiver channel of the pitch stick |
 | `RC_MAP_THR` | int32 | 3 | 1 .. 16 | - | yes | Receiver channel of the throttle stick |
 | `RC_MAP_YAW` | int32 | 4 | 1 .. 16 | - | yes | Receiver channel of the yaw stick |
-| `RC_ARM_CH` | int32 | 5 | 0 .. 16 | - | yes | Arm switch channel (0: none): arms on low-to-high with throttle low, disarms when low on the ground or at low throttle |
+| `RC_ARM_CH` | int32 | 5 | 0 .. 16 | - | yes | Arm switch channel (0: none): arms on entering its band (RC_ARM_LO..RC_ARM_HI) with throttle low, disarms out of it on the ground or at low throttle |
+| `RC_ARM_LO` | int32 | 1700 | 900 .. 2100 | - | yes | Arm switch on from this pulse (us, inclusive); on while RC_ARM_LO <= pulse < RC_ARM_HI. LO >= HI refuses arming |
+| `RC_ARM_HI` | int32 | 2100 | 900 .. 2100 | - | yes | Arm switch on below this pulse (us, exclusive); 2100 also takes every pulse at and above 2100 |
 | `RC_MODE_CH` | int32 | 6 | 0 .. 16 | - | no | Mode switch channel (0: none); six positions, RC_MODE1..6 |
 | `RC_MODE1` | int32 | 2 | 1 .. 7 | - | no | Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |
 | `RC_MODE2` | int32 | 2 | 1 .. 7 | - | no | Flight mode at mode switch position 2: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission, 6 Return, 7 Land |

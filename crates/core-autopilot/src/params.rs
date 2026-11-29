@@ -102,9 +102,15 @@ oxi_params::group! {
         pub map_thr: i32 = 3 as "RC_MAP_THR", range 1..=16, flags [DISARMED_ONLY];
         /// Receiver channel of the yaw stick
         pub map_yaw: i32 = 4 as "RC_MAP_YAW", range 1..=16, flags [DISARMED_ONLY];
-        /// Arm switch channel (0: none): arms on low-to-high with throttle low, disarms when low on the
-        /// ground or at low throttle
+        /// Arm switch channel (0: none): arms on entering its band (RC_ARM_LO..RC_ARM_HI) with
+        /// throttle low, disarms out of it on the ground or at low throttle
         pub arm_ch: i32 = 5 as "RC_ARM_CH", range 0..=16, flags [DISARMED_ONLY];
+        /// Arm switch on from this pulse (us, inclusive); on while RC_ARM_LO <= pulse < RC_ARM_HI.
+        /// LO >= HI refuses arming
+        pub arm_lo_us: i32 = 1700 as "RC_ARM_LO", range 900..=2100, flags [DISARMED_ONLY];
+        /// Arm switch on below this pulse (us, exclusive); 2100 also takes every pulse at and above
+        /// 2100
+        pub arm_hi_us: i32 = 2100 as "RC_ARM_HI", range 900..=2100, flags [DISARMED_ONLY];
         /// Mode switch channel (0: none); six positions, RC_MODE1..6
         pub mode_ch: i32 = 6 as "RC_MODE_CH", range 0..=16;
         /// Flight mode at mode switch position 1: 1 Manual (rate), 2 Stabilize, 3 AltHold, 4
@@ -356,13 +362,14 @@ pub fn motor_outputs_valid(
 }
 
 /// The four sticks and the switches each have their own channel (a switch
-/// set to 0 is unused), and an assigned kill or return switch has a band
-/// that can be on (`LO < HI`).
+/// set to 0 is unused), and an assigned arm, kill or return switch has a
+/// band that can be on (`LO < HI`).
 #[must_use]
 pub fn rc_channels_valid(p: &Params) -> bool {
     let mut used = 0u32;
     let rc = &p.rc;
     let bands = [
+        (rc.arm_ch, rc.arm_lo_us, rc.arm_hi_us),
         (rc.kill_ch, rc.kill_lo_us, rc.kill_hi_us),
         (rc.rtl_ch, rc.rtl_lo_us, rc.rtl_hi_us),
     ];
@@ -477,8 +484,9 @@ mod tests {
         // SER8_FUNC (DL317), OUT9_FUNC..OUT16_FUNC (ADR-0048 AO2) and
         // OUT_TIM1..OUT_TIM8 (AO3), LAUNCH_CTL (DL351) and CRASH_AIR and
         // CRASH_GND (DL355), RC_KILL_LO, RC_KILL_HI, RC_RTL_LO and
-        // RC_RTL_HI (DL357, switch bands), which the image predates.
-        assert_eq!(Params::COUNT, 129);
+        // RC_RTL_HI (DL357, switch bands), RC_ARM_LO and RC_ARM_HI
+        // (DL-new, arm switch band), which the image predates.
+        assert_eq!(Params::COUNT, 131);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();
@@ -636,6 +644,14 @@ mod tests {
         set_i32(&mut p, "RC_RTL_LO", 1500);
         set_i32(&mut p, "RC_RTL_HI", 1300);
         assert!(!rc_channels_valid(&p), "return band LO above HI");
+        set_i32(&mut p, "RC_RTL_HI", 2100);
+        assert!(rc_channels_valid(&p));
+        // The arm switch is on channel 5 by default, so its band counts.
+        set_i32(&mut p, "RC_ARM_LO", 1800);
+        set_i32(&mut p, "RC_ARM_HI", 1800);
+        assert!(!rc_channels_valid(&p), "arm band 1800..1800 is empty");
+        set_i32(&mut p, "RC_ARM_CH", 0);
+        assert!(rc_channels_valid(&p), "an unused arm switch does not count");
     }
 
     #[test]
