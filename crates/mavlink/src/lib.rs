@@ -188,6 +188,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         LogRequestEnd::ID => Some(LogRequestEnd::CRC_EXTRA),
         LoggingData::ID => Some(LoggingData::CRC_EXTRA),
         ComponentMetadata::ID => Some(ComponentMetadata::CRC_EXTRA),
+        AutopilotVersion::ID => Some(AutopilotVersion::CRC_EXTRA),
         _ => None,
     }
 }
@@ -1346,6 +1347,91 @@ msg!(
     }
 );
 
+/// A fixed 8-byte field (`uint8_t[8]`, the custom version hashes).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Bytes8(pub [u8; 8]);
+
+impl Bytes8 {
+    const fn to_le_bytes(self) -> [u8; 8] {
+        self.0
+    }
+    const fn from_le_bytes(b: [u8; 8]) -> Self {
+        Self(b)
+    }
+}
+
+/// A fixed 18-byte field (`uint8_t[18]`, `AUTOPILOT_VERSION.uid2`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Bytes18(pub [u8; 18]);
+
+impl Bytes18 {
+    const fn to_le_bytes(self) -> [u8; 18] {
+        self.0
+    }
+    const fn from_le_bytes(b: [u8; 18]) -> Self {
+        Self(b)
+    }
+}
+
+msg!(
+    /// AUTOPILOT_VERSION (#148): the firmware's version, build hash,
+    /// capabilities and the board's unique id; sent on
+    /// `MAV_CMD_REQUEST_MESSAGE` (param1 148) and
+    /// `MAV_CMD_REQUEST_AUTOPILOT_CAPABILITIES`.
+    AutopilotVersion, id = 148, crc = 178, len = 78, {
+        /// `MAV_PROTOCOL_CAPABILITY` bits ([`capability`]).
+        capabilities: u64,
+        /// The board's unique id (0: unknown).
+        uid: u64,
+        /// Firmware version ([`sw_version`]).
+        flight_sw_version: u32,
+        /// Middleware version (0: none).
+        middleware_sw_version: u32,
+        /// Operating system version (0: none).
+        os_sw_version: u32,
+        /// Hardware version (0: not given).
+        board_version: u32,
+        /// USB vendor id (0: not given).
+        vendor_id: u16,
+        /// USB product id (0: not given).
+        product_id: u16,
+        /// The firmware's build hash: the first 8 characters of the git
+        /// commit, as ASCII.
+        flight_custom_version: Bytes8,
+        /// Middleware build hash.
+        middleware_custom_version: Bytes8,
+        /// Operating system build hash.
+        os_custom_version: Bytes8,
+        /// The full unique id, zero-padded (extension).
+        uid2: Bytes18,
+    }
+);
+
+/// `FIRMWARE_VERSION_TYPE` values.
+pub mod version_type {
+    /// Development build.
+    pub const DEV: u8 = 0;
+    /// Official release.
+    pub const OFFICIAL: u8 = 255;
+}
+
+/// The standard `flight_sw_version` encoding:
+/// `major << 24 | minor << 16 | patch << 8 | FIRMWARE_VERSION_TYPE`.
+#[must_use]
+pub const fn sw_version(major: u8, minor: u8, patch: u8, kind: u8) -> u32 {
+    (major as u32) << 24 | (minor as u32) << 16 | (patch as u32) << 8 | kind as u32
+}
+
+/// `MAV_PROTOCOL_CAPABILITY` bits.
+pub mod capability {
+    /// Parameters as float (`PARAM_VALUE`'s `REAL32`).
+    pub const PARAM_FLOAT: u64 = 2;
+    /// Integer parameters C-cast into the float field.
+    pub const PARAM_ENCODE_C_CAST: u64 = 4096;
+    /// MAVLink 2.
+    pub const MAVLINK2: u64 = 8192;
+}
+
 msg!(
     /// LOG_REQUEST_LIST (#117): the ground asks for the log entries
     /// `start..=end` (`0..=0xFFFF`: all); answered with LOG_ENTRY.
@@ -1561,6 +1647,8 @@ pub mod cmd {
     pub const MISSION_START: u16 = 300;
     /// `MAV_CMD_REQUEST_MESSAGE`: param1 the message id to send once.
     pub const REQUEST_MESSAGE: u16 = 512;
+    /// `MAV_CMD_REQUEST_AUTOPILOT_CAPABILITIES`: send AUTOPILOT_VERSION.
+    pub const REQUEST_AUTOPILOT_CAPABILITIES: u16 = 520;
     /// COMPONENT_ARM_DISARM (param1: 1 arm, 0 disarm).
     pub const COMPONENT_ARM_DISARM: u16 = 400;
     /// `MAV_CMD_LOGGING_START`: start (Oxipilot: restart, header first)

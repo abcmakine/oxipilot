@@ -200,10 +200,12 @@ pub(crate) async fn handle_command(c: &CommandLong, class: &mut Transport, seq: 
             log::stream_command(c.command == cmd::LOGGING_START);
             result::ACCEPTED
         }
+    } else if c.command == cmd::REQUEST_AUTOPILOT_CAPABILITIES {
+        result::ACCEPTED
     } else if c.command == cmd::REQUEST_MESSAGE {
-        // Only COMPONENT_METADATA is sent on request (ADR-0048 AO1);
-        // the streamed messages come anyway.
-        if metadata_requested(c) {
+        // Only COMPONENT_METADATA (ADR-0048 AO1) and AUTOPILOT_VERSION are
+        // sent on request; the streamed messages come anyway.
+        if metadata_requested(c) || version_requested(c) {
             result::ACCEPTED
         } else {
             result::UNSUPPORTED
@@ -295,8 +297,14 @@ pub(crate) async fn handle_command(c: &CommandLong, class: &mut Transport, seq: 
         result::UNSUPPORTED
     };
     send_ack(c.command, r, class, seq).await;
-    if c.command == cmd::REQUEST_MESSAGE && r == result::ACCEPTED {
-        send_metadata(class, seq).await;
+    if r == result::ACCEPTED {
+        if c.command == cmd::REQUEST_AUTOPILOT_CAPABILITIES
+            || (c.command == cmd::REQUEST_MESSAGE && version_requested(c))
+        {
+            send_version(class, seq).await;
+        } else if c.command == cmd::REQUEST_MESSAGE {
+            send_metadata(class, seq).await;
+        }
     }
     if save && !armed && params::fits() {
         // Across a reset: the next boot erases and writes sector 10
@@ -403,6 +411,23 @@ pub(crate) fn metadata_requested(c: &CommandLong) -> bool {
     #[allow(clippy::float_cmp, reason = "exact protocol value")]
     let asked = c.param1 == 397.0;
     asked
+}
+
+/// `MAV_CMD_REQUEST_MESSAGE` for `AUTOPILOT_VERSION` (param1 148).
+pub(crate) fn version_requested(c: &CommandLong) -> bool {
+    #[allow(clippy::float_cmp, reason = "exact protocol value")]
+    let asked = c.param1 == 148.0;
+    asked
+}
+
+/// `AUTOPILOT_VERSION`: the firmware's version, build hash and the MCU's
+/// unique id (`version::message`).
+pub(crate) async fn send_version(class: &mut Transport, seq: &mut u8) {
+    let m = crate::version::message();
+    let mut b = [0u8; MAX_FRAME_LEN];
+    let n = encode(&m, *seq, VEHICLE, &mut b);
+    *seq = seq.wrapping_add(1);
+    let _ = write(class, &b[..n]).await;
 }
 
 /// `COMPONENT_METADATA`: the general metadata file of this image's board,

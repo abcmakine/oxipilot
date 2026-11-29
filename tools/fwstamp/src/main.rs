@@ -11,7 +11,7 @@
 //!   slot A, header size = the vector table's alignment, the chip's device
 //!   id and the layout id from the MCU table.
 //! - `fwstamp apj --board <boards/x.toml> --mcu <mcu/chip.toml> --image
-//!   <board.oxb> <firmware.bin> <out.apj>`: for a board still loaded
+//!   <board.oxb> [--version 1.2.3] <firmware.bin> <out.apj>`: for a board still loaded
 //!   through its shipped bootloader (`[boot.interim]`): stamps the
 //!   firmware and writes the upload file that bootloader's uploader takes,
 //!   the board image carried at its layout address ([`apj`]).
@@ -24,7 +24,7 @@ use std::process::ExitCode;
 
 use oxi_board::fwstamp::{self, mcuboot};
 
-const USAGE: &str = "usage: fwstamp <firmware.bin>\n       fwstamp pack --mcu <mcu/chip.toml> [--version 1.2.3+4] [--vehicles copter,plane,...] [--board-class N] [--min-oxiboot 1.2.3] <firmware.bin> <out.img>\n       fwstamp apj --board <boards/x.toml> --mcu <mcu/chip.toml> --image <board.oxb> <firmware.bin> <out.apj>
+const USAGE: &str = "usage: fwstamp <firmware.bin>\n       fwstamp pack --mcu <mcu/chip.toml> [--version 1.2.3+4] [--vehicles copter,plane,...] [--board-class N] [--min-oxiboot 1.2.3] <firmware.bin> <out.img>\n       fwstamp apj --board <boards/x.toml> --mcu <mcu/chip.toml> --image <board.oxb> [--version 1.2.3] <firmware.bin> <out.apj>
        fwstamp show <file>";
 
 fn main() -> ExitCode {
@@ -181,6 +181,7 @@ fn pack(args: &[String]) -> Result<(), String> {
 /// `fwstamp apj` (ADR-0033 BC7e, ADR-0042 part 9.2 stage 1).
 fn upload_file(args: &[String]) -> Result<(), String> {
     let (mut board, mut mcu, mut image) = (None, None, None);
+    let mut version = "0.0.0".to_string();
     let mut files = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -193,6 +194,12 @@ fn upload_file(args: &[String]) -> Result<(), String> {
             "--board" => board = Some(val()?),
             "--mcu" => mcu = Some(val()?),
             "--image" => image = Some(val()?),
+            "--version" => {
+                let v = val()?;
+                mcuboot::Version::parse(&v)
+                    .ok_or_else(|| format!("--version `{v}`: expected 1.2.3"))?;
+                version = v;
+            }
             f if !f.starts_with('-') => files.push(f.to_string()),
             f => {
                 return Err(format!(
@@ -268,6 +275,7 @@ fn upload_file(args: &[String]) -> Result<(), String> {
             magic,
             summary: &def.board.name,
             image_maxsize: max,
+            version: &version,
         },
         &img,
     );

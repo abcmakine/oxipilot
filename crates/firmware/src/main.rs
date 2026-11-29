@@ -47,6 +47,7 @@ mod sensors_h7;
 mod store_h7;
 mod syslink;
 mod vtx;
+mod version;
 
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;

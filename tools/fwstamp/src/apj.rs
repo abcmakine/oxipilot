@@ -22,6 +22,8 @@ pub struct Apj<'a> {
     pub summary: &'a str,
     /// The flash the bootloader may write, bytes from slot A's start.
     pub image_maxsize: u32,
+    /// `version`: the firmware's version (`fwstamp apj --version`).
+    pub version: &'a str,
 }
 
 /// The upload image: `fw` at offset 0, `board` at `board_at` (offset from
@@ -62,10 +64,11 @@ pub fn image(
 pub fn json(a: &Apj<'_>, img: &[u8]) -> String {
     let s = escape(a.summary);
     format!(
-        "{{\n    \"board_id\": {},\n    \"magic\": \"{}\",\n    \"description\": \"Oxipilot firmware for {s}\",\n    \"image\": \"{}\",\n    \"build_time\": 0,\n    \"summary\": \"{s}\",\n    \"version\": \"0.1\",\n    \"image_size\": {},\n    \"image_maxsize\": {},\n    \"git_identity\": \"\",\n    \"board_revision\": 0\n}}\n",
+        "{{\n    \"board_id\": {},\n    \"magic\": \"{}\",\n    \"description\": \"Oxipilot firmware for {s}\",\n    \"image\": \"{}\",\n    \"build_time\": 0,\n    \"summary\": \"{s}\",\n    \"version\": \"{}\",\n    \"image_size\": {},\n    \"image_maxsize\": {},\n    \"git_identity\": \"\",\n    \"board_revision\": 0\n}}\n",
         a.board_id,
         escape(a.magic),
         base64(&zlib_stored(img)),
+        escape(a.version),
         img.len(),
         a.image_maxsize
     )
@@ -170,5 +173,17 @@ mod tests {
         assert_eq!(i.len(), 32);
         assert_eq!(&i[..10], &[0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 1, 2]);
         assert!(i[10..].iter().all(|&b| b == 0xFF));
+    }
+
+    #[test]
+    fn the_upload_file_carries_the_firmware_version_it_was_given() {
+        let a = Apj {
+            board_id: 140,
+            magic: "APJFWv1",
+            summary: "x",
+            image_maxsize: 64,
+            version: "0.1.0",
+        };
+        assert!(json(&a, &[0; 4]).contains("\"version\": \"0.1.0\","));
     }
 }

@@ -67,13 +67,18 @@ format](../reference/boot-layout.md).
 ```sh
 cd crates/firmware && cargo build --release && cd ../..
 llvm-objcopy -O binary crates/firmware/target/thumbv7em-none-eabihf/release/firmware target/flash/oxipilot-f405.bin
-cargo run --release -p fwstamp -- pack --mcu mcu/stm32f405.toml target/flash/oxipilot-f405.bin target/flash/oxipilot-f405.img
+FW_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/firmware/Cargo.toml | head -1)"
+cargo run --release -p fwstamp -- pack --mcu mcu/stm32f405.toml --version "$FW_VERSION" target/flash/oxipilot-f405.bin target/flash/oxipilot-f405.img
 cargo run --release -p boardlint -- --mcu-dir mcu --image-dir target/boards boards/geprc-f405-hd.toml   # board image (.oxb)
 dfu-util -d 1209:0001 -a board    -D target/boards/geprc-f405-hd.oxb   # through OxiBoot, once per board
 dfu-util -d 1209:0001 -a firmware -D target/flash/oxipilot-f405.img
 ```
 
-`fwstamp pack` fills the firmware's own stamp (length and CRC, checked at
+`--version` writes the firmware crate's Cargo version (the one source of
+the number, also in the firmware's `AUTOPILOT_VERSION` and version line)
+into the image header, so `fwstamp show` reads `0.1.0+0`, not `0.0.0+0`;
+the Cube's bench command passes it to `fwstamp apj --version` for the
+`.apj`'s `version`. `fwstamp pack` fills the firmware's own stamp (length and CRC, checked at
 boot) and wraps it in the header and TLVs OxiBoot checks (chip, layout,
 SHA-256); it refuses a firmware not linked for slot A. OxiBoot starts the
 firmware once the download is written.
