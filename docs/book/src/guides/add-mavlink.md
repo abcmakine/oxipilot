@@ -23,7 +23,7 @@ first; the contract the ground station relies on is the
    drops every frame whose id is not listed there (its CRC cannot be
    checked), so a message you only send does not need it, but listing it
    costs nothing and keeps loopback tests possible.
-4. **Board.** In `crates/firmware/src/main.rs`, `mavlink_link`:
+4. **Board.** In `crates/firmware/src/link.rs`, `mavlink_link`:
    - sending: build it in the telemetry loop (the `frames` array has one
      slot per message kind and the loop runs every ~40 ms; pace it with
      `tick` as `RC_CHANNELS` and `SERVO_OUTPUT_RAW` are);
@@ -55,7 +55,7 @@ first; the contract the ground station relies on is the
      side: `Command` has its own wire tag in `crates/log/src/wire.rs`,
      next free number, never reused, and `SCHEMA_VERSION` goes up), handle
      it in `Autopilot::handle_command`, and map the MAVLink fields to it
-     in `core_command` (`crates/firmware/src/main.rs`). Check exact values
+     in `core_command` (`crates/firmware/src/commands.rs`). Check exact values
      (`param1 == 1.0`), as every existing mapping does: a ground station
      that sends 0.5 must get DENIED, not a guess. Over many steps: see
      [this guide](multi-step-command.md).

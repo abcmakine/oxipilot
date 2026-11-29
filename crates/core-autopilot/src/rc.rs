@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! RC reading: sticks, channels, the kill switch and the switches.
+
+use super::*;
+
+/// The arm and return switches' last readings; only this module reads or
+/// writes them.
+#[derive(Clone, Debug)]
+pub(crate) struct Switches {
+    /// Arm switch state (`None` until the first reading).
+    arm_sw: Option<bool>,
+    /// Return switch state (`None` until the first reading).
+    rtl_sw: Option<bool>,
+}
+
+impl Switches {
+    /// No reading yet.
+    pub(crate) const fn new() -> Self {
+        Self {
+            arm_sw: None,
+            rtl_sw: None,
+        }
+    }
+}
+
+impl Autopilot {
+    /// The pilot's stick is the thrust (Stabilize, Manual).
+    pub(crate) fn manual_throttle(&self) -> bool {
+        matches!(self.mode, FlightMode::Stabilize | FlightMode::Manual)
+    }
+
+    pub(crate) fn attitude_ok(&self, t: Timestamp) -> bool {
+        self.estimator.state(t).flags.supports_attitude_control()
+    }
+
+    pub(crate) fn rc_ok(&self, t: Timestamp) -> bool {
+        match (self.rc, self.rc_t) {
+            (Some(rc), Some(at)) => {
+                !rc.link.failsafe
+                    && t.duration_since(at) <= params::seconds(self.params.failsafe.rc_timeout_s)
+            }
+            _ => false,
+        }
+    }
+
+    /// An RC stick `[-1, 1]`; `axis` is `RC_ROLL` .. `RC_YAW`, the
+    /// receiver channel comes from `RC_MAP_*`. `None` without the channel,
+    /// and while the last frame is not fresh (`rc_ok` at the step's time,
+    /// `rc_fresh`): a stale frame's stick is not the pilot's hand now.
+    /// With `RC_NEED` 1 a stale frame has already started the failsafe;
+    /// with 0 a frame seen once before arming must not tilt a commanded
+    /// hover.
+    pub(crate) fn stick(&self, axis: usize) -> Option<f32> {
+        if !self.rc_fresh {
+            return None;
+        }
+        let ch = self.params.rc.map().get(axis).copied().unwrap_or(0) - 1;
+        self.rc
+            .and_then(|r| r.normalized(usize::try_from(ch).ok()?))
+    }
+
+    /// A raw receiver channel, 1-based as in the parameters; `None` for 0,
+    /// a missing channel, or a lost link.
+    pub(crate) fn rc_channel_us(&self, ch: i32) -> Option<u16> {
+        let rc = self.rc?;
+        if rc.link.failsafe {
+            return None;
+        }
+        rc.raw(usize::try_from(ch - 1).ok()?)
+    }
+
+    /// The kill switch is high (above 1700 us). Off without the channel or
+    /// with a lost link.
+    pub(crate) fn kill_switch_on(&self) -> bool {
+        self.rc_channel_us(self.params.rc.kill_ch)
+            .is_some_and(|us| us >= 1700)
+    }
+
+    /// The arm and mode switches (ADR-0015), on every fresh RC frame. They
+    /// act through `handle_command`, so a switch gets exactly the checks a
+    /// ground station command gets.
+    pub(crate) fn rc_switches(&mut self, t: Timestamp, events: &mut EventQueue) {
+        let cmd = |command| StampedCommand {
+            t,
+            source: CommandSource::Rc,
+            command,
+        };
+        // Kill switch (PX4's kill switch): high stops the motors at once,
+        // wherever the vehicle is; `arm_reject_reason` keeps it from
+        // arming, whoever asks.
+        if self.kill_switch_on() && self.mode.allows_armed() {
+            self.handle_command(t, &cmd(Command::EmergencyStop { confirm: true }), events);
+        }
+        // Arm switch: high above 1700 us, low below 1300 us, unchanged in
+        // between (no chatter at the edge).
+        if let Some(us) = self.rc_channel_us(self.params.rc.arm_ch) {
+            let high = match us {
+                0..1300 => false,
+                1700.. => true,
+                _ => self.switches.arm_sw.unwrap_or(false),
+            };
+            // The first reading sets the state without an edge: a switch
+            // already high at boot must be cycled. Said once, so the pilot
+            // knows why the vehicle does not arm.
+            let rising = self.switches.arm_sw == Some(false) && high;
+            if self.switches.arm_sw.is_none() && high && self.mode == FlightMode::Disarmed {
+                events.push(
+                    t,
+                    Event::ArmRejected {
+                        reason: RejectReason::ArmSwitchHigh,
+                    },
+                );
+            }
+            self.switches.arm_sw = Some(high);
+            if rising && self.mode == FlightMode::Disarmed {
+                self.handle_command(t, &cmd(Command::Arm), events);
+                // A refused arm keeps the switch high: cycle it to retry.
+            } else if !high && self.mode.allows_armed() {
+                // A bumped switch does not cut the motors in flight: low
+                // disarms on the ground, or in Stabilize with the throttle
+                // at the bottom (the motors are at idle then anyway). With
+                // an automatic throttle the stick at the bottom is a normal
+                // descent, so only the ground counts.
+                let throttle_low = self.manual_throttle()
+                    && self
+                        .stick(RC_THROTTLE)
+                        .is_some_and(|v| 0.5 * (v + 1.0) < THROTTLE_IDLE_MAX);
+                if self.landed || throttle_low {
+                    self.handle_command(t, &cmd(Command::Disarm), events);
+                }
+            }
+        }
+        // Return switch: tracked on every frame, armed or not, and the
+        // first reading sets the state without an edge (as the arm switch):
+        // arming with it already high does not start Return.
+        let rtl = self.rc_channel_us(self.params.rc.rtl_ch).map(|us| {
+            let high = match us {
+                0..1300 => false,
+                1700.. => true,
+                _ => self.switches.rtl_sw.unwrap_or(false),
+            };
+            (high, self.switches.rtl_sw.replace(high))
+        });
+        // Mode switch: acts on a change of position, and once after arming.
+        // In the failsafe only on a change (PX4's takeover by the mode
+        // switch, DL268): one that has not moved since does nothing, and a
+        // mode the vehicle cannot fly now is refused by its own checks.
+        if !self.mode.allows_armed() {
+            self.mode_pos = None;
+            return;
+        }
+        // Return switch: a rising edge starts Return; back to low hands the
+        // mode back to the mode switch's position. While Return flies, the
+        // mode switch waits; a refused Return does not take it away.
+        if let Some((high, was)) = rtl {
+            if high && was == Some(false) {
+                self.handle_command(t, &cmd(Command::ReturnToLaunch), events);
+            } else if !high && was == Some(true) {
+                self.mode_pos = None;
+            }
+            if high && self.mode == FlightMode::ReturnToLaunch {
+                return;
+            }
+        }
+        let Some(us) = self.rc_channel_us(self.params.rc.mode_ch) else {
+            return;
+        };
+        let pos = mode_switch_position(us);
+        if self.mode_pos == Some(pos) {
+            return;
+        }
+        let first = self.mode_pos.is_none();
+        self.mode_pos = Some(pos);
+        if first && self.mode == FlightMode::SafetyOverride {
+            // The position the failsafe found is not a request.
+            return;
+        }
+        if let Some(m) =
+            params::mode_from_code(self.params.rc.modes().get(pos).copied().unwrap_or(0))
+            && m != self.mode
+        {
+            self.handle_command(t, &cmd(Command::SetMode(m)), events);
+        }
+    }
+}

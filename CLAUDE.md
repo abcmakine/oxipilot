@@ -19,11 +19,19 @@ Context is the cost: every turn re-reads the whole session. So:
    to read and to change, the ADR or decision-log row it rests on, what
    done looks like, which gates to run. A worker does not read outside
    its brief; if it needs to, it says so in its report instead.
-3. **Two sessions never write the same files.** `core-autopilot/src/lib.rs`
-   and `firmware/src/main.rs` are one file each: one writer at a time.
+3. **Two sessions never write the same files.** The `Autopilot` methods
+   are split by topic in `core-autopilot/src/` (`lib.rs` holds the types,
+   constants and `step`; `supervise`, `failsafe`, `control`, `rc`,
+   `commands`, `mission`, `arming` at the root, multirotor-only code in
+   `multirotor/`: `flight`, `landed`, `takeoff`, `guards`, `hop`, `hover`,
+   `ground`, `blind`), the firmware's in
+   `firmware/src/` (`main.rs` holds the statics, the loop interrupt and
+   `main`; `setup`, `io`, `link`, `commands`, `usb_io`, `telemetry`):
+   one writer per file at a time (DL354).
 4. **Read narrowly.** Search first, then read the lines around the hit.
-   Never read whole: `crates/core-autopilot/src/lib.rs` (4100 lines),
-   `crates/firmware/src/main.rs` (3600), `docs/work-packages.md` (4200),
+   Never read whole: `crates/core-autopilot/src/lib.rs` (1300 lines) and
+   `control.rs` (880), `crates/firmware/src/main.rs` (1050) and `link.rs`
+   (840), `docs/work-packages.md` (4200),
    `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
    0033, 0041, 0042: read the section the brief names, found by its
    heading). A decision-log row is read by its id: the rows are in
@@ -159,6 +167,16 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
 ## Code style and language
 
+- **Files stay small, by topic** (DL354). A source file over about 800
+  lines is split by topic in the same PR that crosses the line, code moved
+  only. A new topic goes into its own module, never into
+  `core-autopilot/src/lib.rs` or `firmware/src/main.rs`: those two are thin
+  roots (types, constants, `step`; statics, the loop interrupt, `main`).
+  A new `Autopilot` method goes into the file of its topic, a new guard
+  (a supervision rule that cuts, lands or disarms) into
+  `core-autopilot/src/multirotor/guards.rs` or a module of its own beside it.
+  Multirotor-only code lives in `core-autopilot/src/multirotor/`; a new
+  vehicle class gets its own folder beside it (ADR-0046).
 - **Everything public-facing is English** (decided 2026-11-10): names,
   identifiers, comments, `docs/`, ADRs, commit messages, PR text, log and
   error strings. Existing Turkish content is translated when touched.

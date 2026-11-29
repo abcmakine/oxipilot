@@ -17,7 +17,7 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
 1. **Type.** `FlightMode` in `crates/core-types/src/mode.rs`; also answer
    `is_autonomous` and `required_control` for it.
 2. **Entering it.** `Autopilot::handle_command`
-   (`crates/core-autopilot/src/lib.rs`): an arm `Command::SetMode(YourMode)`
+   (`crates/core-autopilot/src/commands.rs`): an arm `Command::SetMode(YourMode)`
    that checks, in this order as the existing modes do, attitude
    (`EstimatorNotReady`), armed (`NotArmed`), already in it
    (`AlreadyInState`), RC if the pilot flies it (`RcMissing`), the sensors
@@ -41,7 +41,7 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
    next free number (0..=8 are taken), never reused; raise
    `SCHEMA_VERSION`.
 6. **MAVLink number.** `custom_mode` in `crates/mavlink/src/lib.rs` (next
-   free number), `mode_to_custom` in `crates/firmware/src/main.rs`,
+   free number), `mode_to_custom` in `crates/firmware/src/telemetry.rs`,
    `mode_to_custom` and `custom_to_mode` in
    `sim/runner/src/mavlink_link.rs`, and the table in
    [MAVLink contract](../reference/mavlink.md).
@@ -53,7 +53,7 @@ into the catch-all and was refused with `ModeUnsupportedForVehicle`.
 8. **Notices.** `crates/firmware/src/notices.rs`, `mode`: add it to `ALL`
    (raise the array size) and give it a short name. The board's
    `COMMAND_ACK` for a mode request compares the heartbeat's mode with the
-   one asked for (`Done` in `main.rs`): nothing to add there.
+   one asked for (`Done` in the firmware's `commands.rs`): nothing to add there.
 9. **Scenarios.** `ModeName` in `sim/runner/src/scenario.rs`,
    `ModeName::of` and `ModeName::mode` (no wildcard: does not compile
    until named; `set_mode` events select it by that name).
