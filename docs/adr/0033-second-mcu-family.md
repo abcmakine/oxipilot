@@ -1186,3 +1186,117 @@ then). The start's retries are bounded: up to three `USER_CTRL` writes
 per start, one start a second after a failure. Every status text of the
 board compass fits 50 bytes (the longest failure line is 49).
 
+## Family clean-up plan (FC1..FC6, 2026-12-01)
+
+An audit with no code change (DL-new). Decision 1 put the family split
+inside `platform-embassy`, behind `#[path]` modules; the firmware was to
+branch only through the `mcu-*` feature. On `main` at `b22c302` the
+firmware still has 48 `cfg(oxi_family = ...)` lines in `src/` (`main.rs`
+21, `setup.rs` 12, `mag.rs` 12, `link.rs` 3) and three modules compiled
+for the H7 only (`sensors_h7.rs`, `store_h7.rs`, `mag_spi.rs`). Most of
+them are not chip differences: they are board features that arrived with
+the first H7 board and were gated by its family. The core is clean (no
+family cfg in `core-*`), and so is `platform-embassy`'s own split.
+
+Two kinds, as the brief asked:
+
+- **(a) chip family.** The code differs because the silicon differs. It
+  moves into `platform-embassy` behind one function with the same name on
+  both families (Decision 1's `#[path]` modules), and the firmware calls
+  it without a cfg.
+- **(b) board feature.** The code exists because a board has the part
+  (sensor rails, an FRAM, a compass inside an IMU). It is chosen by the
+  board, not the family: run from the board image's data when the code is
+  small and generic, or compiled in by a cfg that `build.rs` derives from
+  the board file when it brings a driver and statics. The precedent is
+  `oxi_traffic` (DL321): a board whose file gives a port the traffic role
+  carries the ADS-B code, every other board carries none.
+
+### The 48 lines
+
+| Site (file:line on `b22c302`) | What | Kind | Goes to | Stage |
+|---|---|---|---|---|
+| `main.rs:64`, `:69` | F4 `rcc` and `Hertz` imports for `clocks` | a | `platform_embassy::clock` (new F4 file) | FC1 |
+| `main.rs:907` | H7 `clock::run_in_sleep()` | a | `clock::run_in_sleep` on both; the F4 body empty in FC1 (its `RCC_xxLPENR`, audit F-14, later) | FC1 |
+| `main.rs:919` | F4 flash accelerator (`FLASH_ACR` prefetch, I- and D-cache) | a | `platform_embassy::memory::init_flash()`, F4 body this, H7 body empty | FC1 |
+| `setup.rs:22`, `:52` | `clocks`: F4 hard-coded 168 MHz (`MUL336`, `/2`, `/7`, APB `/4` `/2`); H7 `platform_embassy::clock::config` | a | `clock::config(hse)` on both; F4 numbers to `mcu/stm32f405.toml [clock]` in FC2 | FC1, FC2 |
+| `setup.rs:274`, `:277`, `:280`, `:282` | TIM6 clock bit and prescaler: F4 `apb1enr` and literal 83; H7 `clock::timer_1mhz(6).unwrap_or(0)` | a | `clock::timer_1mhz(6)` on both (F4: sets the bit, 83 from the table); a missing timer is a boot fault, not 0 (audit F-22) | FC1, FC2 |
+| `setup.rs:299` | H7 `memory::init(&mut SCB)` (I-cache, DWT unlock) at the loop's start | a | `memory::init` on both, F4 body empty | FC1 |
+| `main.rs:44`, `:149` | `mod sensors_h7`, its `setup_imu`/`setup_baro` | b | one bring-up for both, `sensors.rs` | FC4 |
+| `main.rs:59`, `:77`, `:81`, `:93`, `:96` | F4 imports for the F4 bring-up (`SensorId`, `BusKind`, `BusHandle`, `Pin`, `SpiBus`) | b | go with the F4 bring-up | FC4 |
+| `main.rs:137`, `:140` | `BaroDev`: F4 I2C only (`NoSpi`), H7 SPI or I2C | b | `BaroDevice<BaroSpi, I2cBus>` on both: a barometer's bus is the board's | FC4 |
+| `main.rs:145`, `:147` | `BaroStart`: F4 probes the board file's alternatives (ADR-0047 DM2), H7 takes one chip | b | probe on both | FC4 |
+| `main.rs:644` | `sensors_h7::count_sample()` inside the step | b | on both (the step moves on the F405: see FC4) | FC4 |
+| `main.rs:932` | `sensors_h7::power_up` (rails in file order, idle chip selects, settle) | b | on both, from the image's data: no rails, no work | FC4 |
+| `setup.rs:63`, `:108`, `:117`, `:157`, `:174` | F4 `setup_imu`, `BaroProbe`, `setup_baro`, `start_baro`; H7 `start_baro` | b | `sensors.rs` | FC4 |
+| `link.rs:230`, `:232`, `:249` | the bring-up's three status lines | b | on both (the GEPRC gains three lines in the rotation) | FC4 |
+| `main.rs:46`, `:939` | `mod store_h7`; FRAM attach, then `load_params` after the rails | b | `store.rs` under `cfg(oxi_fram)` | FC5 |
+| `main.rs:901` | F4 `load_params` before the watchdog (a pending save erases a sector and stalls the CPU) | b | ordered by the store, not the family: commit a pending save early on every board, load after the rails on every board | FC5 |
+| `main.rs:34` | `mod mag_spi` | b | `cfg(oxi_mag_spi)` | FC6 |
+| `mag.rs:63`, `:96`, `:98`, `:100`, `:104`, `:149`, `:151`, `:181`, `:188`, `:205`, `:237`, `:251` | the board compass on SPI beside the external one: setup, task loop, health, text | b | none: `mag_spi` gives an uninhabited `Internal` without `oxi_mag_spi`, so `mag.rs` has no cfg | FC6 |
+
+The count: 11 lines of kind (a), 37 of kind (b).
+
+**`platform-embassy` itself has one (b) dressed as (a).** Its
+`param_flash` is the chip's internal flash on the F4 and the board's FRAM
+on the H7 (`h7/param_flash.rs`, DL306). The FRAM is SPI over `SpiDev`
+and has nothing of the H7 in it; an F4 board with an FRAM cannot use it,
+and an H7 board without one has no store at all. FC5 splits it.
+
+### The two asymmetries
+
+**Sensor bring-up.** The F4 has `setup::setup_imu`/`setup_baro` (one IMU
+on SPI or I2C, one barometer on I2C, the board file's alternatives probed
+by chip id). The H7 has `sensors_h7` (rails and idle chip selects first,
+every IMU in key order until one passes `init`, barometers off the IMU's
+bus first, one on the IMU's SPI bus read with interrupts held off, three
+status lines). `sensors_h7` is the superset and is written from the board
+image alone; its own header says the F4 kept its path only so that the
+F405 binary stayed as it was. The plan keeps `sensors_h7`'s logic as the
+one path, adds the F4's alternatives probe to its barometer start, and
+deletes the F4 one. What stops this today is the platform: the H7
+`SpiDev` has bounded flag waits and the error `SpiTimeout`, the F4
+`SpiDev` waits without a bound (audit F-16) and has another error type,
+and `BaroSpi`/`mag_spi` are written against `SpiTimeout`. FC3 gives the
+F4 the same surface first.
+
+**Clocks.** The F4's tree is literal in `setup::clocks` and the TIM6
+prescaler is the literal 83; the H7's comes from
+`platform_embassy::clock` and `mcu/family/stm32h7.toml [clock]`. FC1 moves
+the F4 code into an F4 `clock.rs` beside `h7/clock.rs` (the same
+functions: `config`, `timer_1mhz`, `run_in_sleep`), unchanged. FC2 then
+gives `mcu/stm32f405.toml` a `[clock]` and reads it as generated
+constants with the same values (Decision 2: same values compile to the
+same code). Two steps, so that a size or function-set change is found in
+the step that made it.
+
+### Stages
+
+One worker session per stage. FC1 and FC2 are independent of the rest;
+FC3 comes before FC4, FC5 and FC6 (all three use the bounded SPI
+surface). FC4, FC5 and FC6 each change `main.rs`: one at a time (DL354).
+Every stage runs the `firmware` tier; the coordinator benches before the
+merge (DL303). "F405 held" means Decision 2 as amended: `hotpath` on the
+existing baseline, inside `size`, the same function set. Sizes below are
+expectations for the worker to measure, not measurements.
+
+| Stage | Files | `hotpath` | `size` | Bench |
+|---|---|---|---|---|
+| **FC1** chip-family functions into the platform | `platform-embassy/src/lib.rs`, new `clock.rs` and `memory.rs` (F4) beside `h7/`; `h7/memory.rs` (`init_flash`, empty); `firmware/src/setup.rs`, `main.rs` | none: boot code only, the step is not reached. F405 held; `firmware::setup::clocks` becomes `platform_embassy::clock::config` (same size), named in the PR | F405 equal within a few bytes; H7 equal | GEPRC: boots under OxiBoot, USB, 1 kHz, worst step as before. Cube: boots, USB enumerates, 1 kHz |
+| **FC2** F4 clocks from the MCU table | `mcu/stm32f405.toml` (`[clock]`), `platform-embassy/build.rs`, `platform-embassy/src/clock.rs`, the MCU table's schema in `crates/board` and `tools/boardlint`; book `guides/add-board.md` (`[clock]` for the F4 too) | none. F405 held: the same constants | F405 equal | GEPRC: as FC1, and the loop period read on the link is 1000 us. Cube: build only (`h7` gate) |
+| **FC3** one SPI surface on both families | `platform-embassy/src/spi.rs` (F4: bounded waits, `SpiTimeout`), the drivers that name the F4 error type | **moves the F405 step**: the IMU read on SPI is in it. `HOTPATH_WRITE=1`, the reason in the PR, the new worst step measured | F405 a few hundred bytes up | GEPRC: IMU read for a minute, worst step against FC2's, no IMU errors; a pulled chip select (or a wrong one in a test image) ends in an error, not a watchdog loop. Cube: unchanged, build only |
+| **FC4** one sensor bring-up | `firmware/src/sensors_h7.rs` renamed `sensors.rs`, `setup.rs` (F4 bring-up out), `main.rs`, `link.rs`, `tasks.toml` (the statics' path) | **moves the F405 step**: `count_sample` enters it (one relaxed counter). `HOTPATH_WRITE=1` with the reason | F405 up by the bring-up's superset (about 1 to 3 KB expected: rails, multi-IMU loop, SPI barometer, three lines) less the removed F4 path; RAM a few statics | GEPRC: the IMU and barometer lines on the link, the sample count rising, the barometer found through the alternatives probe, flight-mode loop as before. Cube: all three IMUs probed, the barometer on SPI, the same lines as before |
+| **FC5** the parameter store by the board | `platform-embassy/src/h7/param_flash.rs` split: the FRAM to a family-independent `param_fram.rs`, the H7 `param_flash` left as "no internal store"; `firmware/build.rs` (`oxi_fram` from `[storage.params] kind = "fram"`), `store_h7.rs` renamed `store.rs`, `params.rs`, `main.rs`, `tasks.toml` | none | F405 equal (cfg off); H7 equal | Cube: change a parameter, Save, power off and on, the value kept. GEPRC: the same on internal flash (the erase before the watchdog), and a Save while the bootloader's watchdog runs |
+| **FC6** the SPI compass by the board | `firmware/build.rs` (`oxi_mag_spi` from a `mag` sensor on an SPI bus), `mag_spi.rs` (uninhabited `Internal` without it), `mag.rs`, `main.rs` | none: the compass task is I/O | F405 equal or a few bytes (the task's wait loop); H7 equal | Cube: the board compass line, the GNSS compass taking over when plugged. GEPRC: the external compass line as before |
+
+After FC6 the firmware's `src/` has no `oxi_family` line; `build.rs`
+stops emitting the cfg, and `crates/firmware/CLAUDE.md` loses its trap
+line on family-dependent lines. A gate that refuses `oxi_family` in
+`crates/firmware/src` (a pattern in `forbidden`) is the coordinator's to
+decide (gates are `tools/ci`).
+
+Out of this plan, noted for a later audit: `platform-embassy`'s shared
+modules carry 25 `cfg(feature = "stm32...")` lines, and `bdshot` and
+`onewire` use the F4 DMA and timer map while building for the H7 (audit
+F-21).
+
