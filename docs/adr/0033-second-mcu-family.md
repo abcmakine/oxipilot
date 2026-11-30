@@ -1188,7 +1188,7 @@ board compass fits 50 bytes (the longest failure line is 49).
 
 ## Family clean-up plan (FC1..FC6, 2026-12-01)
 
-An audit with no code change (DL-new). Decision 1 put the family split
+An audit with no code change (DL364). Decision 1 put the family split
 inside `platform-embassy`, behind `#[path]` modules; the firmware was to
 branch only through the `mcu-*` feature. On `main` at `b22c302` the
 firmware still has 48 `cfg(oxi_family = ...)` lines in `src/` (`main.rs`
