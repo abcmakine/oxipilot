@@ -14,6 +14,7 @@ that catch a missed step and the misses that no gate catches. Read
 | A new operator or autonomous mode | [Add a flight mode](add-flight-mode.md) |
 | A new chip, or a new kind of sensor | [Add a sensor driver](add-sensor-driver.md) |
 | A new flight controller board | [Add a board](add-board.md) |
+| Firmware files per board, with and without the bootloader, and their local web pages | [Release files and board pages](release-files.md) |
 | A new multirotor layout | [Add a frame type](add-frame.md) |
 | A command that takes many steps (calibrations) | [Add a core command that runs over many steps](multi-step-command.md) |
 
