@@ -11,6 +11,7 @@ count crates/oxiboot/src/arm.rs 3
 count crates/oxiboot/src/esp32.rs 17
 count crates/oxiboot/src/esp32_flash.rs 16
 count crates/oxiboot/src/f4.rs 2
+count crates/oxiboot/src/h7_chip.rs 5
 count crates/platform-embassy/src/bdshot.rs 17
 count crates/platform-embassy/src/board.rs 3
 count crates/platform-embassy/src/dfu.rs 6

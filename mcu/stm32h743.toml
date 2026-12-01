@@ -70,6 +70,14 @@ verified = false
 # `params` is here and not a [param_store] because the firmware's build
 # script would then move the Cube's store to flash, a firmware change left
 # to a later package (the Cube keeps its parameters in RAM for now).
+#
+# OxiBoot's H7 build (ADR-0042 "H7 family", `--features mcu-stm32h743`)
+# links into sector 0 and reads this layout; the firmware links in slot A
+# from it (OB3): at 0x08020400, after the 1024-byte image header, on a
+# board without [boot.interim]; at 0x08020000 on a board with it (the
+# Cube, unchanged). No spare sector: OxiBoot's own update has no staging
+# region here yet. The geometry ([flash], in family/stm32h7.toml) and
+# this layout are unverified against RM0433 (verified = false there).
 [boot_layout]
 name = "H7-AB"
 oxiboot = [0]

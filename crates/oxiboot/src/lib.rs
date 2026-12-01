@@ -33,6 +33,9 @@ pub mod decide;
 pub mod esp;
 #[cfg(any(test, oxi_family = "esp32"))]
 pub mod esp_flash;
+// The H7 family's rules (ADR-0042 "H7 family"), likewise only where they run.
+#[cfg(any(test, oxi_family = "stm32h7"))]
+pub mod h7;
 pub mod handover;
 pub mod ident;
 pub mod layout;
