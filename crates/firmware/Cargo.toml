@@ -67,9 +67,13 @@ mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7"]
 # a board file may list in `[board] classes`; tools/fw-build.sh passes the
 # board's (absent: multirotor). build.rs refuses a build without a class
 # or without a class the board file lists, and the firmware refuses at
-# boot a board image asking for a class it was not built with. The plane
-# class gets its feature with its code (ADR-0052 FW2).
+# boot a board image asking for a class it was not built with.
 class-multirotor = []
+# The plane (ADR-0052 FW2): the core's plane code and parameters,
+# `FRAME_CLASS` choosing the class at boot, `MAV_TYPE` 1 for a plane. The
+# multirotor code is still compiled into every build (a plane-only build
+# is a later stage).
+class-plane = ["core-autopilot/plane"]
 # Tiered capability profiles (plan §5.5); the driver tiers went with
 # ADR-0047 DM2.
 tier2 = []

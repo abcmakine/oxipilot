@@ -7,7 +7,7 @@
 | `core-estimator` | `crates/core-estimator` | BSD-3-Clause | InEKF and measurement models |
 | `core-control` | `crates/core-control` | BSD-3-Clause | Rate PID (PX4's), cascaded control |
 | `core-allocation` | `crates/core-allocation` | BSD-3-Clause | Control allocation: pseudo-inverse of the effectiveness matrix at boot, sequential desaturation, airmode |
-| `core-vehicle` | `crates/core-vehicle` | BSD-3-Clause | Vehicle plug-ins: `Vehicle` enum, multirotor frames and their geometry (`Frame`), motor model |
+| `core-vehicle` | `crates/core-vehicle` | BSD-3-Clause | Vehicle plug-ins: `Vehicle` enum, multirotor frames and their geometry (`Frame`), motor model; the plane's airframe table (`airframe`; `Vehicle::Plane` with the `plane` feature, ADR-0052) |
 | `core-mission` | `crates/core-mission` | BSD-3-Clause | Mission storage and validation |
 | `core-failsafe` | `crates/core-failsafe` | BSD-3-Clause | **Empty placeholder**: the failsafe is in `core-autopilot` (`supervise`) |
 | `core-compliance` | `crates/core-compliance` | BSD-3-Clause | Geofence, Remote ID, traffic management; depends on `core-types` only |

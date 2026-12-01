@@ -105,7 +105,8 @@ fn solve3(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
 #[allow(clippy::cast_precision_loss, reason = "sample counts")]
 pub fn analyse(d: &Decoded, w: &Window) -> Option<Motors> {
     let h = d.headers.first()?;
-    let core_vehicle::Vehicle::Multirotor(mr) = h.vehicle;
+    // A plane's log has no frame geometry to report on (ADR-0052).
+    let mr = h.vehicle.multirotor()?;
     let geom = mr.frame.geometry();
     let upper = if h.compliance.bench_profile {
         core_autopilot::BENCH_MOTOR_MAX

@@ -4,6 +4,29 @@
 use super::*;
 
 impl Autopilot {
+    /// Every motor (and, on a plane, every surface) of the vehicle has
+    /// exactly one output ([`params::motor_outputs_valid`], ADR-0052's
+    /// `plane_outputs_valid`). Always inlined: a multirotor-only build runs
+    /// the same code as the check written in place.
+    #[inline(always)]
+    fn outputs_valid(&self) -> bool {
+        #[cfg(feature = "plane")]
+        if let Some(p) = self.config.vehicle.plane() {
+            return crate::plane::outputs::plane_outputs_valid(
+                &self.params,
+                p.airframe,
+                self.config.board_outputs,
+                &self.config.board_functions,
+            );
+        }
+        params::motor_outputs_valid(
+            &self.params,
+            self.config.vehicle.frame(),
+            self.config.board_outputs,
+            &self.config.board_functions,
+        )
+    }
+
     /// Why an arm request at `t` would be refused now, by the very check
     /// `Command::Arm` and the arm switch run (`None`: it would be
     /// accepted; armed: `AlreadyInState`). Read-only: nothing changes, no
@@ -47,14 +70,7 @@ impl Autopilot {
             // know it ignores the inverted frames and will not spin; every
             // output must have answered lately, so that shows on the bench.
             Some(RejectReason::NoEscRpm)
-        } else if self.mixer.is_err()
-            || !params::motor_outputs_valid(
-                &self.params,
-                self.config.vehicle.frame(),
-                self.config.board_outputs,
-                &self.config.board_functions,
-            )
-        {
+        } else if self.mixer.is_err() || !self.outputs_valid() {
             // No mixer (the frame's motors cannot give roll, pitch, yaw and
             // thrust; not possible with the presets) is a motor setup fault
             // too.

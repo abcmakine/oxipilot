@@ -204,6 +204,28 @@ fn header_round_trips() {
 }
 
 #[test]
+fn a_plane_header_round_trips_with_its_airframe() {
+    for a in &core_vehicle::airframe::AIRFRAMES {
+        let h = LogHeader {
+            loop_rate_hz: 1000.0,
+            rng_seed: 7,
+            vehicle: core_vehicle::Vehicle::from_plane(core_vehicle::PlaneParams::reference_on(a))
+                .unwrap(),
+            compliance: core_types::ComplianceConfig::regulated(),
+            params: core_autopilot::params::Params::DEFAULT,
+            reset_cause: core_types::ResetCause::PowerOn,
+            board_outputs: 5,
+            board_functions: [0; 16],
+            platform_fault: false,
+        };
+        let mut buf = [0u8; RECOMMENDED_BUF];
+        let n = write_header(&h, &mut buf).unwrap();
+        let c = single_frame(&buf[..n]);
+        assert_eq!(LogHeader::decode(c.payload), Ok(h), "{}", a.name);
+    }
+}
+
+#[test]
 fn different_schema_version_is_rejected() {
     let h = LogHeader {
         loop_rate_hz: 400.0,

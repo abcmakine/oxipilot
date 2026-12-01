@@ -107,7 +107,13 @@ impl Autopilot {
         // Kill switch (PX4's kill switch): on stops the motors at once,
         // wherever the vehicle is; `arm_reject_reason` keeps it from
         // arming, whoever asks.
-        if self.kill_switch_on() && self.mode.allows_armed() {
+        // A plane's kill switch stops the motor only and stays armed: its
+        // surfaces keep flying (ADR-0052, `plane_control`).
+        #[cfg(feature = "plane")]
+        let kill_disarms = !self.is_plane();
+        #[cfg(not(feature = "plane"))]
+        let kill_disarms = true;
+        if kill_disarms && self.kill_switch_on() && self.mode.allows_armed() {
             self.handle_command(t, &cmd(Command::EmergencyStop { confirm: true }), events);
         }
         // Arm switch: high in its band (`RC_ARM_LO` .. `RC_ARM_HI`, by

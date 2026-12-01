@@ -12,6 +12,12 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The plane class (DL71, ADR-0052): `Vehicle::Plane`. Off, no match has a
+# plane arm, so a multirotor-only build's code is unchanged. The airframe
+# table and `PlaneParams` are data and exist in every build.
+plane = []
+
 [dependencies]
 core-types.workspace = true
 libm.workspace = true

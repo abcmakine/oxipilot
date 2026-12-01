@@ -318,6 +318,18 @@ equal today's), a plane-only build, and both, written in the notes of
 this ADR. A board lists both classes only if both fit with the margin
 the `size` gate requires.
 
+**FW2 as built (2026-12-01, decision-log row DL387).** Measured in
+one checkout on the GEPRC F405 board file: main 346112 B flash and
+103612 B RAM; FW2 multirotor-only 346048 B and 103612 B (the step
+unchanged, `hotpath` equal); multirotor and plane 352576 B and 103684 B;
+the plane class alone 351184 B and 103684 B. The plane costs about 6.5 KB
+of flash. Two deviations from the text above: the multirotor code is not
+yet behind its own feature, so every build still carries it and the
+"plane-only" number includes it (a firmware without the multirotor is a
+later stage); and `FRAME_CLASS` takes -1 (its default) for the board's
+default class, read from the board image, instead of a default fixed per
+build.
+
 ## 9. Amendment of ADR-0046
 
 ADR-0046 gets an amendment (written there in the same PR): on
