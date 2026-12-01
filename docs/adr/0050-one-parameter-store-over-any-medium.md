@@ -2,7 +2,7 @@
 # ADR-0050: One parameter store over any storage medium, chosen by data
 
 **Status:** Proposed (2026-12-01), by a worker session for the
-coordinator; decision-log row DL-new-adr0050. A plan with no code change; stages
+coordinator; decision-log row DL375. A plan with no code change; stages
 PS1..PS5 below. Open questions decided by the coordinator for the
 owner on 2026-12-01 ("change cost is very low now"; the balance between
 hobby ease and industrial rigour) and written into the Decision.
@@ -10,7 +10,9 @@ Amends ADR-0034 (the store's `Flash` trait gains a program unit; slot
 format 3, written on every medium, format 2 read only) and DL306..DL310 (the FRAM stays, as one medium among several).
 Absorbs ADR-0033's stage FC5 ("the parameter store by the board") into
 PS2. Touches ADR-0042 (OxiBoot never erases the store's sectors) and
-ADR-0049 (the gates already loop over every board file).
+ADR-0049 (the gates already loop over every board file). ADR-0051 (defaults from the board file) builds on this store: its
+record `OXP3` holds only the user's changes and travels inside this
+ADR's slot format 3.
 
 ## Context
 

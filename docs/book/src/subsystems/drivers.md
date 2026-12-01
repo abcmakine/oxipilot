@@ -158,8 +158,12 @@ booting fails a round too); the status line says
 `baro i2c2: no barometer answers, probe N` and the vehicle runs without a
 barometer, as it did when its one chip did not answer. The running line
 names the chip: `baro dps310 101325 Pa 24.5 C imu 31.0 C err 0`. The
-H7 keeps its own barometer choice (`sensors_h7`, among the board's SPI and
-I2C barometers); its running line names the chip too.
+H7 chooses among the board's SPI and I2C barometers itself (`sensors_h7`),
+then probes the chosen one's candidates the same way, on either bus; while
+it probes, its line lists them (`baro spa06/bmp280 i2c1 err N`), then names
+the chip found. On the H7 an IMU's `alternatives` are tried too: each IMU's
+`type`, then each alternative, by its identity register at boot (the
+Holybro Kakute H7 v1.5: `icm42688p`, then `mpu6000`, `icm20689`).
 
 **Gyro and accelerometer clipping (HL1, HL2; ADR-0010 update,
 ADR-0036).** An IMU driver sets `ImuSample::gyro_clipped` when a raw gyro

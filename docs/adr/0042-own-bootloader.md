@@ -1525,6 +1525,31 @@ starts, whatever the flash holds.
 | H7-B6 | Pull USB in the middle of a firmware download, then power up | OxiBoot in DFU; if a torn word was read, RTC backup register 1 holds the mark and the start skipped slot A; a new download clears it (item 2) | BOOT |
 | H7-B7 | Time a sector erase (DFU timestamps) | under the IWDG stretch and the host's poll limit (item 7) | - |
 
+**First bench (2026-12-01, Holybro Kakute H7 v1.5, `boards/kakute-h7.toml`).**
+The board came with Betaflight; its CLI command `bl rom` started the ROM
+loader without the button. H7-B0: device `0x450`, `FLASH_OPTSR_CUR`
+`0x0BD6AAF0` (RDP level 0, IWDG1 started by software, no SECURITY, no
+bank swap), no write protection (`WPSN` `0xFF`), no PCROP or secure area,
+`BOOT_ADD0` `0x0800`, `BOOT_ADD1` `0x1FF0`: items 3 and 6 as expected.
+H7-B1: OxiBoot (33 KB) written at `0x08000000`, read back identical, 10 s
+with the sector erase. H7-B2 first failed: no USB device at all. A
+bench-only build that wrote a flash word per stage, logged `RCC_RSR` per
+start and stored the panic location showed a reset loop (software reset,
+no watchdog) from a panic in `embassy_stm32::init`: `rcc/h.rs`
+`assert!(apb1 <= pclk_max)`. The clock configuration left the four APB
+prescalers at 1, so the 64 MHz HSI exceeded the 50 MHz APB limit of voltage
+scale 3. Fixed by halving them (`stm32h7_usb::config`); the hand-over plan
+already returns the prescalers to their reset values. After the fix,
+started from the ROM loader's leave: OxiBoot enumerated
+(`OxiBoot 0.1.0 dev=450 layout=H7-AB-87260e7e board=-`, WinUSB, alts
+firmware, board, oxiboot), and stayed in DFU with no firmware (item 5).
+H7-B3: the board image (353 B) downloaded on alt 1; OxiBoot has no upload,
+so it was not read back. H7-B4: the Kakute firmware packed for H7-AB
+downloaded on alt 0 in 7 s; the firmware started from slot A (`firmware crc
+ok; H7-AB slot A`), its own USB enumerated, loop max 74 us, 0 overruns.
+Not yet run: H7-B2 from a real power-up, B5, B6, B7. The bench-only build
+was not committed.
+
 What "working" means here is 9.3's list on this board. Nothing in this
 plan writes option bytes or touches any board's shipped bootloader.
 
