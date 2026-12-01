@@ -2,8 +2,8 @@
 # ADR-0052: Fixed wing as the second vehicle class; the board and the vehicle described apart
 
 **Status:** Proposed (2026-12-01), by a worker session for the
-coordinator; decision-log row DL-new-adr0052. The owner answered the
-open questions on 2026-12-01 (decision-log row DL-new-owner0052): the
+coordinator; decision-log row DL382. The owner answered the
+open questions on 2026-12-01 (decision-log row DL383): the
 conventional airframe is the standard, an extensible airframe structure
 is required (section 3 item 2), and the other recommendations are
 accepted as starting points, not as final ("I accept your other
@@ -387,7 +387,7 @@ geofence) is its own ADR after FW8.
 
 ## 13. Open questions for the owner: answered
 
-The owner answered on 2026-12-01 (decision-log row DL-new-owner0052):
+The owner answered on 2026-12-01 (decision-log row DL383):
 "just as a drone can have different features, a plane can too; we can
 take a classic conventional type as the standard, but an extensible
 structure is a requirement. I accept your other recommendations as a
