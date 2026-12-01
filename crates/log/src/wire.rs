@@ -860,7 +860,11 @@ impl Wire for Event {
                 5u8.put(w);
                 zone.put(w);
             }
-            Self::EstimatorDiverged => 6u8.put(w),
+            Self::EstimatorDiverged { reason, count } => {
+                6u8.put(w);
+                (*reason as u8).put(w);
+                count.put(w);
+            }
             Self::ActuatorSaturated => 7u8.put(w),
             Self::LoopOverrun { overrun_us } => {
                 8u8.put(w);
@@ -977,6 +981,10 @@ impl Wire for Event {
             }
             Self::UpsideDown => 41u8.put(w),
             Self::CompassInconsistent => 42u8.put(w),
+            Self::PositionReset { moved_m } => {
+                43u8.put(w);
+                moved_m.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -1002,7 +1010,14 @@ impl Wire for Event {
             5 => Self::GeofenceBreach {
                 zone: Wire::get(r)?,
             },
-            6 => Self::EstimatorDiverged,
+            6 => {
+                let code = u8::get(r)?;
+                Self::EstimatorDiverged {
+                    reason: core_types::RestartReason::from_code(code)
+                        .ok_or(DecodeError::BadTag(code))?,
+                    count: Wire::get(r)?,
+                }
+            }
             7 => Self::ActuatorSaturated,
             8 => Self::LoopOverrun {
                 overrun_us: Wire::get(r)?,
@@ -1093,6 +1108,9 @@ impl Wire for Event {
             },
             41 => Self::UpsideDown,
             42 => Self::CompassInconsistent,
+            43 => Self::PositionReset {
+                moved_m: Wire::get(r)?,
+            },
             t => return Err(DecodeError::BadTag(t)),
         })
     }

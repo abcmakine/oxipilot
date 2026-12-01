@@ -45,6 +45,9 @@ struct Scenario {
     /// Added to the magnetometer reading in the body frame (an
     /// uncalibrated hard iron offset), Gauss.
     mag_offset_body: Vec3,
+    /// The gyro reads this fraction more than the true rate (a scale
+    /// factor error; a MEMS gyro is within a few percent).
+    gyro_scale_err: f32,
     /// No GNSS fix arrives (the receiver is gone).
     gnss_off: bool,
     /// No magnetometer sample arrives (no compass).
@@ -71,6 +74,7 @@ impl Scenario {
             mag_disturbance: Quat::IDENTITY,
             mag_override: None,
             mag_offset_body: Vec3::ZERO,
+            gyro_scale_err: 0.0,
             gnss_off: false,
             mag_off: false,
             gnss_vel_offset: Vec3::ZERO,
@@ -108,7 +112,7 @@ impl Scenario {
         let imu = [ImuSample {
             t,
             id: SensorId(0),
-            gyro_rps: omega + self.truth.bg + gn,
+            gyro_rps: omega * (1.0 + self.gyro_scale_err) + self.truth.bg + gn,
             accel_mps2: sf + self.truth.ba + an,
             temp_c: 25.0,
             gyro_clipped: false,
@@ -1493,3 +1497,4 @@ fn rotor_wash_on_the_barometer_is_not_followed_while_ground_effect_is_expected()
 }
 
 mod mag_reset;
+mod turned_by_hand;

@@ -6,7 +6,7 @@
 # refuses the jump; its Doppler velocity still fuses, so since D7c
 # (ADR-0037, PX4) the position stays valid on it and Land holds its point.
 # 7 s after the last position fused the estimator resets its position to
-# GNSS (EstimatorDiverged) and reports the jump, before the touchdown. The
+# GNSS (PositionReset) and reports the jump, before the touchdown. The
 # core moves Land's point by it, so Land holds where the vehicle
 # physically was, not a point 15 m away. Measured: 0.58 m from the Land
 # command to the touchdown (1.8 m in D7b, when the position was invalid
@@ -72,7 +72,7 @@ offset_m = [15.0, 0.0]
 
 [[assert]]
 check = "events"
-event = "EstimatorDiverged"
+event = "PositionReset"
 min = 1
 max = 1
 from_s = 27.0

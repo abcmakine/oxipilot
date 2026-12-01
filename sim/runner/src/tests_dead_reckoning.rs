@@ -111,7 +111,7 @@ fn fly(fault: Fault) -> (f32, bool, usize) {
             .outputs
             .events
             .iter()
-            .filter(|(_, e)| *e == core_types::Event::EstimatorDiverged)
+            .filter(|(_, e)| matches!(e, core_types::Event::PositionReset { .. }))
             .count();
         worst = worst.max(dist(&s));
     }

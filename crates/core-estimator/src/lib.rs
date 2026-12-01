@@ -117,12 +117,13 @@ pub mod ekf;
 pub mod mag_check;
 pub mod magmodel;
 pub mod nav;
+pub mod rest;
 
 use core_math::ext::wrap_pi;
 use core_math::{Mat3, QuatExt, Vec3Ext};
 use core_types::{
-    BaroSample, GYRO_PLAUSIBLE_RPS, GnssFix, ImuSample, Inputs, MagSample, Quat, State, StateFlags,
-    Timestamp, Vec3,
+    BaroSample, GYRO_PLAUSIBLE_RPS, GnssFix, ImuSample, Inputs, MagSample, Quat, RestartReason,
+    State, StateFlags, Timestamp, Vec3,
 };
 use nav::{Cov, IBA, IBG, IP, IR, IV, N, Nav};
 
@@ -269,8 +270,12 @@ impl Default for EstimatorConfig {
 /// has no delta; its flags go invalid instead.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Report {
-    /// The filter diverged in this step (and was reset).
+    /// The filter diverged in this step (and was reset), or the position
+    /// was reset to GNSS.
     pub diverged: bool,
+    /// The filter failed its health check in this step and started again
+    /// from nothing; why. [`Estimator::restarts`] counts them.
+    pub restart: Option<RestartReason>,
     /// The heading was reset to the magnetometer in this step.
     pub heading_reset: bool,
     /// That heading reset's change of the yaw, new minus old, rad (wrapped
@@ -385,6 +390,10 @@ pub struct Estimator {
     /// the last covariance prediction, (m/s)² per axis (HL2; added at the
     /// next [`Self::flush_cov`]).
     clip_vel_var: f32,
+    /// The envelopes, the bias inhibit and the zero rate sum ([`rest`]).
+    rest: rest::RestState,
+    /// Health-check restarts since power-up (kept across them).
+    restarts: u32,
     /// The magnetometer samples refused since the first refusal.
     mag_win: mag_check::MagWindow,
     /// The compass was shown inconsistent and may not reset the heading
@@ -537,6 +546,8 @@ impl Estimator {
             acc_xy_sum: [0.0; 2],
             acc_n: 0,
             clip_vel_var: 0.0,
+            rest: rest::RestState::EMPTY,
+            restarts: 0,
             mag_win: mag_check::MagWindow::EMPTY,
             mag_distrusted: false,
             mag_kept_reported: false,
@@ -603,7 +614,8 @@ impl Estimator {
 
     /// The compass was shown inconsistent (its refused readings wandered
     /// as the vehicle turned, or its strength is no Earth field) and may
-    /// not reset the heading; it still fuses when within the gate.
+    /// neither reset nor move the heading (PX4's `mag_fault`: it is not
+    /// fused) until a turn it follows clears it.
     #[must_use]
     pub const fn mag_distrusted(&self) -> bool {
         self.mag_distrusted
@@ -644,7 +656,7 @@ impl Estimator {
     /// that is not finite changes nothing.
     pub fn set_gyro_bias(&mut self, bias_rps: Vec3) {
         if bias_rps.is_finite() {
-            self.nav.bg = bias_rps.clamp_symmetric(0.2);
+            self.nav.bg = bias_rps.clamp_symmetric(rest::GYRO_BIAS_LIMIT_RPS);
         }
     }
 
@@ -730,6 +742,7 @@ impl Estimator {
         for s in input.imu {
             self.on_imu(t, s, source.is_some());
         }
+        self.update_bias_inhibit(t);
         if let Some(src) = source {
             self.turn = (src + 1) % SRC_COUNT;
         }
@@ -763,14 +776,18 @@ impl Estimator {
             Some(SRC_PSEUDO_POS) => self.fuse_pseudo_pos(),
             _ => {}
         }
-        if !self.healthy() {
+        if let Some(reason) = self.health() {
             rep.diverged = true;
+            rep.restart = Some(reason);
             // The filter starts again; when the IMU last answered is a fact
-            // about the sensor, not about the filter, and is kept.
+            // about the sensor, not about the filter, and is kept, and so
+            // is the count of restarts.
             let (seen, future) = (self.imu_seen_t, self.imu_future_stamps);
+            let restarts = self.restarts.saturating_add(1);
             *self = Self::new(self.cfg);
             self.imu_seen_t = seen;
             self.imu_future_stamps = future;
+            self.restarts = restarts;
         }
         // The uncertainty's level check, with PX4's hysteresis: valid under
         // `EPH_VALID_M`, kept up to `EPH_KEEP_FACTOR` times it.
@@ -1023,6 +1040,7 @@ impl Estimator {
         if self.cov_n == 0 {
             self.cov_from = self.nav;
         }
+        self.rest_on_imu(t, s.gyro_rps, s.accel_mps2, dt);
         self.nav = nav::propagate(&self.nav, s.gyro_rps, s.accel_mps2, g, dt);
         self.cov_dt += dt;
         self.cov_n = self.cov_n.saturating_add(1);
@@ -1173,6 +1191,23 @@ impl Estimator {
     /// the heading, and its tiny correlations with the yaw's large variance
     /// turned the yaw at random (2026-11-27: 0.15 rad in 100 s at rest).
     fn fuse_scalar(&mut self, h: &[f32; N], r: f32, var: f32, dx: &mut [f32; N]) -> bool {
+        self.fuse_scalar_gated(h, r, var, dx, true)
+    }
+
+    /// [`Self::fuse_scalar`] without the innovation gate: for what is
+    /// known, not measured (the vehicle at rest does not move or turn).
+    fn fuse_scalar_ungated(&mut self, h: &[f32; N], r: f32, var: f32, dx: &mut [f32; N]) -> bool {
+        self.fuse_scalar_gated(h, r, var, dx, false)
+    }
+
+    fn fuse_scalar_gated(
+        &mut self,
+        h: &[f32; N],
+        r: f32,
+        var: f32,
+        dx: &mut [f32; N],
+        gated: bool,
+    ) -> bool {
         let mut h_held = *h;
         if self.yaw_held {
             h_held[IR + 2] = 0.0;
@@ -1186,7 +1221,7 @@ impl Estimator {
             return false;
         }
         let gate = self.cfg.gate_sigma;
-        if resid * resid > gate * gate * s {
+        if gated && resid * resid > gate * gate * s {
             return false;
         }
         let mut k = [0.0; N];
@@ -1196,6 +1231,7 @@ impl Estimator {
         if self.yaw_held {
             k[IR + 2] = 0.0;
         }
+        self.mask_bias_gain(&mut k);
         for (d, &ki) in dx.iter_mut().zip(k.iter()) {
             *d += ki * resid;
         }
@@ -1217,8 +1253,8 @@ impl Estimator {
 
     fn apply(&mut self, dx: &[f32; N]) {
         self.nav.correct(dx);
-        self.nav.bg = self.nav.bg.clamp_symmetric(0.2);
-        self.nav.ba = self.nav.ba.clamp_symmetric(2.0);
+        self.nav.bg = self.nav.bg.clamp_symmetric(rest::GYRO_BIAS_LIMIT_RPS);
+        self.nav.ba = self.nav.ba.clamp_symmetric(rest::ACCEL_BIAS_LIMIT_MPS2);
         self.cov.symmetrize();
     }
 
@@ -1310,7 +1346,9 @@ impl Estimator {
             rep.heading_delta_rad = self.reset_yaw(t, r, sd);
             return;
         }
-        if self.fuse_scalar(&h, r, sd * sd, &mut dx) {
+        // A distrusted compass is not fused (PX4's `mag_fault`): its
+        // samples only go to the window until a turn it follows clears it.
+        if !self.mag_distrusted && self.fuse_scalar(&h, r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_mag = Some(t);
             self.mag_win.clear();
@@ -1477,12 +1515,7 @@ impl Estimator {
         let prior = self.nav;
         let mut dx = [0.0; N];
         if still {
-            let sd = self.cfg.zupt_vel_noise_mps;
-            for i in 0..3 {
-                let r = prior.v.to_array()[i];
-                let _ = self.fuse_scalar(&vel_row(&prior, i), r, sd * sd, &mut dx);
-            }
-            self.apply(&dx);
+            self.fuse_at_rest();
             self.no_aid_ref = Some(self.nav.p);
             self.pending.pseudo_pos = false;
             return;
@@ -1510,19 +1543,7 @@ impl Estimator {
     /// reference to where the vehicle is.
     fn fuse_pseudo_pos(&mut self) {
         self.pending.pseudo_pos = false;
-        let prior = self.nav;
-        let mut dx = [0.0; N];
-        let reference = *self.no_aid_ref.get_or_insert(prior.p);
-        let sd = self.cfg.no_aid_pos_noise_m;
-        let rp = prior.p - reference;
-        let mut ok = true;
-        for i in 0..2 {
-            ok &= self.fuse_scalar(&pos_row(&prior, i), rp.to_array()[i], sd * sd, &mut dx);
-        }
-        self.apply(&dx);
-        if !ok {
-            self.no_aid_ref = Some(self.nav.p);
-        }
+        self.fuse_fixed_position();
     }
 
     /// GNSS position. `Some(new minus old position)` if a reset was done as
@@ -1658,21 +1679,37 @@ impl Estimator {
 
     // ------------------------------------------------------------- health
 
-    fn healthy(&self) -> bool {
+    /// `None` when healthy, else why the filter must start again.
+    fn health(&self) -> Option<RestartReason> {
         if !self.nav.is_finite() || !self.cov.is_finite() {
-            return false;
+            return Some(RestartReason::NotFinite);
         }
         let d = self.cov.diagonal();
         if d.iter().any(|&x| x < 0.0) {
-            return false;
+            return Some(RestartReason::NegativeVariance);
         }
         // Physical limits: beyond them is numerical divergence.
-        d[IR] + d[IR + 1] < 1.0
-            && d[IR + 2] < 20.0
-            && d[IV..IP].iter().all(|&x| x < 1e4)
-            && d[IP..IBG].iter().all(|&x| x < 1e8)
-            && self.nav.v.max_abs() < 300.0
-            && self.nav.p.max_abs() < 1e6
+        // (The checks above leave no NaN here.)
+        if d[IR] + d[IR + 1] >= 1.0 {
+            return Some(RestartReason::Tilt);
+        }
+        if d[IR + 2] >= 20.0 {
+            return Some(RestartReason::Heading);
+        }
+        if !(d[IV..IP].iter().all(|&x| x < 1e4) && self.nav.v.max_abs() < 300.0) {
+            return Some(RestartReason::Velocity);
+        }
+        if !(d[IP..IBG].iter().all(|&x| x < 1e8) && self.nav.p.max_abs() < 1e6) {
+            return Some(RestartReason::Position);
+        }
+        None
+    }
+
+    /// Health-check restarts since power-up (each also reported once in
+    /// [`Report::restart`]).
+    #[must_use]
+    pub const fn restarts(&self) -> u32 {
+        self.restarts
     }
 }
 
