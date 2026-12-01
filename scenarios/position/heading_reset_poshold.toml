@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Review item F3, then the compass reset gate (DL-new-magreset).
+# Review item F3, then the compass reset gate (DL388).
 # PositionHold at 10 m in light wind; at 20 s the field the compass sees
 # turns by 60 degrees (steel or a power lead next to it; `mode = "offset"`
 # of mag0). The estimator's gate refuses the compass and the heading

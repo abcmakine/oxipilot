@@ -3,7 +3,7 @@
 # The flight of geofence_breach_return (AltHold flown out of a 30 m fence,
 # action Return, the stick let go at 16 s), but at 13 s something next to
 # the compass turns the field it sees by 180 degrees. The estimator refuses
-# it; since the compass reset gate (DL-new-magreset) a compass refused for
+# it; since the compass reset gate (DL388) a compass refused for
 # 5 s does not reset the heading while GNSS aiding holds it in the air
 # (PX4 stops the compass there): the refusal is reported once
 # (CompassInconsistent) and Return flies home on the right heading. After

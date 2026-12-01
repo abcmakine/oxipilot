@@ -317,7 +317,7 @@ doing: on the Cube Orange, with a compass never calibrated, the heading
 jumped by 47 degrees while the board was turned by hand and by 229
 degrees when it was set down, from a heading that was right
 (`target/cube-yaw-listen.csv` on the bench machine). Now
-(`mag_check.rs`, `fuse_mag`; DL-new-magreset):
+(`mag_check.rs`, `fuse_mag`; DL388):
 
 - **A window, not a sample.** The refused samples since the first
   refusal are gathered: the spread of the innovation, of the field
