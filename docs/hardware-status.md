@@ -55,6 +55,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | On-board log, download | ran 2026-11-18 (roadmap B3) | never run |
 | Watchdog | not recorded (item 8 of the book's testing page is the check) | never run |
 | OSD (MAX7456) | never run (roadmap E21, code only) | n/a |
+| Version report (`AUTOPILOT_VERSION`, 0.1.0 plus git hash and board name, DL360) | ran 2026-12-01 with `main` 9023d64: `Oxipilot 0.1.0 (9023d642) geprc-f405-hd`, loop worst 450 us, 0 overruns (bench GP23) | ran 2026-12-01 with `main` 9023d64: `Oxipilot 0.1.0 (9023d642) cube-orange`, loop worst 249 us, 0 overruns (bench CO11) |
 | Kill and return switch bands (`RC_KILL_*`, `RC_RTL_*`, PR 129, DL357) | ran 2026-11-29: the kill switch on channel 8 cut the motors (the owner; before the bands), the band image booted (GP21); the band with a transmitter is not yet seen | booted 2026-11-29 with the parameters listed; no RC on this board |
 | Crash and runaway guards (PR 127, DL355) | booted 2026-11-29 (GP20); the guards themselves are bench GP19 | booted 2026-11-29 (CO bench, Done) |
 | Audit fixes of PR 95 and later merges (PR 97 to 101) | never run as a whole | ran 2026-11-27 (bench CO1): an image of `main` with the FRAM store, the compass and ADS-B branches booted, no overruns, 0 IMU errors |
