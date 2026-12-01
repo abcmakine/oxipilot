@@ -5,13 +5,17 @@
 //! 1. [`power_up`]: the image's sensor rails in file order, every chip
 //!    select high, the settle times (`oxi_board::bringup::plan`), before
 //!    any bus is touched.
-//! 2. [`setup_imu`]: the image's IMUs in key order (`imu0`, `imu1`, ...);
-//!    the first whose driver passes `init` (its WHO_AM_I and register
-//!    read-back) is read in the control loop with its own rotation. Every
+//! 2. [`setup_imu`]: the image's IMUs in key order (`imu0`, `imu1`, ...),
+//!    each with its board file's `type`, then its `alternatives` in order
+//!    (ADR-0047 DM2); the first driver that passes `init` (its WHO_AM_I and
+//!    register read-back) is read in the control loop with its sensor's
+//!    rotation. Every
 //!    SPI flag wait is bounded (`platform_embassy::spi`), so a chip that
 //!    does not answer costs its driver's reset delays, not the start.
 //! 3. [`setup_baro`]: the barometers off the IMU's bus first
-//!    (`oxi_board::bringup::baro_order`). One on the IMU's SPI bus is read
+//!    (`oxi_board::bringup::baro_order`); the first whose bus comes up is
+//!    probed by the I/O task with its `type`, then its `alternatives`
+//!    (`oxi_drivers::baro::probe`, as on the F4). One on the IMU's SPI bus is read
 //!    with interrupts held off around each transaction ([`BaroSpi`]), so
 //!    the control step never cuts into it.
 //!
@@ -27,7 +31,7 @@ use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use core_types::SensorId;
 use embassy_stm32::pac;
 use oxi_board::bringup::{self, Step};
-use oxi_board::image::{BoardImage, BusKind, NONE, Sensor};
+use oxi_board::image::{BoardImage, BoardSetup, BusKind, MAX_ALTERNATIVES, NONE, Name, Sensor};
 use oxi_drivers::{BusHandle, DriverError, Imu as _};
 use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
 use oxi_mavlink::{StatusText, Text50, severity};
@@ -36,7 +40,7 @@ use platform_embassy::i2c::{I2cBus, I2cSetupError};
 use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
 
 use crate::{
-    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER, BARO_NOT_IN_IMAGE,
+    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER, BARO_NOT_IN_IMAGE,
     BOOT, BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMU, BOOT_OK, BaroDev,
     IMU_INIT_DETAIL, ImuDev, TextBuf,
 };
@@ -47,6 +51,10 @@ pub static IMU_SAMPLES: AtomicU32 = AtomicU32::new(0);
 /// attempt 10 bits from bit `10 k`: the outcome (bits 8..10: 1 passed,
 /// 2 wrong WHO_AM_I, 3 anything else) and the byte read (wrong id only).
 pub static IMU_PROBE: AtomicU32 = AtomicU32::new(0);
+/// The IMU chosen (`NONE`: none): its index into the image's sensors
+/// (bits 0..4) and which of its candidates answered (bits 4..8: 0 the
+/// board file's `type`, then each of its `alternatives`).
+pub static IMU_CHOSEN: AtomicU8 = AtomicU8::new(NONE);
 /// Index into the image's sensors of the barometer chosen (`NONE`: none).
 pub static BARO_SENSOR: AtomicU8 = AtomicU8::new(NONE);
 
@@ -96,7 +104,26 @@ fn detail(e: DriverError) -> u32 {
     }
 }
 
-fn try_imu(b: &BoardImage, s: &Sensor) -> Result<ImuDev, (u8, Option<DriverError>)> {
+/// The drivers that may sit at a sensor's place: the board file's `type`,
+/// then its `alternatives`; empty names after the last.
+type Candidates = [Name; 1 + MAX_ALTERNATIVES];
+
+fn candidates(setup: &BoardSetup, index: u8, s: &Sensor) -> Candidates {
+    let mut c = [Name::default(); 1 + MAX_ALTERNATIVES];
+    c[0] = s.driver;
+    if let Some(a) = setup.alternatives_of(index) {
+        for (c, d) in c[1..].iter_mut().zip(a.drivers) {
+            *c = d;
+        }
+    }
+    c
+}
+
+fn try_imu(
+    b: &BoardImage,
+    s: &Sensor,
+    driver: &str,
+) -> Result<ImuDev, (u8, Option<DriverError>)> {
     let bus = b.bus_of(s).ok_or((BOOT_IMU_BUS, None))?;
     let handle = match bus.kind {
         BusKind::I2c => {
@@ -113,15 +140,17 @@ fn try_imu(b: &BoardImage, s: &Sensor) -> Result<ImuDev, (u8, Option<DriverError
             BusHandle::Spi(spi.device(cs))
         }
     };
-    let mut imu = ImuDev::create(s.driver.as_str(), handle, SensorId(0))
+    let mut imu = ImuDev::create(driver, handle, SensorId(0))
         .map_err(|_| (BOOT_IMU_DRIVER, None))?;
     imu.init().map_err(|e| (BOOT_IMU_INIT, Some(e)))?;
     Ok(imu)
 }
 
-/// The first IMU of the image that answers, and its rotation; the boot
-/// code of the last failure when none does.
+/// The first IMU driver of the image that answers (each IMU's `type`, then
+/// its `alternatives`), and its sensor's rotation; the boot code of the
+/// last failure when none does. [`IMU_PROBE`] keeps the first three tries.
 pub fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
+    let setup = platform_embassy::board::setup();
     let mut probe = 0u32;
     let mut n = 0u32;
     let mut last = (BOOT_NO_IMU, None);
@@ -129,22 +158,31 @@ pub fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
         let Some(s) = b.sensors[usize::from(i)] else {
             continue;
         };
-        let r = try_imu(b, &s);
-        let a = match &r {
-            Ok(_) => PASSED << 8,
-            Err((_, Some(DriverError::WhoAmI { got, .. }))) => WRONG_ID << 8 | u32::from(*got),
-            Err(_) => OTHER << 8,
-        };
-        if n < 3 {
-            probe |= a << (10 * n);
-            n += 1;
-        }
-        match r {
-            Ok(imu) => {
-                IMU_PROBE.store(probe | n << 30, Ordering::Relaxed);
-                return Ok((imu, s.rotation));
+        for (k, name) in candidates(&setup, i, &s).iter().enumerate() {
+            if name.as_str().is_empty() {
+                continue;
             }
-            Err(e) => last = e,
+            let r = try_imu(b, &s, name.as_str());
+            let a = match &r {
+                Ok(_) => PASSED << 8,
+                Err((_, Some(DriverError::WhoAmI { got, .. }))) => {
+                    WRONG_ID << 8 | u32::from(*got)
+                }
+                Err(_) => OTHER << 8,
+            };
+            if n < 3 {
+                probe |= a << (10 * n);
+                n += 1;
+            }
+            match r {
+                Ok(imu) => {
+                    IMU_PROBE.store(probe | n << 30, Ordering::Relaxed);
+                    #[allow(clippy::cast_possible_truncation, reason = "k < 1 + MAX_ALTERNATIVES")]
+                    IMU_CHOSEN.store(i & 0x0F | (k as u8) << 4, Ordering::Relaxed);
+                    return Ok((imu, s.rotation));
+                }
+                Err(e) => last = e,
+            }
         }
     }
     IMU_PROBE.store(probe | n << 30, Ordering::Relaxed);
@@ -154,16 +192,17 @@ pub fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
     Err(last.0)
 }
 
-/// The IMU `setup_imu` chose, from the image and [`IMU_PROBE`].
+/// The IMU `setup_imu` chose, from the image and [`IMU_CHOSEN`], with
+/// `driver` the candidate that answered.
 pub(crate) fn chosen_imu(b: &BoardImage) -> Option<Sensor> {
-    if BOOT.load(Ordering::Relaxed) != BOOT_OK {
+    let c = IMU_CHOSEN.load(Ordering::Relaxed);
+    if BOOT.load(Ordering::Relaxed) != BOOT_OK || c == NONE {
         return None;
     }
-    let n = IMU_PROBE.load(Ordering::Relaxed) >> 30;
-    let i = bringup::order(b, "imu")
-        .iter()
-        .nth(n.checked_sub(1)? as usize)?;
-    b.sensors[usize::from(i)]
+    let i = c & 0x0F;
+    let mut s = (*b.sensors.get(usize::from(i))?)?;
+    s.driver = *candidates(&platform_embassy::board::setup(), i, &s).get(usize::from(c >> 4))?;
+    Some(s)
 }
 
 /// A barometer on SPI: with `held`, each transaction runs with interrupts
@@ -187,7 +226,28 @@ impl SpiDevice for BaroSpi {
     }
 }
 
-fn try_baro(b: &BoardImage, s: &Sensor, held: bool) -> Result<BaroDev, u8> {
+/// The barometer's bus and the chips that may sit there (its `type`, then
+/// its `alternatives`), probed by the I/O task: the chip may still be
+/// booting (`setup::start_baro`).
+pub struct BaroProbe {
+    pub(crate) bus: BusHandle<BaroSpi, I2cBus>,
+    pub(crate) candidates: Candidates,
+}
+
+fn try_baro(
+    b: &BoardImage,
+    setup: &BoardSetup,
+    index: u8,
+    s: &Sensor,
+    held: bool,
+) -> Result<BaroProbe, u8> {
+    let candidates = candidates(setup, index, s);
+    if !candidates
+        .iter()
+        .any(|c| BaroDev::IDS.contains(&c.as_str()))
+    {
+        return Err(BARO_NO_DRIVER);
+    }
     let bus = b.bus_of(s).ok_or(BARO_NO_BUS)?;
     let handle = match bus.kind {
         BusKind::I2c => {
@@ -206,12 +266,16 @@ fn try_baro(b: &BoardImage, s: &Sensor, held: bool) -> Result<BaroDev, u8> {
             })
         }
     };
-    BaroDev::create(s.driver.as_str(), handle, SensorId(0)).map_err(|_| BARO_NO_DRIVER)
+    Ok(BaroProbe {
+        bus: handle,
+        candidates,
+    })
 }
 
-/// The first barometer of `baro_order` that this firmware can drive (not
-/// initialised yet: the I/O task retries `init`).
-pub fn setup_baro(b: &BoardImage) -> Result<BaroDev, u8> {
+/// The first barometer of `baro_order` that this firmware has a driver for
+/// and whose bus comes up (not probed yet: the I/O task does that).
+pub fn setup_baro(b: &BoardImage) -> Result<BaroProbe, u8> {
+    let setup = platform_embassy::board::setup();
     let imu_bus = chosen_imu(b).map_or(NONE, |s| s.bus);
     let mut last = BARO_NOT_IN_IMAGE;
     for i in bringup::baro_order(b, imu_bus).iter() {
@@ -219,7 +283,7 @@ pub fn setup_baro(b: &BoardImage) -> Result<BaroDev, u8> {
             continue;
         };
         let held = s.bus == imu_bus && b.bus_of(&s).is_some_and(|x| x.kind == BusKind::Spi);
-        match try_baro(b, &s, held) {
+        match try_baro(b, &setup, i, &s, held) {
             Ok(d) => {
                 BARO_SENSOR.store(i, Ordering::Relaxed);
                 return Ok(d);
@@ -279,10 +343,25 @@ pub fn text(k: u32) -> StatusText {
             Some((b, s)) => {
                 let (kind, inst) = bus_name(b, s);
                 let shared = chosen_imu(b).is_some_and(|m| m.bus == s.bus);
+                // The chip found, or while probing every candidate.
+                let found = usize::from(BARO_CHIP.load(Ordering::Relaxed))
+                    .checked_sub(1)
+                    .and_then(|c| BaroDev::IDS.get(c));
+                let _ = write!(t, "baro ");
+                match found {
+                    Some(id) => {
+                        let _ = write!(t, "{id}");
+                    }
+                    None => {
+                        let c = candidates(&platform_embassy::board::setup(), i, s);
+                        for (k, n) in c.iter().filter(|n| !n.as_str().is_empty()).enumerate() {
+                            let _ = write!(t, "{}{}", if k > 0 { "/" } else { "" }, n.as_str());
+                        }
+                    }
+                }
                 write!(
                     t,
-                    "baro {} {kind}{inst}{} err {}",
-                    s.driver.as_str(),
+                    " {kind}{inst}{} err {}",
                     if shared { " (imu bus, held)" } else { "" },
                     BARO_ERRORS.load(Ordering::Relaxed)
                 )

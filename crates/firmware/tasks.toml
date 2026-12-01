@@ -554,7 +554,7 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["sensors_h7::IMU_PROBE", "sensors_h7::BARO_SENSOR"]  # H7 family only (BC7f)
+statics = ["sensors_h7::IMU_PROBE", "sensors_h7::IMU_CHOSEN", "sensors_h7::BARO_SENSOR"]  # H7 family only (BC7f)
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
