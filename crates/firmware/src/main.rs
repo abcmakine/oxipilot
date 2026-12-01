@@ -375,6 +375,10 @@ static HANG_TEST: AtomicBool = AtomicBool::new(false);
 static RESET: AtomicU8 = AtomicU8::new(0);
 /// Outputs the output stage drives (one past the last; ADR-0048 AO2).
 static MOTOR_COUNT: AtomicU8 = AtomicU8::new(0);
+/// The heartbeat's `MAV_TYPE`, set at boot from the vehicle class built
+/// (ADR-0052): 2 quadrotor, 1 fixed wing. Only in a build with a plane.
+#[cfg(feature = "class-plane")]
+static VEHICLE_MAV_TYPE: AtomicU8 = AtomicU8::new(2);
 /// `MAV_CMD_USER_1`: bench beep on every ESC, param1 = tone 1..=5; refused
 /// while armed (Oxipilot use, not a standard MAVLink meaning).
 const CMD_ESC_BEEP: u16 = 31_010;

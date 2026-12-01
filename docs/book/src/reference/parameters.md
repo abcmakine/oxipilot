@@ -256,3 +256,18 @@ the class's name.
 | `BRD_ROLL_OFF` | float | 0 | -180 .. 180 | deg | yes | common | Board roll in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4 SENS_BOARD_X_OFF); set by the ground station's alignment tool or by hand |
 | `BRD_PITCH_OFF` | float | 0 | -180 .. 180 | deg | yes | common | Board pitch in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4 SENS_BOARD_Y_OFF); set by the ground station's alignment tool or by hand |
 | `BRD_YAW_OFF` | float | 0 | -180 .. 180 | deg | yes | common | Board yaw in the vehicle after BRD_ROT, from the next boot (ADR-0045; PX4 SENS_BOARD_Z_OFF); set by the ground station's two-pose alignment or by hand |
+
+## Plane
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `FW_AIRFRAME` | int32 | 0 | 0 .. 2 | - | yes | plane | Plane airframe from the next boot, an entry of the airframe table: 0 conventional (ailerons, elevator, rudder, one motor), 1 flying wing (elevons), 2 V-tail (ailerons, V-tail) |
+| `FW_TRIM_ROLL` | float | 0 | -0.25 .. 0.25 | - | no | plane | Roll trim, added to the roll demand before the mixer (PX4 TRIM_ROLL) |
+| `FW_TRIM_PITCH` | float | 0 | -0.25 .. 0.25 | - | no | plane | Pitch trim, added to the pitch demand before the mixer (PX4 TRIM_PITCH) |
+| `FW_TRIM_YAW` | float | 0 | -0.25 .. 0.25 | - | no | plane | Yaw trim, added to the yaw demand before the mixer (PX4 TRIM_YAW) |
+
+## Vehicle class
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `FRAME_CLASS` | int32 | -1 | -1 .. 1 | - | yes | common | Vehicle class from the next boot: -1 the board's default class (the first of its board file's classes), 0 multirotor, 1 plane; a class this firmware was not built with is not taken |

@@ -24,6 +24,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Is it on the ground? (landing, take-off) | multirotor/landed.rs `update_landed`, `manual_takeoff_landing`, constants (lib.rs) `LANDING_CONFIRM`, `TOUCHDOWN_RAMP_S`, `STILL_CLIMB_MPS`, `TAKEOFF_RISE_M` |
 | Crash protection | multirotor/guards/mod.rs `supervise_tilt` (`CRASH_AIR`), `crash_guards` (after the control step); multirotor/guards/crash.rs `CrashGuards::step` (runaway take-off, `CRASH_GND`) |
 | Disarm after idling | multirotor/guards/mod.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
+| The plane (ADR-0052): airframe table, Manual, output check | `core-vehicle` `airframe.rs` (`AIRFRAMES`, `Airframe::effectiveness`); plane/mod.rs `plane_control` (called at step 7 instead of `control`), plane/mix.rs `mix`, plane/outputs.rs `plane_outputs_valid`, plane/params.rs (`FW_*`, `FRAME_CLASS`, `plane_selected`); firmware setup.rs `vehicle_for` |
 | The transmitter's switches | rc.rs `rc_switches`, `kill_switch_on`, `rc_channel_us`, lib.rs `mode_switch_position`; `params::mode_from_code` |
 | Stick mapping and channel clashes | rc.rs `stick` (`RC_MAP_*`); `params::rc_channels_valid` |
 | Hover thrust (learned in flight, PX4's estimator) | `multirotor/hover.rs`; multirotor/landed.rs `learn_hover` at the top of `control`; stored at disarm in arming.rs `store_hover` (`THR_HOVER`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
