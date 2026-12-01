@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Holybro Kakute H7 (STM32H743, one core). The owner's unit is a v1.5; the
+# Betaflight 4.5.5 it shipped with reports MCU STM32H743, board KAKUTEH7,
+# manufacturer HBRO. A flight-controller board with a BOOT button: the
+# board OxiBoot's H7 port is benched on (ADR-0042 "H7 family (OB6)",
+# steps H7-B0..B7), so this file runs under OxiBoot (no [boot.interim]).
+#
+# Source of the wiring: PX4's configuration for this board
+# (boards/holybro/kakuteh7: nuttx-config/include/board.h, nsh/defconfig,
+# src/board_config.h, src/hw_config.h, src/spi.cpp, src/i2c.cpp,
+# src/timer_config.cpp, init/rc.board_sensors, rc.board_defaults,
+# rc.board_extras, default.px4board, firmware.prototype; BSD-3-Clause),
+# read for facts only (DL57; reading log in docs/clean-room-policy.md).
+# PX4 describes the "KakuteH7v1"; it does not name the v1.5, so every
+# value below is UNVERIFIED on the owner's unit until the bench page
+# (docs/bench/kakute-h7.md, KH*) has seen it. Alternate functions, DMA
+# requests and ADC channels come from mcu/stm32h743.toml.
+#
+# Expressed here but not driven yet:
+# - The ESC telemetry UART (UART7): PX4 runs `dshot telemetry` on it
+#   always; this schema has no ESC-telemetry port role, so it has no
+#   default.
+#
+# Not expressible in this schema, so not here:
+# - microSD on SDMMC1 (PX4 nsh/defconfig: CONFIG_STM32H7_SDMMC1); no SDMMC
+#   bus kind. PX4's spi.cpp also lists an SD select on SPI1 (PA4) that
+#   its defconfig does not use (the card is read over SDMMC1); SPI1 is
+#   left out here.
+# - The beeper (PC13, push-pull, high = on: PX4 GPIO_TONE_ALARM).
+# - The RSSI input (PC5, ADC1 INP8), the RF switch output (PE13, PX4
+#   GPIO_RF_SWITCH), the DShot telemetry role of UART7 (above).
+# - Battery scales: PX4's defaults are BAT1_V_DIV 11.2 and BAT1_A_PER_V
+#   59.5 (rc.board_defaults); the board file has no scale field, so they
+#   are the user's BAT_V_SCALE / current parameters.
+
+[board]
+name = "Holybro Kakute H7"
+mcu = "stm32h743"
+uid = "kakute-h7"
+hse_mhz = 8           # PX4 board.h: STM32_BOARD_XTAL 8000000 ("X1: 8 MHz crystal"); hw_config.h OSC_FREQ 8
+led = "PC2"           # PX4 board_config.h GPIO_nLED_RED: open drain, lights when low (hw_config.h BOARD_LED_ON 0)
+led_active_low = true
+supply = "ldo"        # UNVERIFIED: PX4 board.h sets no SMPS; the H743 has none
+
+# OxiBoot (ADR-0042 H7-AB): the ROM loader by the BOOT button held at
+# power-up, the way back after any failed write. The firmware links at
+# slot A behind the 1024-byte image header (vectors at 0x08020400, OB3).
+# LED: board.led. USB VBUS sense on PA8 (PX4 board_config.h
+# GPIO_OTGFS_VBUS), not the chip's default OTG pin PA9 (USART1 TX here).
+[boot]
+rom_entry = "button"
+vbus = "PA8"
+
+[bus.spi2]  # MAX7456 OSD
+sck = "PB13"          # PX4 board.h GPIO_SPI2_SCK_4
+miso = "PB14"
+mosi = "PB15"
+
+[bus.spi4]  # the IMU
+sck = "PE2"           # PX4 board.h GPIO_SPI4_SCK_2
+miso = "PE5"
+mosi = "PE6"
+
+[bus.i2c1]  # barometer; also on the pads for a GNSS module's compass (PX4 i2c.cpp: initI2CBusShared(1))
+scl = "PB6"           # PX4 board.h GPIO_I2C1_SCL_1
+sda = "PB7"
+external = true
+
+# Every compass and barometer driver for the external bus (ADR-0047 §4.1;
+# the H743 has the flash for them).
+[drivers]
+external = ["mag-common", "baro-common"]
+
+# The IMU place: one chip select, PX4's spi.cpp lists ICM-42688-P, MPU6000
+# and BMI270 there; its start script tries mpu6000, then icm42688p, and
+# says the KakuteH7 v1 came with an ICM-20689 or an MPU6000. Which chip the
+# v1.5 carries is not in PX4's files: the firmware tries each by its
+# identity register. No BMI270 driver here (a v1.5 with one finds no IMU).
+[sensor.imu0]
+type = "mpu6000"
+alternatives = ["icm42688p", "icm20689"]
+bus = "spi4"
+cs = "PE4"            # PX4 spi.cpp
+int = "PE1"           # PX4 spi.cpp DRDY
+rotation = "cw270"    # UNVERIFIED (PX4: -R 6, yaw 270, for every chip at this place)
+
+[sensor.baro0]  # PX4 rc.board_sensors: bmp280, then spa06, on internal I2C bus 1
+type = "bmp280"
+alternatives = ["spa06"]
+bus = "i2c1"
+addr = 0x76           # UNVERIFIED: the PX4 drivers' default address (no -a in the start script)
+
+# The compass in a GNSS module on the I2C1 pads: the firmware probes every
+# compass driver it has on this bus; absent is fine (PX4: SYS_HAS_MAG 0 by
+# default). The module's mounting is MAG_ROT.
+[sensor.mag0]
+type = "ist8310"
+bus = "i2c1"
+addr = 0x0E
+
+[osd]  # analog OSD (ADR-0027); PX4 spi.cpp: DRV_OSD_DEVTYPE_ATXXXX on SPI2
+type = "max7456"
+bus = "spi2"
+cs = "PB12"
+
+# Every UART PX4 enables (nsh/defconfig), with the roles of its
+# default.px4board (NuttX numbers ttyS0.. in USART1, 2, 3, UART4, USART6,
+# UART7 order). Pad labels: UNVERIFIED (the silkscreen is not in PX4).
+[uart.usart1]  # PX4 TEL1 (ttyS0)
+label = "TX1/RX1"
+tx = "PA9"
+rx = "PA10"
+default = "mavlink2"
+
+[uart.usart2]  # PX4 TEL2 (ttyS1)
+label = "TX2/RX2"
+tx = "PD5"
+rx = "PD6"
+
+[uart.usart3]  # PX4's NuttX console (ttyS2); free here
+label = "TX3/RX3"
+tx = "PD8"
+rx = "PD9"
+
+[uart.uart4]  # PX4 GPS1 (ttyS3)
+label = "TX4/RX4"
+tx = "PD1"
+rx = "PD0"
+default = "ubx"
+
+[uart.usart6]  # PX4 RC (ttyS4)
+label = "TX6/RX6"
+tx = "PC6"
+rx = "PC7"
+default = "crsf"
+
+[uart.uart7]  # PX4: DShot telemetry always here (rc.board_extras, ttyS5)
+label = "RX7"
+tx = "PE8"
+rx = "PE7"
+
+# The first four of PX4's eight outputs, in its channel order
+# (timer_config.cpp): TIM3 CH3/CH4, TIM2 CH2/CH3. That this is the maker's
+# M1..M4 is UNVERIFIED (the motor test on the bench decides, KH6).
+# M5..M8 (PA0 TIM5 CH1, PA2 TIM5 CH3, PC8 TIM8 CH3, PC9 TIM8 CH4; the
+# table has them) are not listed: DShot here takes one DMA stream per
+# output, and with the four SPI streams and the six UART receive streams
+# the 16-stream DMAMUX pool has room for six outputs, not eight. PX4 drives
+# all eight with one stream per timer.
+[out.motor]
+pins = ["PB0", "PB1", "PB3", "PB10"]
+protocol = "dshot600"
+labels = ["M1", "M2", "M3", "M4"]
+
+[adc]  # PX4 board_config.h: battery voltage PC0 (ADC1 INP10), current PC1 (INP11)
+battery = "PC0"
+current = "PC1"
+
+[log.dest.usb]  # no log flash PX4 knows of (the microSD has no schema yet): the log streams over USB (ADR-0028)

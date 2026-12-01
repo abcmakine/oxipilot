@@ -6,7 +6,7 @@ been seen on it (DL292). This page holds facts already written in an ADR
 note, the roadmap or the decision log, with the source next to each; it
 does not hold new measurements. The open checks per board, with ids, are
 in [`bench/`](bench/); their ids carry the board's prefix (`GP` GEPRC,
-`CO` Cube Orange, `SW` SpeedyBee Wing, `ES` ESP32) so that they never read as a
+`CO` Cube Orange, `KH` Kakute H7, `SW` SpeedyBee Wing, `ES` ESP32) so that they never read as a
 roadmap step.
 
 A cell says one of: **ran** (date, what was seen), **failed** (date,
@@ -21,6 +21,7 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 |---|---|---|---|---|
 | GEPRC GEP-F405-HD v1 | `boards/geprc-f405-hd.toml` | STM32F405 | yes, propellers off | [geprc-f405-hd.md](bench/geprc-f405-hd.md) |
 | Cube Orange | `boards/cube-orange.toml` | STM32H743 | yes, USB only | [cube-orange.md](bench/cube-orange.md) |
+| Holybro Kakute H7 (v1.5) | `boards/kakute-h7.toml` (from PX4's configuration, DL-new; unverified) | STM32H743 | in hand 2026-12-01, the board OxiBoot's H7 port is benched on (ADR-0042 H7-B0..B7); nothing of Oxipilot run yet | [kakute-h7.md](bench/kakute-h7.md) |
 | Cube Orange+ | `boards/cube-orange-plus.toml` | STM32H757 | no (data kept for the dual-core work, ADR-0033 BC8) | see the Cube page |
 | SpeedyBee F4 Wing | none | STM32F405 | in hand, never connected | [speedybee-f4-wing.md](bench/speedybee-f4-wing.md) |
 | Crazyflie 2.1+ | `boards/crazyflie-2-1.toml` | STM32F405 | set aside (DL296) | none; its record is roadmap track CF |
