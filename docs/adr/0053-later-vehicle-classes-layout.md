@@ -7,7 +7,7 @@ board name, parameters and stages go); the classes themselves Proposed
 of the vehicle-definition files for sub, ground vehicle and VTOL; even if
 we don't advance them, our intent and our way of filing should be
 clear"); the layout was chosen by the coordinator; decision-log row
-DL-new. Amends ADR-0046 (its amendment of 2026-12-02). Follows the
+DL390. Amends ADR-0046 (its amendment of 2026-12-02). Follows the
 pattern ADR-0052 set for the plane (DL71 classes as build features,
 `[board] classes`, `class-<name>` firmware features, `Vehicle::<Class>`,
 a frame table in `core-vehicle`, a folder in `core-autopilot/src/`).

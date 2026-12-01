@@ -46,6 +46,7 @@
   - [Add a flight mode](guides/add-flight-mode.md)
   - [Add a sensor driver](guides/add-sensor-driver.md)
   - [Add a board](guides/add-board.md)
+  - [Release files and board pages](guides/release-files.md)
   - [Add a frame type](guides/add-frame.md)
   - [Add a multi-step core command](guides/multi-step-command.md)
   - [First flight and tuning](guides/first-flight-tuning.md)
