@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-3-Clause
+[package]
+name = "core-nn"
+description = "Fixed-size neural networks (dense MLPs) as const data: inference without allocation, panic or f64 (ADR-0054)."
+license = "BSD-3-Clause"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

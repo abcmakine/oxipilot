@@ -12,6 +12,7 @@ members = [
     "crates/core-mission",
     "crates/core-failsafe",
     "crates/core-compliance",
+    "crates/core-nn",
     "crates/bus",
     "crates/plain",
     "crates/plain-derive",
@@ -42,6 +43,7 @@ members = [
     "tools/fwstamp",
     "tools/hotpath",
     "tools/magtable",
+    "tools/nngen",
 ]
 # firmware, platform-embassy and oxiboot build for a separate target (thumbv7em); they
 # are kept outside so they do not break the host tests, and set up their own workspaces.
@@ -65,6 +67,7 @@ core-vehicle = { path = "crates/core-vehicle" }
 core-mission = { path = "crates/core-mission" }
 core-failsafe = { path = "crates/core-failsafe" }
 core-compliance = { path = "crates/core-compliance" }
+core-nn = { path = "crates/core-nn" }
 oxi-bus = { path = "crates/bus" }
 oxi-plain = { path = "crates/plain" }
 oxi-params = { path = "crates/params" }

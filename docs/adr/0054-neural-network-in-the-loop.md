@@ -2,8 +2,9 @@
 # ADR-0054: Micro neural networks, from monitor to the control loop
 
 **Status:** Proposed (2026-12-02), by a worker session for the
-coordinator; decision-log row DL-new. A plan with no code change;
-stages NN1..NN8 below. Starts from the research note
+coordinator; decision-log row DL-new. Stages NN1..NN8 below; NN1
+(`core-nn`, `tools/nngen`, the example model) is built as a prototype
+for review, the rest is plan. Starts from the research note
 `docs/research/micro-nn-2026-12-02.md` (its Option 1, a fixed-size MLP
 in plain Rust, is taken as the main path) and from the owner's decision
 of 2026-12-02: a network must be able to run **in the control loop**,
@@ -45,30 +46,36 @@ named and checked.
 ### 2.1 One crate, one shape
 
 `crates/core-nn` (core side, `#![no_std]`, `#![forbid(unsafe_code)]`,
-dependency `libm` only, already in the workspace):
+no dependency; NN1 built it, section 8.2):
 
 ```rust,ignore
-pub struct Mlp<const I: usize, const O: usize> { /* &'static layer tables */ }
+/// I inputs, O outputs, W the widest layer (the two stack buffers).
+pub struct Mlp<const I: usize, const O: usize, const W: usize> {
+    pub name: &'static str,
+    pub layers: &'static [Layer<'static>],   // sizes, weights, bias, activation
+    pub norm: Norm<'static>,                 // input mean/scale/min/max, output scale/offset
+    pub hash: u32,
+}
 
 pub trait Model<const I: usize, const O: usize> {
     /// One full inference. `None` on a non-finite input or output.
     fn infer(&self, x: &[f32; I]) -> Option<[f32; O]>;
-    /// The model's identity: hash of its canonical weight file.
+    /// The model's identity: hash of its canonical tables.
     fn hash(&self) -> u32;
     fn macs(&self) -> u32;
 }
 
-/// The resumable form (section 5, model b): one chunk per call.
+// Planned (NN2): the resumable form (section 5, model b), one chunk per call.
 pub struct Pass<const I: usize, const O: usize, const W: usize> { /* activations, cursor */ }
 impl Pass { pub fn start(&mut self, x: &[f32; I], seq: u32);
-            pub fn run(&mut self, m: &Mlp<I, O>, macs: u32) -> Option<Done<O>>; }
+            pub fn run(&mut self, m: &Mlp<I, O, W>, macs: u32) -> Option<Done<O>>; }
 ```
 
 - Layers are dense with ReLU, hard-tanh or identity (no `exp`); the
   weights are `&'static [f32]` const arrays in flash written by `nngen`
   (section 8); activations live in the caller's state (at most `W`
   floats, the widest layer), never on the heap.
-- Plain index loops, `#[inline(never)]` on `infer` and `Pass::run`
+- Plain index loops, `#[inline(never)]` on `infer_full` and `Pass::run`
   (ADR-0026), only IEEE `+` and `*` (no `mul_add`, no intrinsics), so the
   host and the board compute the same bits.
 - A model's sizes are types: a wrong input or output length does not
@@ -411,121 +418,148 @@ no `NN` group entries to show, ADR-0052's class tag pattern).
 
 ## 8. Decision: model lifecycle and the integration path
 
-The path from a trained model to a running network is five fixed steps,
-each with one place in the repository. A developer who follows it
-writes no inference code, no generator input by hand and no safety test
-from scratch.
+The path from a trained model to a running network is a few fixed
+steps, each with one place in the repository. A developer who follows
+it writes no inference code, no generated file by hand and no safety
+test from scratch. NN1 built the part up to the generated model and its
+tests; the rest is marked with its stage.
 
 ```text
- PyTorch / any trainer ──torch.onnx.export──> models/<name>/model.onnx
-                                              models/<name>/model.toml   (inputs, units, ranges, point, origin)
-                                              models/<name>/golden.json  (inputs and the trainer's outputs)
-                                                         │
-                         cargo run -p nngen -- models/<name>
-                                                         │ checks ops, shapes, ranges; runs golden; hashes
-                                                         ▼
-                         crates/core-nn/src/models/<name>.rs   (generated, SPDX, const arrays, MODEL_HASH)
-                         crates/core-nn/src/models/mod.rs      (one `pub mod <name>;` line, kept by nngen)
-                         crates/core-nn/tests/models.rs        (one `model_tests!(<name>);` line, kept by nngen)
-                                                         │
-                         crates/core-autopilot/src/nn/<point>.rs : `pub type Model = models::<name>::Model;`
-                                                         │
-                         image ──> log header (hash) ──> replay
+ any trainer ──export──> models/<name>/model.json   (format oxipilot-mlp-1; ONNX in NN1b)
+                         models/<name>/golden.json  (inputs and the trainer's outputs)
+                                    │
+                    cargo run -p nngen -- models/<name>
+                                    │ checks shapes, ranges, origin; runs golden through core-nn; hashes
+                                    ▼
+                    crates/core-nn/src/models/<module>.rs  (generated: SPDX, const tables, HASH, golden)
+                    crates/core-nn/src/models/mod.rs       (one `pub mod <module>;` line, kept by nngen)
+                    crates/core-nn/tests/models.rs         (one `model_tests!(<module>);` line, kept by nngen)
+                                    │
+                    crates/core-autopilot/src/nn/<point>.rs: one line naming the model   (NN3)
+                                    │
+                    image ──> log header (hash) ──> replay                               (NN2, NN3)
 ```
 
 ### 8.1 Folder conventions
 
 | Path | Holds | Written by |
 |---|---|---|
-| `models/<name>/model.onnx` | the source model (or `model.json`, nngen's own format) | the trainer's export |
-| `models/<name>/model.toml` | name, insertion point, input names in order with units and training ranges (mean, scale, clamp), output names and units, airframe signature, data origin and licence statement | the developer (template `tools/nngen/template/model.toml`) |
-| `models/<name>/golden.json` | 16..64 input vectors and the trainer's outputs for them | the export script |
-| `crates/core-nn/src/models/<name>.rs` | the generated model | `nngen` only; never edited |
+| `models/<name>/model.json` | the model in nngen's format (below): name, origin and licence of the weights, inputs in order with units and training range (mean, scale, min, max), outputs with units and scale, the layers | the trainer's export |
+| `models/<name>/model.onnx` | NN1b: the source model as ONNX, next to a small `model.json` without `layers` | the trainer's export |
+| `models/<name>/golden.json` | 1..256 input vectors and the trainer's outputs for them | the export, or `tools/nn-train/golden.py` |
+| `crates/core-nn/src/models/<module>.rs` | the generated model | `nngen` only; never edited |
 | `crates/core-nn/src/models/mod.rs` | the list of models, one line each | `nngen` only |
 | `crates/core-nn/tests/models.rs` | one `model_tests!` line per model | `nngen` only |
-| `crates/core-autopilot/src/nn/<point>.rs` | one insertion point: its snapshot fill, bound, slew, age, and the one line naming its model | the developer, once per point |
-| `tools/nn-train/` | training scripts, feature extraction from `.oxl`, the ONNX export helper | the developer |
+| `crates/core-autopilot/src/nn/<point>.rs` | NN3: one insertion point: its snapshot fill, bound, slew, age, and the one line naming its model | the developer, once per point |
+| `tools/nn-train/` | `golden.py` (NN1: a reference forward pass, standard library only); training scripts, `.oxl` feature extraction and the ONNX export helper later | the developer |
 
-`<name>` is lower snake case and unique (`motor_health`, `rate_ff_5in`).
-A model's folder name, its generated file and its Rust module are the
-same word.
+`<name>` is lower case letters, digits, `-` and `_`, starting with a
+letter (`example-mlp`, `motor-health`); `<module>` is the same with `-`
+as `_` (`example_mlp`).
 
 ### 8.2 Code layout, one topic per file
 
 ```text
-crates/core-nn/src/
-  lib.rs      the `Model` trait, `NnResult`, `NnSnapshot`, re-exports (thin root)
-  mlp.rs      dense layers, activations, `infer`
-  pass.rs     the resumable pass (execution model b)
-  norm.rs     input normalisation, clamp, ood count; output scale
-  age.rs      freshness: age, model hash, finite check -> Option
-  testkit.rs  `model_tests!` (cfg(test) and the `testkit` feature)
-  models/     generated models and their `mod.rs`
-crates/core-autopilot/src/nn/
-  mod.rs      the point registry: which points exist, their parameters
-  blend.rs    clamp, slew, blend, ramp-out, latch (shared by every point)
+crates/core-nn/src/                          (NN1)
+  lib.rs         the `Model` trait, `Inference`, re-exports (thin root)
+  activation.rs  identity, ReLU, hard-tanh; a NaN passes through
+  dense.rs       one layer, y = W x + b, fixed summation order
+  norm.rs        input clamp, normalisation, ood count; output scale
+  model.rs       `Layer`, `Mlp`, the forward pass over two buffers
+  hash.rs        CRC-32 of the canonical tables
+  testkit.rs     `model_tests!` and the golden tolerance
+  models/        generated models and their `mod.rs`
+  pass.rs        NN2: the resumable pass (execution model b)
+  age.rs         NN3: freshness of a result (age, model hash) -> Option
+crates/core-autopilot/src/nn/                (NN3, NN6)
+  mod.rs         the point registry: which points exist, their parameters
+  blend.rs       clamp, slew, blend, ramp-out, latch (shared by every point)
   monitor.rs  rate_ff.rs  accel_residual.rs ...  one file per insertion point
-  tests.rs    `point_tests!` (bound, slew, stale, fallback, latch) per point
-tools/nngen/src/
-  main.rs     arguments, the steps in order
-  onnx.rs     reading ONNX (a small protobuf reader of our own)
-  json.rs     reading `model.json`
-  check.rs    op and shape checks, golden run, hash
-  emit.rs     writing the `.rs`, `mod.rs` and test lines
+  tests.rs       `point_tests!` (bound, slew, stale, fallback, latch) per point
+tools/nngen/src/                             (NN1)
+  main.rs        arguments, the steps in order, the lists
+  read.rs        reading and checking `model.json` and `golden.json`
+  check.rs       the golden run through core-nn's own forward pass
+  emit.rs        writing the model file and the two lists
+  onnx.rs        NN1b: reading ONNX (a small protobuf reader of our own)
 ```
 
 ### 8.3 The pieces
 
-- **Input format: ONNX first.** It is what PyTorch, TensorFlow, JAX and
-  scikit-learn export, so any trainer works. `nngen` accepts the subset
-  `core-nn` runs: `Gemm`, or `MatMul` followed by `Add`, `Relu`, `Clip`
-  (hard-tanh), `Identity`, `Flatten` of a vector, with f32 initializers;
-  anything else is refused with the node's name and its op. It reads the
-  file with a small protobuf reader of its own (ONNX is plain protobuf;
-  `nngen` needs the graph, the nodes and the initializers), so no new
-  crate enters the workspace (open question 7). `model.json` (layer
-  list, activations, weights) stays as the fallback any script can
-  write.
+- **Input format: `model.json` first (NN1), ONNX next (NN1b).** The
+  format `oxipilot-mlp-1` is a plain JSON file any trainer can write in
+  a few lines (`Linear.weight.tolist()` is a layer's `weights`):
+
+  ```text
+  { "format": "oxipilot-mlp-1", "name": "example-mlp",
+    "origin": "where the data came from", "licence": "BSD-3-Clause",
+    "inputs":  [ { "name": "gyro_x", "unit": "rad/s", "mean": 0, "scale": 0.5, "min": -6, "max": 6 }, ... ],
+    "outputs": [ { "name": "score_a", "unit": "1", "scale": 0.5, "offset": 0.5 }, ... ],
+    "layers":  [ { "activation": "relu", "weights": [[..per input..] per output], "bias": [..] }, ... ] }
+  ```
+
+  An input is clamped to `min..max` and becomes `(x - mean) * scale`; an
+  output is `y * scale + offset`; activations are `identity`, `relu`,
+  `hardtanh`. It is read with `serde_json`, already in the lock file, so
+  NN1 adds no crate. ONNX (NN1b) is what PyTorch, TensorFlow, JAX and
+  scikit-learn export: `nngen` will accept the subset `core-nn` runs
+  (`Gemm`, or `MatMul` then `Add`, `Relu`, `Clip`, `Identity`, `Flatten`
+  of a vector, f32 initializers), refusing anything else by node name
+  and op, with a small protobuf reader of its own (open question 7); the
+  units and ranges stay in `model.json`, without `layers`.
 - **`tools/nngen`** (Rust, in the workspace, like `paramgen` and
-  `magtable`): `cargo run -p nngen -- models/<name>` reads the folder,
-  checks ops, shapes and the `model.toml` ranges, runs `golden.json`
-  through the same `core-nn` code the board runs and refuses the model
-  if any output differs from the trainer's by more than 1e-4 relative,
-  computes `MODEL_HASH` (CRC-32 of the canonical little-endian sizes,
-  weights and normalisation) and writes the three generated files. It
-  prints the MACs, the flash bytes and, per MCU table, the execution
-  model the boot would choose. `nngen --check` regenerates every model
-  and compares (proposed for the gate script; `tools/ci` is the
-  coordinator's).
-- **Registration is one line** in the insertion point's file:
-  `pub type Model = oxi_core_nn::models::rate_ff_5in::Model;`. The point
-  owns the snapshot fill, the bounds and the age; the model owns its
-  weights and normalisation. A new model for an existing point is that
-  one line; a new point is a new file, its `point_tests!` line, its
-  parameters, and an amendment of section 2.2.
-- **Tests from templates.** `model_tests!(<name>)` gives, per model:
-  golden equals, chunked pass equals whole, non-finite in gives `None`,
-  out-of-range input counts in `ood`, the hash is stable, MACs and flash
-  bytes as printed. `point_tests!(<point>)` gives, per point: bound,
-  slew, stale ramp-out, other-model ignored, fallback bit-equal to the
-  point off, latch until disarm. A developer adds behaviour tests of
-  their own; the safety ones are never skipped because nobody writes
-  them by hand.
+  `magtable`): `cargo run -p nngen -- models/<name>` (or no argument for
+  every model) checks shapes, finiteness, ranges, origin and licence,
+  runs `golden.json` through `core-nn`'s own forward pass (the code the
+  board runs) and refuses the model if an output differs from the
+  trainer's by more than 1e-5 + 1e-4 x |expected|, computes the hash
+  (CRC-32 of the canonical little-endian sizes, activation codes,
+  weights and normalisation; `core_nn::hash`) and writes the generated
+  model and the two lists. It prints the MACs, the parameters and the
+  weight bytes; the execution model per MCU table comes with NN2.
+  `nngen --check` regenerates in memory and fails on any difference; a
+  host test of `nngen` runs the same check, so the `test` gate already
+  catches a stale model (a gate entry of its own is the coordinator's
+  choice).
+- **The generated model** holds `INPUTS`, `OUTPUTS`, `WIDTH`, `MACS`,
+  `HASH`, the `MODEL` constant (`Mlp<INPUTS, OUTPUTS, WIDTH>`) and the
+  golden vectors (`GOLDEN_IN`, `GOLDEN_OUT`; constants that no firmware
+  code names are not linked). It is excluded from `rustfmt` by its `mod`
+  line, so its layout is nngen's and the check is byte for byte.
+- **Registration is one line** (NN3) in the insertion point's file:
+  `pub type Model = core_nn::models::motor_health::Model;` or a
+  reference to its `MODEL`. The point owns the snapshot fill, the bounds
+  and the age; the model owns its weights and normalisation. A new model
+  for an existing point is that one line; a new point is a new file, its
+  `point_tests!` line, its parameters, and an amendment of section 2.2.
+- **Tests from templates.** `model_tests!(<module>)` (NN1) gives, per
+  model: golden outputs match the trainer, a non-finite input gives
+  `None`, two runs give the same bits, an input outside its range is
+  counted as ood, the stored hash is the hash of the tables, the MACs
+  are the generated ones; NN2 adds "the chunked pass equals the whole".
+  `point_tests!(<point>)` (NN6) gives, per point: bound, slew, stale
+  ramp-out, other model ignored, fallback bit-equal to the point off,
+  latch until disarm. A developer adds behaviour tests of their own; the
+  safety ones are never skipped because nobody writes them by hand.
 - **Training: `tools/nn-train/`, in the repository, not a cargo
-  package.** Python (PyTorch, NumPy, `onnx`: BSD, BSD and Apache-2.0,
-  all accepted by `docs/licensing.md` section 3) with a pinned
-  `requirements.txt`, set up in `target/nnvenv` the way the `jsbsim`
-  gate sets up `target/simvenv` (precedent: `sim/jsbsim/oxi_jsbsim.py`).
-  It holds the `.oxl` feature extraction (the same band energies
-  `logdec` computes) and `export.py`, which writes `model.onnx` and
-  `golden.json` from a trained `torch.nn.Sequential`. No gate runs it
-  and no Rust build needs it. In the repository rather than outside it
-  because the format, the feature extraction and the script that made a
-  model must be versioned with the hash the log carries; otherwise a log
-  names a model nobody can rebuild. Not a cargo package, so the
-  `licence` gate and the workspace stay untouched. Logs are not
-  committed; `models/<name>/model.toml` names the data they came from.
-- **Model hash in the log header** for each loaded model, with the
+  package.** NN1 puts only `golden.py` there: a reference forward pass of
+  the format in double precision with the Python standard library, which
+  shares no code with `core-nn` (the example model's golden file comes
+  from it). Training scripts follow with the first real model (NN3):
+  Python (PyTorch, NumPy, `onnx`: BSD, BSD and Apache-2.0, all accepted
+  by `docs/licensing.md` section 3) with a pinned `requirements.txt`, set
+  up in `target/nnvenv` the way the `jsbsim` gate sets up
+  `target/simvenv` (precedent: `sim/jsbsim/oxi_jsbsim.py`); the `.oxl`
+  feature extraction and an `export.py` that writes `model.json` (and
+  later `model.onnx`) and `golden.json` from a trained
+  `torch.nn.Sequential`. No gate runs it and no Rust build needs it. In
+  the repository rather than outside it because the format, the feature
+  extraction and the script that made a model must be versioned with the
+  hash the log carries; otherwise a log names a model nobody can
+  rebuild. Not a cargo package, so the `licence` gate and the workspace
+  stay untouched. Logs are not committed; `model.json`'s `origin` names
+  the data they came from.
+- **Model hash in the log header** (NN2) for each loaded model, with the
   `nngen` version; `logdec --summary` prints it, `replay` refuses a log
   whose hash differs from the build's model unless `--nn-allow-other`.
 - **Model per airframe is data:** a model trained for one airframe is a
@@ -534,10 +568,11 @@ tools/nngen/src/
   for a model's weights leaves it out with `[nn] exclude`); NN7 adds a
   model store (a fixed-capacity flash region, loaded at boot into
   fixed-size tables, checked by hash and signature) so a user loads a
-  model without a build.
+  model without a build. The airframe signature joins `model.json` in
+  NN4.
 - **Training data is our own logs and simulations.** Third-party
-  pretrained weights of unclear licence are never shipped; `model.toml`
-  carries the origin and licence statement and `nngen` refuses a folder
+  pretrained weights of unclear licence are never shipped; `model.json`
+  carries the origin and licence statement and `nngen` refuses a model
   without them.
 
 ## 9. Gates
@@ -566,8 +601,9 @@ benched by the coordinator before the merge (DL303).
 
 | Stage | Area and files | Gates | Bench |
 |---|---|---|---|
-| **NN1** `core-nn` and `nngen` (host only) | Core: `crates/core-nn` (the files of section 8.2, `model_tests!`); `tools/nngen` (ONNX and JSON in, golden run, the three generated files, hash, `--check`); `tools/nn-train/export.py`; a fixture model in `models/fixture_tiny/`; book `subsystems/neural-networks.md`, and the guide's walkthrough checked by running it | `core`, `quick` | none |
-| **NN2** board capability and the chooser | Boards: `[nn]` in `mcu/*.toml` and the board file, `crates/board`, `tools/boardlint`; Core: `Config` budget and backend, the chooser (section 5.6), log header (schema bump); Firmware: pass the budget | `boards`, `firmware`, `core`, `docs` | GEPRC and Cube: measure `infer` of the fixture at 500 and 5000 MACs with the step timer; set `step_macs_per_ms` from the result |
+| **NN1** `core-nn` and `nngen` (host only; built 2026-12-02 as a prototype) | Core: `crates/core-nn` (the NN1 files of section 8.2, `model_tests!`); `tools/nngen` (`model.json` in, golden run, the three generated files, hash, `--check`); `tools/nn-train/golden.py`; the example model `models/example-mlp/` (6-8-2, demonstration weights, not trained); book guide walkthrough | `quick`, `core`, `docs`, `licence`, `deps` | none |
+| **NN1b** ONNX and the export helper | Tools: `tools/nngen/src/onnx.rs` (own protobuf reader, the subset of section 8.3), `tools/nn-train/export.py` and `requirements.txt` (PyTorch: `model.onnx`, `model.json` without layers, `golden.json`); the walkthrough's PyTorch path; `nngen --check` in the gate script (coordinator) | `quick`, `docs` | none |
+| **NN2** board capability and the chooser | Boards: `[nn]` in `mcu/*.toml` and the board file, `crates/board`, `tools/boardlint`; Core: `Config` budget and backend, the chooser (section 5.6), log header (schema bump); Firmware: pass the budget; `core-nn/src/pass.rs` (model b) and its `model_tests!` line | `boards`, `firmware`, `core`, `docs` | GEPRC and Cube: measure `infer` of the fixture at 500 and 5000 MACs with the step timer; set `step_macs_per_ms` from the result |
 | **NN3** shadow health score (pilot A) | Tools: `tools/nn-train` (feature extraction from `.oxl`, autoencoder on healthy flights); Core: `core-autopilot/src/nn/mod.rs` and `nn/monitor.rs` (the monitor point; a cut it may ask for later goes through the guards), snapshot of motor commands, ESC rpm, band energies; `NN_MONITOR_MODE` 1 shadow; `Outputs` per-point status (schema bump); `logdec --nn`; `scenarios/nn-monitor-shadow.toml`; the first real model in `models/motor_health/` | `core`, `quick`, `scenarios`, `docs` | GEPRC: hover with a good and a chipped prop (owner), score logged; Cube: step time unchanged within the measured cost |
 | **NN4** advisory and safety plumbing | Core: events, `RejectReason::NnModelMismatch`, `NN_STRICT`, airframe signature, pre-arm lines; Firmware: `notices.rs` texts; OxiDeck: new tags (its repo) | `core`, `firmware`, `docs` | GEPRC: mismatch refusal under strict, shadow under hobby |
 | **NN5** async exchange (c) | Firmware: `nn_snapshot` and `nn_result` topics and the `nn` task in `tasks.toml`; Core: `Inputs::nn_result`, accessor, age handling; Log: `STEP` carries `nn_result` (schema bump); Replay: feed the logged result, `--nn-recompute` | `firmware`, `core`, `quick`, `docs` | Cube: the health model run in the I/O task at 100 Hz, age distribution logged, step time unchanged |
@@ -575,7 +611,7 @@ benched by the coordinator before the merge (DL303).
 | **NN7** model store and companion (d) | Firmware and core: model store region, load and check at boot; MAVLink snapshot/result messages, the companion path; book guide updated | `firmware`, `core`, `protocols`, `docs` | Cube with a companion computer (if the owner has one) |
 | **NN8** NN flight mode | Its own ADR (entry, exit, envelope, the classical mode kept computable, direct-motor question) | - | - |
 
-NN1 first. NN2 needs NN1. NN3 needs NN2. NN4 can run beside NN3 (other
+NN1 first. NN1b and NN2 need NN1 and can run side by side. NN3 needs NN2. NN4 can run beside NN3 (other
 files). NN5 needs NN3. NN6 needs NN4 and NN5's age handling (not the
 task). NN7 needs NN5. NN8 needs NN6 flown.
 
@@ -610,6 +646,9 @@ task). NN7 needs NN5. NN8 needs NN6 flown.
   points come first, the mode last behind its own ADR.
 - **Training outside the repository:** a log's model hash would point
   to scripts nobody versions with the format.
+- **ONNX as the only input from the start:** a protobuf reader is a
+  day's work of its own; a JSON format any trainer writes in a few
+  lines gave a working path first, and stays the fallback.
 - **Reading ONNX with an existing crate** (`tract-onnx`, `prost`):
   a large dependency tree in a tool for a dozen fields of the format;
   a small reader of our own covers the subset `core-nn` runs.
@@ -639,4 +678,5 @@ task). NN7 needs NN5. NN8 needs NN6 flown.
    (proposed, no new crate), or a crate such as `prost` with your
    permission?
 8. **Top-level `models/` folder:** acceptable at the repository root,
-   or under `crates/core-nn/models/` beside the generated code?
+   or under `crates/core-nn/models/` beside the generated code? (NN1
+   uses the root.)

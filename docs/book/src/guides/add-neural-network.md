@@ -1,11 +1,11 @@
 # Add a neural network
 
-> **Status: planned.** This guide describes the design of ADR-0054
-> (`docs/adr/0054-neural-network-in-the-loop.md`, Proposed).
-> `core-nn`, `tools/nngen` and `tools/nn-train` arrive in stages NN1 to
-> NN7; until a stage is merged, the names below are the plan, not code.
-> Each stage updates this page, and NN1 checks the walkthrough by
-> running it.
+> **Status.** ADR-0054 (`docs/adr/0054-neural-network-in-the-loop.md`,
+> Proposed). Stage NN1 exists: `crates/core-nn`, `tools/nngen`,
+> `tools/nn-train/golden.py` and the example model `models/example-mlp/`;
+> the walkthrough's steps 1 to 4 are real commands. Everything marked
+> *(planned, NNx)* is the design of a later stage, not code yet; each
+> stage updates this page.
 
 A network in Oxipilot is a small fixed-size MLP (`core-nn`) attached to
 a classical vehicle at a named **insertion point**. The classical path
@@ -29,94 +29,124 @@ one. Read [Life of a control step](../architecture/control-step.md) and
 
 | You write | Path |
 |---|---|
-| the trained model, exported | `models/<name>/model.onnx` |
-| what its inputs and outputs mean | `models/<name>/model.toml` (copy `tools/nngen/template/model.toml`) |
-| reference inputs and outputs | `models/<name>/golden.json` (written by `tools/nn-train/export.py`) |
-| the one registration line | `crates/core-autopilot/src/nn/<point>.rs` |
-| behaviour tests of your own, if any | beside the point, in `crates/core-autopilot/src/nn/tests.rs` |
+| the trained model, exported | `models/<name>/model.json` (format `oxipilot-mlp-1`, below); ONNX *(planned, NN1b)* |
+| reference inputs and the trainer's outputs | `models/<name>/golden.json` |
+| the one registration line *(planned, NN3)* | `crates/core-autopilot/src/nn/<point>.rs` |
+| behaviour tests of your own, if any *(planned, NN3)* | `crates/core-autopilot/src/nn/tests.rs` |
 
 | `nngen` writes (never edit) | Path |
 |---|---|
-| the generated model | `crates/core-nn/src/models/<name>.rs` |
+| the generated model | `crates/core-nn/src/models/<module>.rs` |
 | its module line | `crates/core-nn/src/models/mod.rs` |
-| its test line, `model_tests!(<name>);` | `crates/core-nn/tests/models.rs` |
+| its test line, `model_tests!(<module>);` | `crates/core-nn/tests/models.rs` |
 
-`<name>` is lower snake case and the same word everywhere: folder,
-generated file, Rust module.
+`<name>` is lower case letters, digits, `-` and `_`, starting with a
+letter; `<module>` is the same with `-` as `_` (`example-mlp` gives
+`example_mlp`).
+
+The format, one JSON file any trainer can write:
+
+```text
+{ "format": "oxipilot-mlp-1", "name": "<name>",
+  "origin": "where the training data came from", "licence": "licence of the weights",
+  "inputs":  [ { "name": "gyro_x", "unit": "rad/s", "mean": 0, "scale": 0.5, "min": -6, "max": 6 }, ... ],
+  "outputs": [ { "name": "score_a", "unit": "1", "scale": 0.5, "offset": 0.5 }, ... ],
+  "layers":  [ { "activation": "relu", "weights": [[w per input] per output], "bias": [b per output] }, ... ] }
+```
+
+An input (raw SI units) is clamped to `min..max`, the range of the
+training data, and counted as out of distribution if it was outside;
+then it becomes `(x - mean) * scale`. An output is
+`y * scale + offset`. Activations: `identity`, `relu`, `hardtanh`.
+`weights` is PyTorch's `Linear.weight` (one row per output).
+`golden.json` is `{ "inputs": [[...], ...], "outputs": [[...], ...] }`,
+raw units both, 1 to 256 pairs.
 
 ## First network in 15 minutes
 
-A tiny motor-health score, attached to the existing **monitor** point
-in shadow (computed and logged, no effect on flight), run in SITL. No
-board, no new point, no new parameter.
-
 ```text
- 1 train + export   2 describe   3 generate   4 register   5 test   6 fly in SITL
-   (Python)           (toml)       (nngen)      (1 line)     (cargo)  (shadow)
+ 1 export      2 golden      3 generate     4 test      5 register     6 fly in SITL
+ (any tool)    (trainer or   (nngen)        (cargo)     (1 line,       (shadow,
+               golden.py)                               planned NN3)   planned NN3)
 ```
 
-1. **Train and export** (2 minutes on a laptop). Set up the venv once:
-   `python -m venv target/nnvenv` and
-   `target/nnvenv/bin/pip install -r tools/nn-train/requirements.txt`.
-   Then any `torch.nn.Sequential` of `Linear`, `ReLU` and `Hardtanh`
-   layers:
+**Try the example first** (1 minute): the repository already has one
+model, `models/example-mlp/` (6 inputs, 8 hidden, 2 outputs, 64 MACs;
+demonstration weights, not trained).
+
+```text
+cargo run -p nngen -- --check            # the generated files are current
+cargo test -p core-nn --test models      # model_tests!(example_mlp): 6 tests
+```
+
+Then your own:
+
+1. **Export** (5 minutes). From PyTorch, a `Sequential` of `Linear`,
+   `ReLU` and `Hardtanh` layers, with the input statistics of the
+   training data (`mean`, `std`, `lo`, `hi` per input). A few lines of
+   your own until `tools/nn-train/export.py` arrives *(planned, NN1b,
+   with ONNX)*:
 
    ```python
-   import torch
-   from export import export              # tools/nn-train/export.py
-   net = torch.nn.Sequential(torch.nn.Linear(8, 16), torch.nn.ReLU(),
-                             torch.nn.Linear(16, 4))
-   # ... train on features from tools/nn-train/features.py (reads .oxl) ...
-   export(net, "models/motor_health_demo", samples=features[:32])
+   import json, torch
+   acts = {torch.nn.ReLU: "relu", torch.nn.Hardtanh: "hardtanh"}
+   mods = list(net)
+   layers = []
+   for k, m in enumerate(mods):
+       if isinstance(m, torch.nn.Linear):
+           nxt = mods[k + 1] if k + 1 < len(mods) else None
+           layers.append({"activation": acts.get(type(nxt), "identity"),
+                          "weights": m.weight.tolist(), "bias": m.bias.tolist()})
+   model = {"format": "oxipilot-mlp-1", "name": "my-model",
+            "origin": "SITL logs of 2026-12-02, sim-runner --log", "licence": "BSD-3-Clause",
+            "inputs": [{"name": n, "unit": u, "mean": m, "scale": 1 / s, "min": a, "max": b}
+                       for n, u, m, s, a, b in zip(names, units, mean, std, lo, hi)],
+            "outputs": [{"name": "score", "unit": "1", "scale": 1.0, "offset": 0.0}],
+            "layers": layers}
+   json.dump(model, open("models/my-model/model.json", "w"), indent=1)
    ```
 
-   `export` writes `model.onnx` (`torch.onnx.export`) and `golden.json`
-   (the samples and the network's outputs for them). Any other trainer
-   works if it writes ONNX with `Gemm`/`MatMul`+`Add`, `Relu`, `Clip`.
+   A `Hardtanh` must have its default range `-1..1`.
 
-2. **Describe it** (5 minutes). Copy the template to
-   `models/motor_health_demo/model.toml` and fill it:
+2. **Golden vectors** (2 minutes). Best: 32 inputs from your data and
+   the trainer's outputs for them, in raw units (normalise and
+   de-normalise as above), written as `golden.json`. Without them, the
+   framework-independent reference pass writes them from `model.json`:
 
-   ```toml
-   name = "motor_health_demo"
-   point = "monitor"
-   inputs = [   # in the model's order; raw SI units; ranges from the training data
-     { name = "m1_cmd", unit = "1", mean = 0.45, scale = 0.2, clamp = [0.0, 1.0] },
-     # ... seven more ...
-   ]
-   outputs = [ { name = "m1_score", unit = "1" }, ] # ... four in all
-   airframe = { class = "multirotor", frame = "quad_x", motors = 4 }
-   origin = "SITL logs, sim-runner --log, 2026-12-02; own data"
-   licence = "BSD-3-Clause"
+   ```text
+   python tools/nn-train/golden.py models/my-model --count 32
    ```
 
 3. **Generate** (1 minute):
 
    ```text
-   cargo run -p nngen -- models/motor_health_demo
+   cargo run -p nngen -- models/my-model
    ```
 
-   It refuses an op it cannot run, a shape that does not match the
-   toml, or a golden output that differs; otherwise it writes the three
-   generated files and prints the MACs, the flash bytes and the
-   execution model per MCU table (here: about 200 MACs, (a) on every
-   board).
+   It refuses a shape that does not chain, a non-finite value, an
+   unknown activation, a missing origin or licence, or a golden output
+   the Rust model does not reproduce; otherwise it prints the MACs,
+   parameters and weight bytes, and writes the model file and the two
+   lists.
 
-4. **Register** (1 line). In `crates/core-autopilot/src/nn/monitor.rs`:
-
-   ```rust,ignore
-   pub type Model = oxi_core_nn::models::motor_health_demo::Model;
-   ```
-
-5. **Test** (3 minutes):
+4. **Test** (2 minutes):
 
    ```text
-   cargo test -p core-nn models::motor_health_demo   # model_tests!: golden, split = whole, NaN, ood, hash
-   cargo test -p core-autopilot nn::                 # point_tests!: bound, stale, fallback, latch
+   cargo test -p core-nn --test models my_model   # golden, NaN, same bits, ood, hash, MACs
+   cargo run -p nngen -- --check                   # what a reviewer runs
    ```
 
-6. **Fly it in SITL, in shadow** (3 minutes). The scenario
-   `scenarios/nn-monitor-shadow.toml` (added by NN3) hovers with
+   Commit the model folder and the three generated files together.
+
+5. **Register** *(planned, NN3)*. One line in the insertion point's
+   file, for example `crates/core-autopilot/src/nn/monitor.rs`:
+
+   ```rust,ignore
+   pub type Model = core_nn::models::my_model::Model;
+   ```
+
+6. **Fly it in SITL, in shadow** *(planned, NN3)*. The scenario
+   `scenarios/nn-monitor-shadow.toml` hovers with
    `params = { NN_MONITOR_MODE = 1 }`:
 
    ```text
@@ -127,10 +157,13 @@ board, no new point, no new parameter.
    ```
 
 That is the whole path. A real model differs only in step 1 (real data
-and more training) and step 2 (real ranges). Going active, a new
-insertion point and the board come next, in the steps below.
+and training). Going active, a new insertion point and the board come
+next, in the steps below; they are the design of NN2 to NN7.
 
 ## Steps
+
+Only step 6 and the `model_tests!` rows of step 9 exist today (NN1);
+the other steps are the design of NN2 to NN7.
 
 1. **Choose the insertion point.** One of the table in ADR-0054
    section 2.2. Start at the lowest authority that answers your
@@ -155,11 +188,11 @@ insertion point and the board come next, in the steps below.
    the input count `I` and fills `NnSnapshot<I>` at one place in the
    step, after the estimator, from state the step already has (state,
    rate error, motor commands, battery, band energies): `seq`, `t_us`
-   and `x` in **raw SI units**, in the order `model.toml` lists. The
+   and `x` in **raw SI units**, in the order `model.json` lists. The
    model must not read anything else: no `Autopilot`, no `Inputs`, no
    parameters. If you need a value the step does not have, add it to
    the step first, as any feature would. Normalisation is not your
-   code: `nngen` puts the toml's mean, scale and clamp into the model.
+   code: `nngen` puts the mean, scale and range of `model.json` into the model.
 
 3. **Define the output** (new point only). `NnResult<O>`: `seq` of the
    snapshot, `model_hash`, `ood` (inputs clamped), `y: [f32; O]` in SI
@@ -204,11 +237,12 @@ insertion point and the board come next, in the steps below.
    loses the feature, never the flight.
 
 6. **Generate the model.** As in the walkthrough: export to
-   `models/<name>/`, fill `model.toml` (the origin and licence lines are
-   required; never commit third-party pretrained weights), run
+   `models/<name>/` (the origin and licence lines are required; never
+   commit third-party pretrained weights), run
    `cargo run -p nngen -- models/<name>`, add the registration line.
-   `cargo run -p nngen -- --check` regenerates every model and fails on
-   a difference: run it before a PR.
+   `cargo run -p nngen -- --check` regenerates every model in memory
+   and fails on a difference; a host test of `nngen` runs the same
+   check, so `bash tools/ci/gates.sh quick` catches a stale model.
 
 7. **Wire the parameters** (new point only). `NN_<POINT>_MODE` (0 off,
    1 shadow, 2 advisory, 3 active; default 0) and `NN_<POINT>_GAIN` as
@@ -222,15 +256,18 @@ insertion point and the board come next, in the steps below.
    line in `firmware/src/notices.rs`.
 
 9. **Tests.** The safety tests come from the templates and are not
-   written by hand:
+   written by hand (`model_tests!` exists since NN1; `point_tests!` is
+   *planned, NN6*, and the chunked test *NN2*):
 
    | Template | Test | What it shows |
    |---|---|---|
    | `model_tests!` | golden | the Rust model gives the trainer's outputs |
-   | `model_tests!` | split equals whole | (b) after `n` steps gives the same bits as (a) |
-   | `model_tests!` | non-finite | NaN or infinity in the input gives `None` |
-   | `model_tests!` | ood | an input outside its clamp range counts in `ood` |
-   | `model_tests!` | hash | `MODEL_HASH` is what `nngen` printed |
+   | `model_tests!` | non-finite | NaN or infinity in any input gives `None` |
+   | `model_tests!` | same bits | two runs give the same bits |
+   | `model_tests!` | ood | an input outside its training range is counted |
+   | `model_tests!` | hash | the stored `HASH` is the hash of the tables |
+   | `model_tests!` | sizes | `MACS` is the model's cost |
+   | NN2 | split equals whole | (b) after `n` steps gives the same bits as (a) |
    | `point_tests!` | bound | an output of 1e6 gives exactly the bound, `-1e6` the negative bound |
    | `point_tests!` | slew | a step in the output reaches the term no faster than the slew limit |
    | `point_tests!` | stale | a result older than the maximum age is ignored and the term decays to zero in 0.1 s |
@@ -268,9 +305,9 @@ insertion point and the board come next, in the steps below.
 
 | Miss | Caught by |
 |---|---|
-| An op or shape the core cannot run | `nngen` |
+| A shape, value or activation the core cannot run | `nngen` |
 | The Rust model differs from the trainer's | `nngen` (golden), `test` (`model_tests!`) |
-| Generated model edited by hand or stale | `nngen --check` (proposed for the gate script) |
+| Generated model edited by hand or stale | `test` (the `nngen` host test runs `--check`) |
 | `f64`, allocation or panic in `core-nn` | `nostd`, `forbidden`, `lint` |
 | A point without its safety tests | review: the `point_tests!` line is part of a new point |
 | The step's code grew | `hotpath` |

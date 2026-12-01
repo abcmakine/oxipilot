@@ -112,6 +112,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-nn"
+version = "0.0.1"
+
+[[package]]
 name = "core-types"
 version = "0.0.1"
 dependencies = [
@@ -294,6 +298,15 @@ dependencies = [
  "core-math",
  "core-types",
  "oxi-log",
+]
+
+[[package]]
+name = "nngen"
+version = "0.0.1"
+dependencies = [
+ "core-nn",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
