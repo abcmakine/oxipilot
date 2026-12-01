@@ -217,7 +217,7 @@ endpoint's stale NAK-effective flag before it sets NAK, so it waits for
 this NAK and not an earlier one, and counts an endpoint that stays enabled
 anyway (`k` in the first `usbrx` line).
 
-When cancelling is not enough the board re-attaches (DL-new). On the Cube
+When cancelling is not enough the board re-attaches (DL386). On the Cube
 Orange (2026-12-01, a compass calibration turned by hand on a moving USB
 cable, USB power only) the stream stopped after about 7 s and stayed
 stopped, the host opening the port and writing to it again, until a power
