@@ -1055,7 +1055,15 @@ impl Autopilot {
             out.events.push(t, Event::EstimatorDiverged);
         }
         if rep.heading_reset {
-            out.events.push(t, Event::HeadingReset);
+            // Every reset is announced with its size: a jump is never silent.
+            #[allow(clippy::cast_possible_truncation, reason = "within ±180 degrees")]
+            let delta_deg = libm::roundf(
+                (rep.heading_delta_rad * 180.0 / core::f32::consts::PI).clamp(-180.0, 180.0),
+            ) as i16;
+            out.events.push(t, Event::HeadingReset { delta_deg });
+        }
+        if rep.mag_inconsistent {
+            out.events.push(t, Event::CompassInconsistent);
         }
         if self.mode.allows_armed() {
             self.follow_estimator_reset(&rep);

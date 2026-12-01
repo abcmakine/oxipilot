@@ -42,6 +42,9 @@ struct Scenario {
     mag_disturbance: Quat,
     /// Replaces the magnetometer reading when set.
     mag_override: Option<Vec3>,
+    /// Added to the magnetometer reading in the body frame (an
+    /// uncalibrated hard iron offset), Gauss.
+    mag_offset_body: Vec3,
     /// No GNSS fix arrives (the receiver is gone).
     gnss_off: bool,
     /// No magnetometer sample arrives (no compass).
@@ -67,6 +70,7 @@ impl Scenario {
             gnss_offset: Vec3::ZERO,
             mag_disturbance: Quat::IDENTITY,
             mag_override: None,
+            mag_offset_body: Vec3::ZERO,
             gnss_off: false,
             mag_off: false,
             gnss_vel_offset: Vec3::ZERO,
@@ -113,9 +117,11 @@ impl Scenario {
         let mag = [MagSample {
             t,
             id: SensorId(0),
-            field_gauss: self
-                .mag_override
-                .unwrap_or(self.truth.q.rotate_inv(self.mag_disturbance.rotate(FIELD)) + mn),
+            field_gauss: self.mag_override.unwrap_or(
+                self.truth.q.rotate_inv(self.mag_disturbance.rotate(FIELD))
+                    + self.mag_offset_body
+                    + mn,
+            ),
         }];
         let alt = -self.truth.p.z + bn + 938.0;
         let baro = [BaroSample {
@@ -847,6 +853,8 @@ fn heading_resets_when_the_magnetometer_is_rejected_continuously() {
     sc.run(&mut est, 5000);
     assert!(heading_error(&est, &sc.truth) < 0.05);
     // Heading is off by 90° (e.g. wrong initialization next to an iron structure before takeoff).
+    // On the ground: with GNSS, a reset needs the vehicle at rest there.
+    est.set_ground_hint(true);
     est.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, 1.57))
         .compose(est.nav.q)
         .normalize();
@@ -1483,3 +1491,5 @@ fn rotor_wash_on_the_barometer_is_not_followed_while_ground_effect_is_expected()
     let high = baro_low(true, -1.0, 3000);
     assert!(high > 0.5, "high {high}");
 }
+
+mod mag_reset;

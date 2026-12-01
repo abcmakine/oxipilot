@@ -3,19 +3,16 @@
 # The flight of geofence_breach_return (AltHold flown out of a 30 m fence,
 # action Return, the stick let go at 16 s), but at 13 s something next to
 # the compass turns the field it sees by 180 degrees. The estimator refuses
-# it for 5 s, then resets its heading to it (HeadingReset): the heading is
-# now wrong by about 175 degrees and Return's position loop drives the
-# vehicle away from home. The receiver's position and velocity are then
-# both refused: a second later the position is invalid (ADR-0037: a
-# receiver that contradicts the estimate is not silence) and Return becomes
-# the failsafe's level descent. A breach found during a landing no longer
-# starts Return again (PX4), and 20 m beyond the breach the action escalates
-# (ArduPilot's backup fence), level from the next 20 m on; never a motor
-# cut. Measured: 119.9 m from home at most, touchdown 109.6 m. Before D7c:
-# 207.1 m (six seeds: 164 to 207 m before, 92 to 120 m after; the same
-# with 90 degrees: 81 to 264 m before, 62 to 173 m after, one seed of six
-# worse). What would stop it is a heading checked against the GNSS velocity
-# (PX4's and ArduPilot's EKF-GSF yaw estimator), open (ADR-0037).
+# it; since the compass reset gate (DL388) a compass refused for
+# 5 s does not reset the heading while GNSS aiding holds it in the air
+# (PX4 stops the compass there): the refusal is reported once
+# (CompassInconsistent) and Return flies home on the right heading. After
+# touchdown, at rest on the ground, the still-disturbed compass resets the
+# heading (one HeadingReset, as PX4 resets at rest). Measured: 38.1 m from
+# home at most, no fence escalation.
+# History: from D7c the reset came 5 s after the disturbance, the heading
+# was then about 175 degrees wrong, Return drove the vehicle away and the
+# fence escalated: 119.9 m from home at most (207.1 m before D7c).
 
 [scenario]
 name = "fence_compass_return"
@@ -87,18 +84,27 @@ heading_deg = 180.0
 
 [[assert]]
 check = "events"
-event = "HeadingReset"
+event = "CompassInconsistent"
 min = 1
 max = 1
+from_s = 17.5
+to_s = 18.5
+
+# Only on the ground, after touchdown.
+[[assert]]
+check = "events"
+event = "HeadingReset"
+max = 0
+to_s = 40.0
 
 [[assert]]
 check = "events"
 event = "GeofenceEscalated"
-min = 1
+max = 0
 
 [[assert]]
 check = "max_home_dist_m"
-max = 130.0
+max = 60.0
 
 [[assert]]
 check = "mode"

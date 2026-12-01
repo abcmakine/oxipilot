@@ -768,6 +768,7 @@ pub enum EventName {
     NoTakeoff,
     Impact,
     UpsideDown,
+    CompassInconsistent,
 }
 
 impl EventName {
@@ -785,7 +786,7 @@ impl EventName {
             Event::LoopOverrun { .. } => Self::LoopOverrun,
             Event::ParamRejected { .. } => Self::ParamRejected,
             Event::TimeRegression { .. } => Self::TimeRegression,
-            Event::HeadingReset => Self::HeadingReset,
+            Event::HeadingReset { .. } => Self::HeadingReset,
             Event::RcLost => Self::RcLost,
             Event::RcRestored => Self::RcRestored,
             Event::RemoteIdFailed => Self::RemoteIdFailed,
@@ -816,6 +817,7 @@ impl EventName {
             Event::NoTakeoff => Self::NoTakeoff,
             Event::Impact { .. } => Self::Impact,
             Event::UpsideDown => Self::UpsideDown,
+            Event::CompassInconsistent => Self::CompassInconsistent,
         }
     }
 }

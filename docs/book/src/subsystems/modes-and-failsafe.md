@@ -732,7 +732,10 @@ landing` and `... landing level`; never a motor cut. A breach found while
 a landing is under way does not start Return (PX4's "if already landing,
 do not go into Return"). Measured: a compass turned 180 degrees during a
 forced Return, 119 m from home at most (207 m before;
-`fence_compass_return.toml`); a wind beyond the vehicle, lands 84 m from
+`fence_compass_return.toml`; since the compass reset gate, see the
+estimator's [Compass heading reset](estimator.md#compass-heading-reset),
+the compass is not believed in the air with GNSS and Return comes home:
+38 m at most); a wind beyond the vehicle, lands 84 m from
 home (before: still in Return 217 m out at 150 s;
 `fence_strong_wind_return.toml`). Tests:
 `a_return_that_keeps_going_out_becomes_the_forced_landing_then_a_level_one`,

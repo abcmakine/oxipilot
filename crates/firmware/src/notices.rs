@@ -95,6 +95,11 @@ const NO_TAKEOFF: u32 = 21;
 const IMPACT: u32 = 22;
 /// Lying upside down: disarmed (no payload).
 const UPSIDE_DOWN: u32 = 23;
+/// The estimator reset the heading to the compass; the change, degrees,
+/// as an `i16` in the payload.
+const HEADING_RESET: u32 = 24;
+/// The compass was refused and found inconsistent: the heading was kept.
+const COMPASS_INCONSISTENT: u32 = 25;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -150,6 +155,9 @@ pub fn scan(o: &Outputs) {
             Event::NoTakeoff => NO_TAKEOFF << 16,
             Event::Impact { disarmed, .. } => IMPACT << 16 | u32::from(disarmed),
             Event::UpsideDown => UPSIDE_DOWN << 16,
+            #[allow(clippy::cast_sign_loss, reason = "the i16's bits, read back as i16")]
+            Event::HeadingReset { delta_deg } => HEADING_RESET << 16 | u32::from(delta_deg as u16),
+            Event::CompassInconsistent => COMPASS_INCONSISTENT << 16,
             // Outcome in the top 4 bits of the payload, field mG below.
             Event::MagCalibration { outcome, field_mg } => {
                 MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
@@ -306,6 +314,16 @@ pub fn take() -> Option<StatusText> {
                 write!(t, "{text}")
             };
             sev
+        }
+        HEADING_RESET => {
+            #[allow(clippy::cast_possible_truncation, reason = "the i16's bits")]
+            let delta = (v & 0xFFFF) as u16 as i16;
+            let _ = write!(t, "heading reset to compass: {delta:+} deg");
+            severity::WARNING
+        }
+        COMPASS_INCONSISTENT => {
+            let _ = write!(t, "compass inconsistent: heading kept");
+            severity::WARNING
         }
         HOP_START => return Some(oxi_report::hop_started_text(a, b, v >> 24)),
         HOP_END => return Some(oxi_report::hop_ended_text(b)),
