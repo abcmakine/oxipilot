@@ -3,6 +3,11 @@
 Crates: `oxi-params` (table, groups and `table!`, storage format, two-slot store), `core-autopilot::params`
 (the core's table), firmware `params.rs`, `platform-embassy::param_flash`.
 
+This page describes what the code does today. Two accepted plans change
+it and are described apart, at the end, under
+[Planned: one store on every board, defaults from the board file](#planned-one-store-on-every-board-defaults-from-the-board-file):
+until their stages land, nothing in that section is in the firmware.
+
 ## Table
 
 The core's table is `core_autopilot::params::Params` (ADR-0043, since
@@ -196,39 +201,54 @@ the firmware's `build.rs` writes them into `layout.rs` as `PARAM_SLOTS`
 and refuses to link if the firmware region of `link/memory.x` (sectors
 0-8, 640 KB) reaches one. The logic is `oxi_params::store`, tested on the
 host; `platform_embassy::param_flash` is only the F4 flash behind its
-`Flash` trait (read a slot, erase a slot, program a word).
+`Flash` trait (the program unit, read a slot, erase a slot, program one
+unit). The same store runs over every medium (ADR-0050): the F4's flash
+and an FRAM program a 4-byte unit, the H7's flash a 32-byte ECC word.
 
 A slot is the payload, laid out today exactly as the single-slot store
 was (the core's table, an `OXP1` or `OXP2` blob, at 0 with 4096 B kept; the OSD
 settings, same blob format, at 4096 with 512 B kept; before DL124 2048 and
-2048), and a 48-byte
-trailer at the **end of the sector** (format version 2, revised in
-E1b). The trailer describes the slot, so a reader never uses its own
+2048), and a trailer at the **end of the slot** (format version 3,
+ADR-0050). The trailer describes the slot, so a reader never uses its own
 build constants to find anything:
 
-| From the sector's end | Content |
+| From the slot's end | Content |
 |---|---|
-| -48 | payload length |
-| -44, -40 | core record: offset, room |
-| -36, -32 | OSD record: offset, room |
-| -28 | slot 0's fingerprint when this slot was committed (FNV-1a of its first 2560 B) |
-| -24 | trailer length (48) |
-| -20 | CRC-32 over payload, the words above, sequence and version |
-| -16 | open mark `OPEN`, programmed first |
+| -44 | payload length |
+| -40, -36 | core record: offset, room |
+| -32, -28 | OSD record: offset, room |
+| -24 | slot 0's fingerprint when this slot was committed (FNV-1a of its first 2560 B) |
+| -20 | trailer length: 48 with a 4-byte unit, 96 with a 32-byte one |
+| -16 | CRC-32 over payload, the words above, sequence and version |
 | -12 | sequence number |
-| -8 | format version (2) |
+| -8 | format version (3) |
 | -4 | magic `OXPS`, programmed last: the commit |
+| -(trailer length) | open mark `OPEN`, in a unit of its own, programmed first |
 
-The last four words stay where they are in every future version.
+The 44 bytes of words are rounded up to whole units (the rest stays
+`0xFF`), and the open mark has a unit of its own below them, because a
+unit is programmed once: with the H7's 32-byte word the open mark, the
+body and the commit are three separate units; with a 4-byte unit the
+trailer is 48 B, as before. The sequence, version and magic stay where
+they are in every version.
+
+**Format 2** (written up to ADR-0050) is read, never written: the same
+words one place lower (-48 payload length .. -24 trailer length, -20 CRC)
+with the open mark at -16. A table stored in format 2 (the GEPRC's flash,
+the Cube's FRAM) loads at boot; the next save writes the other slot in
+format 3 and keeps the format-2 slot as the fallback; the save after that
+replaces it. A firmware that reads only format 2, flashed back after
+such a save, finds "newer format in flash, not loaded" and refuses arming
+until a Save.
 
 A save first checks the records, before anything is erased: the core
 record must decode and the OSD record must decode or be empty. Then it
-writes the slot that is not current: erase, open mark, payload words
-(erased `0xFFFFFFFF` words are skipped), the trailer words, CRC,
-sequence and version, and the magic last; then it reads the slot back
+writes the slot that is not current: erase (skipped when the slot
+already reads erased), open mark, payload units (units all `0xFF` are
+skipped), the trailer units in address order, the commit unit last; then it reads the slot back
 and checks that it is now the one chosen. The sequence number is one
 past the newest found in either slot. At boot the newest valid slot
-(magic, version 2, places inside the slot, CRC) whose core record
+(magic, version 3 or 2, places inside the slot, CRC) whose core record
 decodes wins; when a newer one is passed over because its record does
 not decode, the boot says "newest slot unreadable, older loaded".
 Wherever the power goes during a save, the slot that was current is
@@ -255,14 +275,15 @@ erased.
 - **Another table capacity.** A firmware with a larger table or other
   record rooms reads both slots, since the trailer says where the
   records are; its own Save writes its own layout.
-- **A newer format** (a slot of version 3 or later, from newer firmware,
+- **A newer format** (a slot of version 4 or later, from newer firmware,
   with a newer sequence number) is not loaded and is reported as "newer
   format in flash, not loaded"; arming is refused, as for a store fault.
   The automatic `THR_HOVER` save never erases it; the operator's Save
   does, and numbers its slot past it.
 - **An interrupted save** shows at the next boots as "loaded, last Save
-  did not complete" (the other slot has the open mark but no commit, or
-  is neither valid nor erased) until a Save completes. It does not block
+  did not complete" (the other slot has the open mark but no commit,
+  does not read at all because a cut left an ECC word torn, or is neither
+  valid nor erased) until a Save completes. It does not block
   arming: the values in effect are a complete saved table, only not the
   newest one asked for. Leftovers of a former firmware in sector 9 are
   not reported.
@@ -271,13 +292,23 @@ erased.
   after a Save takes one erase longer, as before; other boots only read
   and check the two slots' payloads (2.5 KB each) and slot 0's first
   2560 B.
-- **F4 only.** The store programs single 32-bit words and reads torn
-  ones; an H7 or G4 flash cannot (one 256- or 64-bit ECC word is
-  programmed once, a torn one is a bus fault). The H7 keeps its
-  parameters in the board's FRAM ([below](#on-the-h7-the-fram)).
+- **Any program unit.** The store programs the medium's unit (a power
+  of two from 4 to 32 bytes) and never programs one twice. A medium that
+  cannot read a torn unit (the H7's ECC word) reports the slot as
+  unreadable, and the store takes it as a save that did not complete,
+  never a fault. The H7's internal flash as a medium comes with ADR-0050
+  PS3; until then the H7 keeps its parameters in the board's FRAM
+  ([below](#on-the-h7-the-fram)).
+- **Background erase** (`store::erase_spare`, ADR-0050). On a medium
+  whose erase does not stall the loop, the slot the next save writes can
+  be erased ahead of time, so the save only programs. It never erases
+  another program's data, a newer format or an old single-slot store
+  (those only the operator's Save replaces), and erasing an older slot of
+  ours gives up the fallback to it. The firmware calls it from PS3 on.
 
-Tests (`crates/params/src/store/tests.rs`): a fake flash obeying NOR
-rules cuts the power at every erase and every word of a save, leaving
+Tests (`crates/params/src/store/tests.rs`): a fake medium obeying NOR
+rules, with a 4- or 32-byte unit and with or without ECC (a torn unit
+does not read), cuts the power at every erase and every unit of a save, leaving
 the interrupted word half or partly programmed or the sector partly
 erased or randomly set, from every starting state (blank, old store,
 old store with leftovers in sector 9, one slot, both slots, after the
@@ -288,7 +319,10 @@ Save under older firmware in every slot arrangement, with every cut of
 the following Save and of the older firmware's own save; a newer format
 kept by the automatic save and replaced by the operator's; a slot with
 a valid trailer and a broken record; a garbage carry-over buffer (every
-byte and every header field).
+byte and every header field); format 3's marks at their places for every
+unit and the commit as the last operation; a format-2 store loading and
+migrating, with every cut of the first save after it; a torn ECC word
+read as an incomplete save; every cut of the background erase.
 
 **Two records in a slot: the core's table and the OSD settings**
 (ADR-0027). The OSD settings are a table of the platform's own
@@ -385,3 +419,62 @@ loads the old table or the new one, never anything else; a chip that
 keeps no write fails the save and keeps the old table; foreign data loads
 as nothing stored; the status line tells an empty, a loaded, an older, a
 cut and a foreign slot apart.
+
+## Planned: one store on every board, defaults from the board file
+
+**Plan, not code yet.** ADR-0050 (the store) and ADR-0051 (the
+defaults), both Proposed on 2026-12-01 with their questions answered by
+the owner. Of ADR-0050 only stage PS1 is in the code (the program unit,
+format 3 written, format 2 read, `erase_spare`; described above); every
+other line of this section waits for its stage, named in brackets.
+
+**One store, the medium chosen by data** (ADR-0050).
+
+- The board file's `[storage.params]` names the medium (`fram` today,
+  `nor` later, `internal` for the MCU table's sectors); a board file that
+  names none gets the MCU table's `[param_store]`; neither: no store, the
+  board flies on its defaults and a Save is refused [PS2].
+- The H743 and H757 tables get `[param_store] sectors = [15, 14]` (bank
+  2), so the Kakute H7 saves to its internal flash; the Cube stays on its
+  FRAM because its board file names it [PS3].
+- When a save is written follows from the MCU table: a store in the bank
+  the code runs from (F405, ESP32) is saved across a reset, as above; a
+  store in another bank, an FRAM or a NOR flash is written at once, then
+  the board resets [PS2, PS3]. On those media the slot the next save
+  writes is erased in the background after boot and after each save, so
+  a save only programs [PS3].
+- Nothing but the store erases its sectors: OxiBoot's updates leave them
+  alone and `boardlint` refuses a layout where a boot region overlaps
+  them [PS4]. SPI NOR and the ESP32's flash come when a board needs them
+  [PS5].
+- What is stored today is kept: the GEPRC's sectors 10 and 9 and the
+  Cube's FRAM slots stay where they are; their format-2 tables load, and
+  the next save writes format 3 (in the code since PS1).
+
+**Defaults from the board file** (ADR-0051).
+
+- A board file may carry `[params]`, one `NAME = value` per line with a
+  source comment, compiled into that board's firmware; an unknown name, a
+  wrong type, a value out of range, a read-only parameter or a repeated
+  name refuses the board in the firmware build and in `paramgen` [BD2].
+- Precedence: the firmware's default, then the board's, then the stored
+  value. A Save writes only the values that differ from the board's
+  default (record `OXP3`), so a default improved later reaches every
+  parameter the user never changed [BD1]. A record of today (`OXP2`,
+  every value) loads with its values equal to the firmware default
+  dropped, so those follow the board; the boot says how many [BD1].
+- The record also keeps the defaults it was saved against; when they
+  changed, the boot says `params: N board defaults changed since the last
+  Save` until the next Save [BD1].
+- `MAV_CMD_PREFLIGHT_STORAGE` param1 = 2 resets to the board's defaults
+  (disarmed only); the table before it stays in the other slot until the
+  next Save [BD3]. A learned `THR_HOVER` is a stored value; the board's
+  `THR_HOVER` is its starting point.
+- Safety-related parameters (arming checks, failsafes, geofence, kill
+  switch) may be set by a board file, but their groups carry
+  `Flags::SAFETY` and each such line must be listed with its reason on
+  the board's bench page; the `docs` gate checks it [BD1, BD2].
+- `parameters.json` carries the board's default and OxiDeck shows only
+  that one; `reference/board-defaults.md` lists, per board, the firmware
+  default beside the board's value [BD2, BD5]. The GEPRC F405 HD gets its
+  5-inch values once its second flight confirms them [BD4].

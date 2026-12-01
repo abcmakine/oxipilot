@@ -1,38 +1,57 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Power-safe storage of the parameter records in two flash slots
-//! (ADR-0034, format revised in E1b).
+//! Power-safe storage of the parameter records in two slots of any
+//! medium (ADR-0034; format 3 and the program unit, ADR-0050).
 //!
-//! A slot is one erase unit (an F405 sector). It holds the payload, the
-//! records at the places the writer chose (today exactly as the
-//! single-slot store had them: the core's table at 0, the OSD settings at
-//! 2048), and a [`TRAILER_LEN`]-byte trailer at the **end of the slot**,
-//! so no build constant decides where a reader looks:
+//! A slot is one erase unit of the medium (an F405 sector, an H7 sector,
+//! a part of an FRAM). The medium programs in units of `U` bytes
+//! ([`Flash::unit`]: 4 on the F405 and an FRAM, 32 on the H7, whose flash
+//! word carries an ECC); a unit is programmed once between erases. A slot
+//! holds the payload (the records at the places the writer chose: the
+//! core's table, then the OSD settings) and a trailer at the **end of the
+//! slot**, so no build constant decides where a reader looks.
+//!
+//! **Format 3** (the only one written). Words at fixed places from the
+//! slot's end:
 //!
 //! | from the end | word |
 //! |---|---|
-//! | -48 | payload length in bytes |
-//! | -44, -40 | record 0 (the core's table): offset, room |
-//! | -36, -32 | record 1 (the OSD settings): offset, room |
-//! | -28 | slot 0's fingerprint when this slot was committed |
-//! | -24 | trailer length ([`TRAILER_LEN`]) |
-//! | -20 | CRC-32 over the payload, the words -48..-24, sequence, version |
-//! | -16 | open mark [`OPEN_MARK`], programmed first |
+//! | -44 | payload length in bytes |
+//! | -40, -36 | record 0 (the core's table): offset, room |
+//! | -32, -28 | record 1 (the OSD settings): offset, room |
+//! | -24 | slot 0's fingerprint when this slot was committed |
+//! | -20 | trailer length ([`trailer_len`] of the unit) |
+//! | -16 | CRC-32 over the payload, the words -44..-20, sequence, version |
 //! | -12 | sequence number |
 //! | -8 | format version ([`FORMAT_VERSION`]) |
-//! | -4 | magic [`SLOT_MAGIC`], programmed last: the commit |
+//! | -4 | magic [`SLOT_MAGIC`]: the commit |
 //!
-//! The last four words keep their place in every version, so a slot of a
-//! format this code does not know is still recognised (and kept).
+//! These 44 bytes are rounded up to whole units (the rest left `0xFF`);
+//! below them, in a unit of its own, the open mark [`OPEN_MARK`] at
+//! -(trailer length). The trailer is 48 B with a 4-byte unit (as format
+//! 2, so a slot's size does not change) and 96 B with a 32-byte one. The
+//! last unit is the commit: it holds the magic, and with a unit of 16 or
+//! more the CRC, sequence and version too.
 //!
-//! [`save`] checks the records, then erases and writes the slot that is
-//! not current, magic last, so a power cut at any point leaves the current
-//! slot as it was. [`select`] takes the newest slot whose core record
-//! decodes; slot 0 read as an old single-slot store ranks first when it
-//! was rewritten after the newest slot (older firmware, after a
-//! downgrade), last otherwise (migration).
+//! **Format 2** (written before ADR-0050, read only): the same words with
+//! the open mark at -16 and the body one word lower (-48 payload length
+//! .. -24 trailer length, -20 CRC). The sequence, version and magic keep
+//! their places in every format, so a slot of a version this code does
+//! not know is still recognised (and kept). A stored format-2 slot loads;
+//! the next save writes the other slot in format 3.
+//!
+//! [`save`] checks the records, then erases the slot that is not current
+//! (unless it already reads erased: [`erase_spare`] may have done it in
+//! the background) and programs it unit by unit in address order: the
+//! open mark, the payload, the trailer, the commit last. A power cut at
+//! any point leaves the current slot as it was. [`select`] takes the
+//! newest slot whose core record decodes; slot 0 read as an old
+//! single-slot store ranks first when it was rewritten after the newest
+//! slot (older firmware, after a downgrade), last otherwise (migration).
+//! A slot the medium cannot read (a unit torn by a power cut whose ECC
+//! does not check) is an invalid slot, never a fault.
 //!
 //! Everything goes through [`Flash`], so the logic is tested on the host
-//! with a flash that loses power after any erase or word.
+//! with a medium that loses power after any erase or unit.
 
 use core::sync::atomic::{Ordering, compiler_fence};
 
@@ -42,13 +61,15 @@ use crate::{crc32_update, image_len};
 pub const SLOT_MAGIC: u32 = u32::from_le_bytes(*b"OXPS");
 /// Programmed right after the erase: a save of ours was started here.
 pub const OPEN_MARK: u32 = u32::from_le_bytes(*b"OPEN");
-/// The slot format this code writes and reads.
-pub const FORMAT_VERSION: u32 = 2;
-/// Bytes of the trailer at the end of a slot.
+/// The slot format this code writes.
+pub const FORMAT_VERSION: u32 = 3;
+/// The slot format written before ADR-0050: read, never written.
+pub const FORMAT_V2: u32 = 2;
+/// Bytes of the trailer with a 4-byte unit, and of every format-2
+/// trailer: the least a slot needs beside its payload.
 pub const TRAILER_LEN: usize = 48;
-/// [`TRAILER_LEN`] as the trailer stores it.
-const TRAILER_WORD: u32 = 48;
-const _: () = assert!(TRAILER_WORD as usize == TRAILER_LEN);
+/// The largest program unit the store supports (the H7's flash word).
+pub const MAX_UNIT: usize = 32;
 /// What an erased word reads.
 pub const ERASED: u32 = 0xFFFF_FFFF;
 /// Magic of a [`Carry`] holding a save request, `PSV2`.
@@ -56,16 +77,39 @@ pub const CARRY_MAGIC: u32 = u32::from_le_bytes(*b"PSV2");
 /// [`Carry`] flag: the operator asked for this save (not the automatic one).
 pub const CARRY_DELIBERATE: u32 = 1;
 
-// Trailer word offsets from the start of the trailer.
-const T_LEN: usize = 0;
-const T_REC: usize = 4;
+/// The program units the store supports.
+const UNITS: [usize; 4] = [4, 8, 16, 32];
+/// Bytes of format 3's trailer words, before rounding to units.
+const TAIL: usize = 44;
+/// The body rounded to the largest unit: the trailer image's buffer.
+const MAX_BODY: usize = TAIL.next_multiple_of(MAX_UNIT);
+
+// Format 3: word offsets from the slot's end.
+const E_LEN: usize = 44;
+const E_CRC: usize = 16;
+const E_TLEN: usize = 20;
+const E_SEQ: usize = 12;
+const E_VERSION: usize = 8;
+const E_MAGIC: usize = 4;
+
+// Format 2: word offsets from the start of its 48-byte trailer (the
+// payload length at 0, the two regions from 4).
 const T_FP: usize = 20;
 const T_TLEN: usize = 24;
 const T_CRC: usize = 28;
 const T_OPEN: usize = 32;
-const T_SEQ: usize = 36;
-const T_VERSION: usize = 40;
-const T_MAGIC: usize = 44;
+
+/// Bytes of format 3's trailer with program unit `unit`; `None` for a
+/// unit the store does not support (not a power of two from 4 to
+/// [`MAX_UNIT`]).
+#[must_use]
+pub const fn trailer_len(unit: usize) -> Option<usize> {
+    if unit.is_power_of_two() && unit >= 4 && unit <= MAX_UNIT {
+        Some(TAIL.next_multiple_of(unit) + unit)
+    } else {
+        None
+    }
+}
 
 /// Where a record lies in a slot's payload.
 #[repr(C)]
@@ -110,37 +154,48 @@ pub type Layout = [Region; 2];
 /// after a downgrade, is read.
 pub const F15G_LAYOUT: Layout = [Region::new(0, 2048), Region::new(2048, 512)];
 
-/// The two slots of a store, as the platform's flash gives them.
+/// The two slots of a store, as the platform's medium gives them.
 pub trait Flash {
-    /// The bytes of `slot` (0 or 1): the whole erase unit. Shorter than
-    /// a trailer or an unknown slot: that slot is never valid.
-    fn read(&self, slot: usize) -> &[u8];
+    /// The program unit in bytes: a power of two from 4 to [`MAX_UNIT`]
+    /// (the MCU table's `program_bytes` for internal flash, 4 for an
+    /// FRAM). Another value makes every save fail (`TooLong`).
+    fn unit(&self) -> usize;
+    /// Bytes of `slot` (0 or 1), the whole erase unit, readable or not; 0
+    /// for an unknown slot.
+    fn slot_len(&self, slot: usize) -> usize;
+    /// The bytes of `slot`; `None` when the medium cannot read all of it
+    /// (a unit torn by a power cut whose ECC does not check). A slot
+    /// shorter than a trailer, or an unknown slot (empty), is never
+    /// valid.
+    fn read(&self, slot: usize) -> Option<&[u8]>;
     /// Erases `slot`: every byte reads `0xFF` afterwards.
     ///
     /// # Errors
-    /// The flash reported an error; the slot's content is undefined.
+    /// The medium reported an error; the slot's content is undefined.
     fn erase(&mut self, slot: usize) -> Result<(), FlashError>;
-    /// Programs the 32-bit `word` (little-endian) at byte `offset` of
-    /// `slot`; only an erased word is ever programmed.
+    /// Programs one unit, `data` ([`Self::unit`] bytes), at byte `offset`
+    /// of `slot`, a multiple of the unit; only an erased unit is ever
+    /// programmed.
     ///
     /// # Errors
-    /// The flash reported an error; the word's content is undefined.
-    fn program(&mut self, slot: usize, offset: usize, word: u32) -> Result<(), FlashError>;
+    /// The medium reported an error; the unit's content is undefined.
+    fn program(&mut self, slot: usize, offset: usize, data: &[u8]) -> Result<(), FlashError>;
 }
 
-/// A flash operation that failed.
+/// A medium operation that failed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FlashError {
     /// The erase failed.
     Erase,
-    /// Programming a word failed.
+    /// Programming a unit failed.
     Program,
 }
 
 /// What the records are read from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
-    /// A slot written by [`save`], trailer checked, core record decodes.
+    /// A slot written by [`save`] (format 3) or by the firmware before
+    /// it (format 2), trailer checked, core record decodes.
     Slot,
     /// Slot 0 as an old single-slot store (no trailer, a valid core
     /// record, [`F15G_LAYOUT`] or the layout given to [`select`]).
@@ -162,8 +217,8 @@ pub struct Selection {
     /// Where the records are in that slot.
     pub records: Layout,
     /// The other slot holds a save that did not complete (our open mark
-    /// without a commit, or for [`Format::Slot`] anything neither valid,
-    /// erased nor an old store).
+    /// without a commit, a slot the medium cannot read, or for
+    /// [`Format::Slot`] anything neither valid, erased nor an old store).
     pub other_incomplete: bool,
     /// [`Format::Legacy`] chosen over a valid slot: slot 0 was rewritten
     /// after that slot was committed, by firmware that writes the old
@@ -181,7 +236,8 @@ pub struct Selection {
 /// that was current before is untouched.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SaveError {
-    /// Payload or layout larger than the slot, or not whole words.
+    /// Payload or layout larger than the slot, not whole words, or a
+    /// program unit the store does not support.
     TooLong,
     /// The core record does not decode, or the OSD record neither decodes
     /// nor is empty: nothing was erased.
@@ -213,12 +269,18 @@ fn word_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
 }
 
-/// Start of the trailer in a slot of `len` bytes.
+/// The word `from_end` bytes before the end of `b`.
+fn word_from_end(b: &[u8], from_end: usize) -> Option<u32> {
+    word_at(b, b.len().checked_sub(from_end)?)
+}
+
+/// Start of a format-2 trailer in a slot of `len` bytes (also where an
+/// old single-slot store's bytes are clipped for the fingerprint).
 const fn trailer_at(len: usize) -> Option<usize> {
     len.checked_sub(TRAILER_LEN)
 }
 
-/// A checked trailer of this format version.
+/// A checked trailer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Trailer {
     seq: u32,
@@ -235,48 +297,102 @@ enum Kind {
         version: u32,
         seq: u32,
     },
-    /// Our open mark and no valid commit: a save of ours did not complete.
+    /// Our open mark and no valid commit, or a slot the medium cannot
+    /// read: a save (or an erase) of ours did not complete.
     Open,
-    /// Anything else: erased, an old store, leftovers.
+    /// Anything else: erased, an old store, leftovers, another program's
+    /// data.
     Other,
 }
 
 /// CRC over the payload and the trailer words that describe it.
-fn trailer_crc(payload: &[u8], described: &[u32; 7], seq: u32) -> u32 {
+fn trailer_crc(payload: &[u8], described: &[u32; 7], seq: u32, version: u32) -> u32 {
     let mut c = crc32_update(0xFFFF_FFFF, payload);
     for w in described {
         c = crc32_update(c, &w.to_le_bytes());
     }
     c = crc32_update(c, &seq.to_le_bytes());
-    !crc32_update(c, &FORMAT_VERSION.to_le_bytes())
+    !crc32_update(c, &version.to_le_bytes())
 }
 
-fn classify(b: &[u8]) -> Kind {
-    let Some(t) = trailer_at(b.len()) else {
-        return Kind::Other;
+/// The slot holds our open mark at a place a save of ours puts it: format
+/// 2's (-16) or format 3's for any supported unit.
+fn open_marked(b: &[u8]) -> bool {
+    let v3 = UNITS
+        .iter()
+        .filter_map(|&u| trailer_len(u))
+        .any(|t| word_from_end(b, t) == Some(OPEN_MARK));
+    v3 || word_from_end(b, TRAILER_LEN - T_OPEN) == Some(OPEN_MARK)
+}
+
+/// Whether `slot` holds a save of ours that did not complete (our open
+/// mark without the commit): for a status line that reads the slot's
+/// bytes itself (the FRAM's).
+#[must_use]
+pub fn cut_save(slot: &[u8]) -> bool {
+    matches!(classify(Some(slot)), Kind::Open)
+}
+
+fn classify(b: Option<&[u8]>) -> Kind {
+    let Some(b) = b else {
+        return Kind::Open;
     };
-    let w = |o: usize| word_at(b, t + o);
-    if w(T_MAGIC) != Some(SLOT_MAGIC) {
-        return if w(T_OPEN) == Some(OPEN_MARK) {
+    if word_from_end(b, E_MAGIC) != Some(SLOT_MAGIC) {
+        return if open_marked(b) {
             Kind::Open
         } else {
             Kind::Other
         };
     }
-    let (Some(version), Some(seq)) = (w(T_VERSION), w(T_SEQ)) else {
+    let (Some(version), Some(seq)) = (word_from_end(b, E_VERSION), word_from_end(b, E_SEQ)) else {
         return Kind::Other;
     };
-    if version != FORMAT_VERSION {
-        return Kind::Unknown { version, seq };
-    }
-    match valid_trailer(b, t, seq) {
-        Some(tr) => Kind::Valid(tr),
-        None => Kind::Open,
-    }
+    let trailer = match version {
+        FORMAT_VERSION => valid_v3(b, seq),
+        FORMAT_V2 => valid_v2(b, seq),
+        _ => return Kind::Unknown { version, seq },
+    };
+    trailer.map_or(Kind::Open, Kind::Valid)
 }
 
-/// The trailer at `t` of a version-2 slot, checked.
-fn valid_trailer(b: &[u8], t: usize, seq: u32) -> Option<Trailer> {
+/// The records described by `d` (payload length, then two regions),
+/// checked against the room before the trailer, `before`.
+fn described_records(d: &[u32; 7], before: usize) -> Option<(usize, Layout)> {
+    let n = usize::try_from(d[0]).ok()?;
+    if n > before || !n.is_multiple_of(4) {
+        return None;
+    }
+    let records = [Region::new(d[1], d[2]), Region::new(d[3], d[4])];
+    if records.iter().any(|r| r.end().is_none_or(|e| e > n)) {
+        return None;
+    }
+    Some((n, records))
+}
+
+/// The trailer of a format-3 slot, checked.
+fn valid_v3(b: &[u8], seq: u32) -> Option<Trailer> {
+    let tlen = usize::try_from(word_from_end(b, E_TLEN)?).ok()?;
+    let unit = UNITS.into_iter().find(|&u| trailer_len(u) == Some(tlen))?;
+    if !b.len().is_multiple_of(unit) {
+        return None;
+    }
+    let before = b.len().checked_sub(tlen)?;
+    let mut d = [0u32; 7];
+    for (k, x) in d.iter_mut().enumerate() {
+        *x = word_from_end(b, E_LEN - 4 * k)?;
+    }
+    let (n, records) = described_records(&d, before)?;
+    let crc = word_from_end(b, E_CRC)?;
+    (trailer_crc(b.get(..n)?, &d, seq, FORMAT_VERSION) == crc).then_some(Trailer {
+        seq,
+        records,
+        slot0_fp: d[5],
+    })
+}
+
+/// The trailer of a format-2 slot, checked.
+fn valid_v2(b: &[u8], seq: u32) -> Option<Trailer> {
+    let t = trailer_at(b.len())?;
     let mut d = [0u32; 7];
     for (k, x) in d.iter_mut().enumerate() {
         *x = word_at(b, t + 4 * k)?;
@@ -284,19 +400,9 @@ fn valid_trailer(b: &[u8], t: usize, seq: u32) -> Option<Trailer> {
     if usize::try_from(d[T_TLEN / 4]).ok()? != TRAILER_LEN {
         return None;
     }
-    let n = usize::try_from(d[T_LEN / 4]).ok()?;
-    if n > t || !n.is_multiple_of(4) {
-        return None;
-    }
-    let records = [
-        Region::new(d[T_REC / 4], d[T_REC / 4 + 1]),
-        Region::new(d[T_REC / 4 + 2], d[T_REC / 4 + 3]),
-    ];
-    if records.iter().any(|r| r.end().is_none_or(|e| e > n)) {
-        return None;
-    }
+    let (n, records) = described_records(&d, t)?;
     let crc = word_at(b, t + T_CRC)?;
-    (trailer_crc(b.get(..n)?, &d, seq) == crc).then_some(Trailer {
+    (trailer_crc(b.get(..n)?, &d, seq, FORMAT_V2) == crc).then_some(Trailer {
         seq,
         records,
         slot0_fp: d[T_FP / 4],
@@ -304,7 +410,7 @@ fn valid_trailer(b: &[u8], t: usize, seq: u32) -> Option<Trailer> {
 }
 
 /// Slot 0's fingerprint: FNV-1a (32-bit) of the old layout's bytes
-/// (clipped to the part of the slot before the trailer). Only older
+/// (clipped to the part of the slot before a 48-byte trailer). Only older
 /// firmware changes these bytes without writing a trailer.
 ///
 /// Not a CRC-32: the records end in their own CRC-32, and a CRC over a
@@ -350,13 +456,18 @@ fn seqs(k: &[Kind; 2]) -> [Option<u32>; 2] {
     })
 }
 
+/// Both slots' bytes (empty for one the medium cannot read) and kinds.
+fn survey<F: Flash + ?Sized>(flash: &F) -> ([&[u8]; 2], [Kind; 2]) {
+    let r = [flash.read(0), flash.read(1)];
+    (r.map(|s| s.unwrap_or(&[])), r.map(classify))
+}
+
 /// The slot to read at boot (see the module text). `legacy` is where an
 /// old single-slot store keeps its records in slot 0 ([`F15G_LAYOUT`] on
 /// a board).
 #[must_use]
 pub fn select<F: Flash + ?Sized>(flash: &F, legacy: Layout) -> Selection {
-    let b = [flash.read(0), flash.read(1)];
-    let k = [classify(b[0]), classify(b[1])];
+    let (b, k) = survey(flash);
     select_from(&b, &k, legacy)
 }
 
@@ -427,6 +538,46 @@ fn select_from(b: &[&[u8]; 2], k: &[Kind; 2], legacy: Layout) -> Selection {
     }
 }
 
+/// The slot the next save writes: the one not current; slot 1 after an
+/// old single-slot store; with nothing valid, slot 0 unless only slot 0
+/// holds a newer format.
+fn target_of(k: &[Kind; 2], current: &Selection) -> usize {
+    let unknown = |s: usize| matches!(k[s], Kind::Unknown { .. });
+    match current.format {
+        Format::Slot => 1 - current.slot,
+        Format::Legacy => 1,
+        Format::Nothing => usize::from(unknown(0) && !unknown(1)),
+    }
+}
+
+/// Erases the slot the next save will write, so that the save only
+/// programs (ADR-0050: run in the background on a medium whose erase does
+/// not stall the control loop). Returns the slot erased, `None` when
+/// nothing was: the slot already reads erased, or it holds something only
+/// the operator's Save may replace (a newer format, another program's
+/// data, an old single-slot store), or the store is unused. Erasing an
+/// older slot of ours gives up the fallback to it.
+///
+/// # Errors
+/// The erase failed; the slot is then left for the save to erase again.
+pub fn erase_spare<F: Flash + ?Sized>(
+    flash: &mut F,
+    legacy: Layout,
+) -> Result<Option<usize>, FlashError> {
+    let (b, k) = survey(flash);
+    let current = select_from(&b, &k, legacy);
+    let target = target_of(&k, &current);
+    let ours = match k[target] {
+        Kind::Valid(_) | Kind::Open => true,
+        Kind::Unknown { .. } | Kind::Other => false,
+    };
+    if !ours || current.format == Format::Nothing {
+        return Ok(None);
+    }
+    flash.erase(target)?;
+    Ok(Some(target))
+}
+
 /// Checks the records of a save: the core record decodes, the OSD record
 /// decodes or is empty, both inside the payload.
 fn records_ok(payload: &[u8], records: &Layout) -> bool {
@@ -437,11 +588,33 @@ fn records_ok(payload: &[u8], records: &Layout) -> bool {
     fits && core_ok(payload, records) && (erased(second) || image_len(second).is_ok())
 }
 
+/// Programs `bytes` (a whole number of units) at `at` of `slot`, unit by
+/// unit in address order, leaving units that are all `0xFF` erased.
+fn program_units<F: Flash + ?Sized>(
+    flash: &mut F,
+    slot: usize,
+    at: usize,
+    bytes: &[u8],
+    unit: usize,
+) -> Result<(), FlashError> {
+    let mut buf = [0xFFu8; MAX_UNIT];
+    for (i, c) in bytes.chunks(unit).enumerate() {
+        let u = &mut buf[..unit];
+        u.fill(0xFF);
+        u[..c.len()].copy_from_slice(c);
+        if !erased(u) {
+            flash.program(slot, at + i * unit, u)?;
+        }
+    }
+    Ok(())
+}
+
 /// Writes `payload` (whole words, little-endian; the records at
-/// `records`) into the slot that is not current, trailer last, and
-/// returns the new selection. Words equal to [`ERASED`] are left erased.
-/// The records are checked before anything is erased. A slot of a newer
-/// format is erased only when `deliberate` (the operator's Save).
+/// `records`) into the slot that is not current, in format 3, trailer
+/// last, and returns the new selection. Units that are all `0xFF` are
+/// left erased. The records are checked before anything is erased; the
+/// target is not erased again when it already reads erased. A slot of a
+/// newer format is erased only when `deliberate` (the operator's Save).
 ///
 /// # Errors
 /// [`SaveError`]; the slot current before is then still the one
@@ -457,18 +630,15 @@ pub fn save<F: Flash + ?Sized>(
     if !payload.len().is_multiple_of(4) {
         return Err(SaveError::TooLong);
     }
+    let unit = flash.unit();
+    let tlen = trailer_len(unit).ok_or(SaveError::TooLong)?;
     if !records_ok(payload, &records) {
         return Err(SaveError::BadRecord);
     }
-    let k = [classify(flash.read(0)), classify(flash.read(1))];
-    let current = select_from(&[flash.read(0), flash.read(1)], &k, legacy);
-    let unknown = |s: usize| matches!(k[s], Kind::Unknown { .. });
-    let target = match current.format {
-        Format::Slot => 1 - current.slot,
-        Format::Legacy => 1,
-        Format::Nothing => usize::from(unknown(0) && !unknown(1)),
-    };
-    if unknown(target) && !deliberate {
+    let (b, k) = survey(flash);
+    let current = select_from(&b, &k, legacy);
+    let target = target_of(&k, &current);
+    if matches!(k[target], Kind::Unknown { .. }) && !deliberate {
         return Err(SaveError::NewerFormat);
     }
     let seq = match seqs(&k) {
@@ -476,24 +646,25 @@ pub fn save<F: Flash + ?Sized>(
         [Some(a), None] | [None, Some(a)] => a.wrapping_add(1),
         [None, None] => 1,
     };
-    let slot_len = flash.read(target).len();
-    let t = trailer_at(slot_len)
-        .filter(|&t| t >= payload.len() && slot_len.is_multiple_of(4))
+    let slot_len = flash.slot_len(target);
+    let t = slot_len
+        .checked_sub(tlen)
+        .filter(|&t| t >= payload.len().next_multiple_of(unit) && slot_len.is_multiple_of(unit))
         .ok_or(SaveError::TooLong)?;
     // Slot 0's fingerprint after this save: unchanged when slot 1 is the
     // target, read back after the payload when slot 0 is.
-    let mut fp = fingerprint(flash.read(0), &legacy);
+    let mut fp = fingerprint(b[0], &legacy);
+    let target_erased = target_erased(flash, target, slot_len);
 
-    flash.erase(target)?;
-    flash.program(target, t + T_OPEN, OPEN_MARK)?;
-    for (i, w) in payload.chunks_exact(4).enumerate() {
-        let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-        if w != ERASED {
-            flash.program(target, 4 * i, w)?;
-        }
+    if !target_erased {
+        flash.erase(target)?;
     }
+    let mut open = [0xFFu8; MAX_UNIT];
+    open[..4].copy_from_slice(&OPEN_MARK.to_le_bytes());
+    flash.program(target, t, &open[..unit])?;
+    program_units(flash, target, 0, payload, unit)?;
     if target == 0 {
-        fp = fingerprint(flash.read(0), &legacy);
+        fp = fingerprint(flash.read(0).unwrap_or(&[]), &legacy);
     }
     let r = records;
     let described = [
@@ -503,26 +674,39 @@ pub fn save<F: Flash + ?Sized>(
         r[1].offset,
         r[1].room,
         fp,
-        TRAILER_WORD,
+        u32::try_from(tlen).map_err(|_| SaveError::TooLong)?,
     ];
-    for (i, &w) in described.iter().enumerate() {
-        if w != ERASED {
-            flash.program(target, t + 4 * i, w)?;
-        }
+    let crc = trailer_crc(payload, &described, seq, FORMAT_VERSION);
+    // The trailer's body and commit, rounded to units, as one image.
+    let body = tlen - unit;
+    let mut image = [0xFFu8; MAX_BODY];
+    let image = &mut image[..body];
+    let mut put = |from_end: usize, w: u32| {
+        let at = body - from_end;
+        image[at..at + 4].copy_from_slice(&w.to_le_bytes());
+    };
+    for (k, &w) in described.iter().enumerate() {
+        put(E_LEN - 4 * k, w);
     }
-    let crc = trailer_crc(payload, &described, seq);
-    for (at, w) in [(T_CRC, crc), (T_SEQ, seq), (T_VERSION, FORMAT_VERSION)] {
-        if w != ERASED {
-            flash.program(target, t + at, w)?;
-        }
-    }
-    flash.program(target, t + T_MAGIC, SLOT_MAGIC)?;
+    put(E_CRC, crc);
+    put(E_SEQ, seq);
+    put(E_VERSION, FORMAT_VERSION);
+    put(E_MAGIC, SLOT_MAGIC);
+    program_units(flash, target, slot_len - body, image, unit)?;
     let now = select(flash, legacy);
     if now.format == Format::Slot && now.slot == target && now.seq == seq {
         Ok(now)
     } else {
         Err(SaveError::Verify)
     }
+}
+
+/// The target reads erased over its whole length (so a save may program
+/// it without erasing it first).
+fn target_erased<F: Flash + ?Sized>(flash: &F, target: usize, slot_len: usize) -> bool {
+    flash
+        .read(target)
+        .is_some_and(|s| s.len() == slot_len && erased_slot(s))
 }
 
 /// A save request that survives a reset (the platform keeps one in RAM

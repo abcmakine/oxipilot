@@ -266,8 +266,17 @@ impl<'m, B: SpiDevice> SlotStore<'m, B> {
 }
 
 impl<B: SpiDevice> Flash for SlotStore<'_, B> {
-    fn read(&self, slot: usize) -> &[u8] {
-        self.copy.get(slot).map_or(&[], |c| &c[..])
+    /// An FRAM writes single bytes; the store's word is its unit.
+    fn unit(&self) -> usize {
+        4
+    }
+
+    fn slot_len(&self, slot: usize) -> usize {
+        self.copy.get(slot).map_or(0, |c| c.len())
+    }
+
+    fn read(&self, slot: usize) -> Option<&[u8]> {
+        Some(self.copy.get(slot).map_or(&[], |c| &c[..]))
     }
 
     fn erase(&mut self, slot: usize) -> Result<(), store::FlashError> {
@@ -283,11 +292,16 @@ impl<B: SpiDevice> Flash for SlotStore<'_, B> {
         Ok(())
     }
 
-    fn program(&mut self, slot: usize, offset: usize, word: u32) -> Result<(), store::FlashError> {
-        if !offset.is_multiple_of(4) {
+    fn program(
+        &mut self,
+        slot: usize,
+        offset: usize,
+        data: &[u8],
+    ) -> Result<(), store::FlashError> {
+        if !offset.is_multiple_of(4) || data.len() != 4 {
             return Err(store::FlashError::Program);
         }
-        self.put(slot, offset, &word.to_le_bytes())
+        self.put(slot, offset, data)
             .map_err(|()| store::FlashError::Program)
     }
 }
@@ -308,7 +322,9 @@ pub enum SlotState {
     Other,
 }
 
-/// What `slot` holds, from its trailer's last words (`loaded`: the slot
+/// What `slot` holds, from its trailer's last words (the sequence and
+/// the magic keep their places in every format; a cut save is the
+/// store's own answer, `store::cut_save`) (`loaded`: the slot
 /// boot chose to read).
 #[must_use]
 pub fn slot_state(slot: &[u8], loaded: bool) -> SlotState {
@@ -327,7 +343,7 @@ pub fn slot_state(slot: &[u8], loaded: bool) -> SlotState {
         } else {
             SlotState::NotLoaded(seq)
         }
-    } else if word(16) == store::OPEN_MARK {
+    } else if store::cut_save(slot) {
         SlotState::Cut
     } else {
         SlotState::Other

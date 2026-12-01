@@ -263,8 +263,16 @@ impl core::fmt::Display for Slot {
 struct NoStore;
 
 impl Flash for NoStore {
-    fn read(&self, _slot: usize) -> &[u8] {
-        &[]
+    fn unit(&self) -> usize {
+        4
+    }
+
+    fn slot_len(&self, _slot: usize) -> usize {
+        0
+    }
+
+    fn read(&self, _slot: usize) -> Option<&[u8]> {
+        Some(&[])
     }
 
     fn erase(&mut self, _slot: usize) -> Result<(), store::FlashError> {
@@ -275,7 +283,7 @@ impl Flash for NoStore {
         &mut self,
         _slot: usize,
         _offset: usize,
-        _word: u32,
+        _data: &[u8],
     ) -> Result<(), store::FlashError> {
         Err(store::FlashError::Program)
     }
