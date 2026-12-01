@@ -610,6 +610,13 @@ gate_docs() {
     else
         fail "docs: mdbook not installed (cargo install mdbook --locked --version 0.4.40)"
     fi
+    # Leftover merge-conflict markers in tracked text (decision-log rows
+    # are merged by hand often): `git grep` reads the index, so it is fast
+    # and skips build output.
+    if git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- docs '*.md' '*.toml' >/dev/null; then
+        git grep -nE '^(<<<<<<<|>>>>>>>)( |$)' -- docs '*.md' '*.toml' | head -5
+        fail "docs: merge-conflict markers left"
+    fi
     # Placeholder decision-log ids: a branch may hold them, consistent; the
     # coordinator sets DOCS_FINAL=1 before a merge, after dl-assign.sh.
     if [[ "${DOCS_FINAL:-0}" == 1 ]]; then
