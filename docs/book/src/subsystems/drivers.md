@@ -293,6 +293,28 @@ converted to the expected value, and a bus error.
   `mag icm20948/ak09916 spi4 rot 7 637 mG err 0` and the yaw holds still
   on the still board; the heading against a real compass and its sign
   when turning are not checked yet, so `cw270_flip` is still unverified.
+  **The strength that changed (CO16, 2026-12-01):** turned by hand it read
+  353 to 1147 mG, steady at each attitude, against the Earth's 450..480.
+  Checked against the datasheet and PX4's driver (DL392): the
+  scale (1.5 mG per count, gauss into the estimator), the burst reading
+  through `ST2` (which releases the AK09916's data lock), `DRDY` and
+  `HOFL`, the little-endian words, the axes (`(x, -y, -z)` and
+  `cw270_flip` give the AK09916 PX4's `-R 10` on the Cube: roll 180,
+  yaw 90 of its forward-right-down axes) and one rotation only
+  (`mag_spi` turns by the chip's mounting, then the board's). The read
+  rate (50 Hz against the master's ~102 Hz copy) cannot give one copy
+  twice. None of them changes a magnitude (the axis change is a signed
+  permutation; raw words of one field in 48 attitudes give one strength,
+  `raw_words_of_one_field_in_every_attitude_give_one_strength`). A field
+  fixed to the board at the chip, about 0.67 G, does
+  (`a_field_fixed_to_the_chip_makes_the_strength_follow_the_attitude`):
+  an uncalibrated hard iron offset, which only `MAG_OFF_*` (calibration)
+  or an external compass removes; the estimator now refuses such a
+  compass ([Compass heading reset](estimator.md#compass-heading-reset)).
+  The status line counts overflows (`HOFL`) beside the read errors:
+  `err 0/0`. Not changed: torn copies (the ICM-20948's `DELAY_ES_SHADOW`
+  is not set, as in PX4) would show as single outliers, not as a steady
+  strength.
 - **RM3100** (`mag::rm3100`): `REVID` 0x22, cycle count 200 (75 counts
   per µT), ~75 Hz, continuous mode started last and never read back
   (reading it stops the mode), 24-bit results.

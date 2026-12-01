@@ -44,6 +44,8 @@ pub static FAULT: AtomicU32 = AtomicU32::new(0);
 pub static STARTS: AtomicU32 = AtomicU32::new(0);
 /// Read errors.
 pub static ERRORS: AtomicU32 = AtomicU32::new(0);
+/// Samples the compass dropped for a magnetic overflow (`HOFL`).
+pub static OVERFLOWS: AtomicU32 = AtomicU32::new(0);
 /// Field strength of its last sample, mG (published or not).
 pub static FIELD_MG: AtomicU32 = AtomicU32::new(0);
 /// At the last failed start: `USER_CTRL` (bits 16..), `PWR_MGMT_1`
@@ -192,7 +194,10 @@ impl Internal {
                 FIELD_MG.store(mg, Ordering::Relaxed);
                 Some(s)
             }
-            Err(DriverError::DataNotReady) => None,
+            Err(DriverError::DataNotReady) => {
+                OVERFLOWS.store(self.dev.overflows(), Ordering::Relaxed);
+                None
+            }
             Err(_) => {
                 let _ = ERRORS.fetch_add(1, Ordering::Relaxed);
                 self.fails += 1;
@@ -289,11 +294,14 @@ pub fn line(t: &mut impl core::fmt::Write) {
     let _ = write!(t, "mag {holder}/{} spi{inst}", s.driver.as_str());
     let errs = ERRORS.load(Ordering::Relaxed);
     let _ = match state {
+        // `err` read errors / overflows, within the 50 bytes:
+        // `mag icm20948/ak09916 spi4 rot 7 1147 mG err 0/0`.
         RUNNING => write!(
             t,
-            " rot {} {} mG err {errs}",
+            " rot {} {} mG err {errs}/{}",
             s.rotation,
-            FIELD_MG.load(Ordering::Relaxed)
+            FIELD_MG.load(Ordering::Relaxed),
+            OVERFLOWS.load(Ordering::Relaxed)
         ),
         STARTING => write!(t, " probe {starts} starting"),
         IS_IMU => write!(t, ": the chip is the imu"),

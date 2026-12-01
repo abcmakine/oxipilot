@@ -507,7 +507,7 @@ share = "image"
 
 [[shared]]
 statics = ["mag_spi::STATE", "mag_spi::FAULT", "mag_spi::STARTS", "mag_spi::ERRORS",
-           "mag_spi::FIELD_MG", "mag_spi::REGS",
+           "mag_spi::FIELD_MG", "mag_spi::REGS", "mag_spi::OVERFLOWS",
            "mag_spi::WROTE"]  # H7 family only (ADR-0033 BC7i)
 writes = ["boot", "mag"]
 reads = ["mavlink_usb", "radio_link"]
