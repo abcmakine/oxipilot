@@ -428,3 +428,4 @@ marked "not used" was not used on `main` when the log was split
 | DL369 | 2026-12-01 | Worker session | `size` builds every board file and checks it against its MCU's regions (F405: slot A); `FLASH_BUDGET_B`, `RAM_BUDGET_B` and the `h7` gate removed, 16 gates (ADR-0049 G2) |
 | DL370 | 2026-12-01 | Worker session | `hotpath` per board: every building board against `tools/hotpath/baseline/<board>.txt` (GEPRC's moved unchanged, three new), `HOTPATH_BOARDS` removed (ADR-0049 G3) |
 | DL371 | 2026-12-01 | Worker session | `nostd` and `oxiboot` take target and toolchain from each MCU table's `[[core]]`; ESP32 core entry with `toolchain = "esp"`, OxiBoot feature `xtensa-esp32` renamed `mcu-esp32`, OB-E3 absorbed (ADR-0049 G4) |
+| DL372 | 2026-12-01 | Coordinator | OxiBoot H7: APB prescalers halved at voltage scale 3 (an `embassy_stm32::init` panic reset the chip in a loop); first bench on the Kakute H7 v1.5, H7-B0..B4 (ADR-0042) |
