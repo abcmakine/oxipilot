@@ -142,7 +142,7 @@ Two resets keep the filter running but move its estimate at once:
 | Reset | When | `Report` |
 |---|---|---|
 | Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m |
-| Heading to the compass | the compass refused for `mag_reset_after_us` (5 s), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped |
+| Heading to the compass | the compass refused for at least `mag_reset_after_us` (5 s) and believable then (see [Compass heading reset](#compass-heading-reset)), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped; `Event::HeadingReset { delta_deg }` |
 
 The vehicle did not move; the estimate did. So the core carries the delta
 into what it holds "here" (review item F3, PX4's reset handlers:
@@ -166,8 +166,10 @@ What it changes in flight (SITL, before and after): a GNSS jump of 15 m
 during Land moved the vehicle 10.5 m toward the jumped point; 1.8 m in
 D7b, and 0.58 m since D7c, when Land holds on the fused velocity until
 the reset (`gnss_jump_land.toml`). A compass turned by 60 degrees in
-PositionHold: two heading resets turned the airframe 62.7 degrees; now
-1.1 (`heading_reset_poshold.toml`). In PositionHold a GNSS jump is held
+PositionHold: two heading resets turned the airframe 62.7 degrees; 1.1
+once they were carried into the held heading, and since the compass reset
+gate there is no reset in the air with GNSS (0.6 degrees, 0.47 m;
+`heading_reset_poshold.toml`). In PositionHold a GNSS jump is held
 on the velocity and the reset 7 s later moves the held point with the
 estimate: 0.47 m of drift (`gnss_jump_poshold.toml`; in D7b the position
 was invalid a second after the jump and AltHold drifted). Tests:
@@ -302,7 +304,81 @@ How both calibrations are built as commands that run over many steps:
 The magnetometer heading is fused through the innovation gate like every
 other measurement: a reading the filter does not believe (a field turned
 by a power lead or steel) is refused, and after 5 s of refusals the
-heading is reset to the compass (F9).
+heading may be reset to the compass (F9), only when the compass is
+believable ([Compass heading reset](#compass-heading-reset)).
+
+## Compass heading reset
+
+A compass the gate refuses has two explanations: the heading estimate
+drifted (the compass is right), or the compass is wrong (an uncalibrated
+hard iron offset, a disturbance). Until 2026-12-01 a compass refused for
+5 s reset the heading to its latest sample whatever the vehicle was
+doing: on the Cube Orange, with a compass never calibrated, the heading
+jumped by 47 degrees while the board was turned by hand and by 229
+degrees when it was set down, from a heading that was right
+(`target/cube-yaw-listen.csv` on the bench machine). Now
+(`mag_check.rs`, `fuse_mag`; DL-new-magreset):
+
+- **A window, not a sample.** The refused samples since the first
+  refusal are gathered: the spread of the innovation, of the field
+  strength, and how far the estimate's yaw swept. A good compass's
+  innovation stays the same through any turn and tilt (the estimate and
+  the compass turn together); an offset adds a body-fixed vector, so the
+  measured heading and strength change with the attitude. After
+  `mag_reset_after_us` the window is judged: innovation spread over 15
+  degrees, strength spread over 15 %, or a mean strength outside
+  0.05..0.85 G (PX4's band without a world model) is **inconsistent**;
+  steady through a yaw sweep of 45 degrees is **tested consistent**;
+  steady with hardly a turn is **untested consistent**.
+- **Distrust.** An inconsistent compass is distrusted
+  (`Estimator::mag_distrusted`): no reset until a tested window clears it,
+  since a steady reading at rest says nothing about an offset. It still
+  fuses whenever it falls inside the gate, so it is never ignored.
+- **When a reset may happen.** A consistent window resets the heading to
+  its **mean** innovation, only while the vehicle turns slower than 10
+  degrees/s (`MAG_RESET_RATE_MAX_RPS`) or is at rest: never a snap in the
+  middle of a turn. With GNSS aiding, only at rest on the ground (the
+  ground hint and the IMU still test): in the air the GNSS-aided estimate
+  keeps the heading.
+- **Never silent.** Every reset is `Event::HeadingReset { delta_deg }`,
+  sent as `heading reset to compass: +174 deg`; a compass refused and not
+  believed is `Event::CompassInconsistent`, sent once as `compass
+  inconsistent: heading kept` (when it becomes distrusted, or once per
+  refusal while GNSS holds the heading in the air).
+
+**The 5 s timer, ground and air.** PX4's EKF2 has the same timer
+(`reset_timeout_max`): when its compass fusion has failed that long it
+resets the heading to its low-passed compass if it has no north-east
+aiding or is at rest (its land detector's at rest), and otherwise stops
+the compass. The timer stays here as the shortest window a verdict needs,
+on the ground and in the air alike, with PX4's split: with GNSS in the air
+the compass does not reset the heading. If the heading is really wrong
+there, the GNSS velocity is refused, the aiding drops after
+`sensor_timeout_us` ([dead reckoning](#dead-reckoning-how-long-the-position-stays-valid-adr-0037))
+and a believable compass may reset it again. PX4 also learns the
+compass's offsets in flight (magnetometer bias states) and compares the
+strength and inclination with the world magnetic model; this filter has
+neither, which is why the turn test stands in for them.
+
+What it changes: a forced Return with the compass turned 180 degrees came
+119.9 m from home (the reset turned the heading and Return flew away);
+now 38.1 m, the heading reset only after touchdown
+(`fence_compass_return.toml`). Tests (`tests/mag_reset.rs`,
+`mag_check/tests.rs`):
+`an_uncalibrated_compass_does_not_move_a_good_heading_while_turned_and_set_down`
+(an offset larger than the horizontal field, turned for 30 s and set down
+for 15 s: no reset, reported once),
+`a_drifted_heading_with_a_consistent_compass_is_corrected_after_the_turn_not_during_it`,
+`a_steady_compass_never_shown_wrong_still_corrects_a_heading_at_rest`,
+`in_flight_with_gnss_a_disturbed_compass_is_reported_not_believed`,
+`in_flight_without_gnss_a_consistent_compass_corrects_a_drifted_heading`,
+`a_distrusted_compass_still_fuses_inside_the_gate`.
+
+**Open:** one compass only (the estimator takes the latest sample of
+any): two compasses that disagree are not compared yet. No world-model
+strength or inclination check (`magmodel` is not wired to the filter).
+The bench case is not replayed (the CSV holds the estimate, not the raw
+compass); the Cube hand-turning test is the check.
 
 **Open: no declination yet.** `EstimatorConfig::mag_declination_rad` is
 0 and nothing sets it, so the heading is magnetic, not true. The SITL

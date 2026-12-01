@@ -1,24 +1,22 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# Review item F3: an estimator heading reset is carried into the heading
-# the vehicle holds (PX4's reset handlers). PositionHold at 10 m in light
-# wind; at 20 s the field the compass sees turns by 60 degrees (steel or
-# a power lead next to it; `mode = "offset"` of mag0). The estimator's
-# gate refuses the compass and the heading follows the gyro; after 5 s of
-# refusals it resets the heading to the compass (HeadingReset) and
-# reports the change. The core turns its heading setpoint by the same
-# change, so the vehicle does not turn: the estimate's heading is now
-# wrong, the airframe's is not. At 25.5 s the disturbance goes away and the
-# same happens back (the reset at about 30.5 s). While the heading estimate
-# is 60 degrees wrong PositionHold works in a turned frame and slowly
-# circles away (under a metre here; held 9 s, the GNSS gate refuses the
-# position and PositionHold falls back to AltHold, review item F2's
-# missing heading check against the GNSS velocity). Before D7b the
-# vehicle turned by each reset: 62.7 degrees measured here (now 1.1),
-# drift 0.96 m (now 0.73).
+# Review item F3, then the compass reset gate (DL-new-magreset).
+# PositionHold at 10 m in light wind; at 20 s the field the compass sees
+# turns by 60 degrees (steel or a power lead next to it; `mode = "offset"`
+# of mag0). The estimator's gate refuses the compass and the heading
+# follows the gyro. After 5 s of refusals the compass would be allowed to
+# reset the heading, but the vehicle is in the air with GNSS aiding: the
+# velocity keeps the heading (PX4 stops the compass there) and the refusal
+# is reported once (CompassInconsistent). At 25.5 s the disturbance goes
+# away and the compass fuses again. No heading reset at all.
+# History: before D7b the vehicle turned by each of two resets (62.7
+# degrees, drift 0.96 m); D7b carried the resets into the held heading (1.1
+# degrees, 0.73 m, the estimate 60 degrees wrong for 10 s); now 0.6 degrees
+# and 0.47 m. The heading reset handling itself is tested in core-autopilot
+# (`tests_fence.rs`).
 
 [scenario]
 name = "heading_reset_poshold"
-description = "Compass disturbed by 60 degrees in PositionHold: two heading resets, the vehicle does not turn with them"
+description = "Compass disturbed by 60 degrees in PositionHold with GNSS: reported, not believed, no heading reset"
 vehicle = "quad_x_2kg"
 duration_s = 50.0
 seed = 515
@@ -75,24 +73,23 @@ target = "mag0"
 
 [[assert]]
 check = "events"
-event = "HeadingReset"
+event = "CompassInconsistent"
 min = 1
 max = 1
 from_s = 24.5
-to_s = 26.0
+to_s = 25.6
 
 [[assert]]
 check = "events"
 event = "HeadingReset"
-min = 2
-max = 2
+max = 0
 
 [[assert]]
 check = "mode"
 equals = "PositionHold"
 from_s = 11.01
 
-# The airframe does not turn with the resets.
+# The airframe does not turn.
 [[assert]]
 check = "max_yaw_change_deg"
 max = 5.0

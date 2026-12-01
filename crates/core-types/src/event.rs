@@ -126,9 +126,18 @@ pub enum Event {
         /// `false`: it moved (or armed) and nothing changed.
         ok: bool,
     },
-    /// The estimator reset the heading (yaw) to the magnetometer: the magnetometer was
-    /// rejected continuously for a long time (heading drifted a lot or magnetic disturbance).
-    HeadingReset,
+    /// The estimator reset the heading (yaw) to the magnetometer: the
+    /// compass's first heading, or a compass refused for a long time whose
+    /// readings were consistent (the heading had drifted).
+    HeadingReset {
+        /// The change of the heading, new minus old, degrees (±180).
+        delta_deg: i16,
+    },
+    /// The compass was refused long enough for a heading reset but its
+    /// readings were inconsistent (they wandered as the vehicle turned, or
+    /// the field strength is no Earth field): the heading was kept on the
+    /// gyro. Once, when the estimator starts to distrust the compass.
+    CompassInconsistent,
     /// The Remote ID transmitter failed or went silent (was broadcasting).
     RemoteIdFailed,
     /// The vehicle is back inside the geofence after a breach.
@@ -340,7 +349,8 @@ impl Event {
             | Self::SensorRejected { .. }
             | Self::ParamRejected { .. }
             | Self::ActuatorSaturated
-            | Self::HeadingReset
+            | Self::HeadingReset { .. }
+            | Self::CompassInconsistent
             | Self::GyroCalibration { ok: false }
             | Self::AccelCalibration { ok: false }
             | Self::MagCalibration { .. }

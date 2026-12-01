@@ -876,7 +876,10 @@ impl Wire for Event {
             }
             Self::RcLost => 11u8.put(w),
             Self::RcRestored => 12u8.put(w),
-            Self::HeadingReset => 13u8.put(w),
+            Self::HeadingReset { delta_deg } => {
+                13u8.put(w);
+                delta_deg.put(w);
+            }
             Self::RemoteIdFailed => 14u8.put(w),
             Self::GeofenceRestored => 15u8.put(w),
             Self::MissionAccepted { count } => {
@@ -973,6 +976,7 @@ impl Wire for Event {
                 disarmed.put(w);
             }
             Self::UpsideDown => 41u8.put(w),
+            Self::CompassInconsistent => 42u8.put(w),
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -1009,7 +1013,9 @@ impl Wire for Event {
             },
             11 => Self::RcLost,
             12 => Self::RcRestored,
-            13 => Self::HeadingReset,
+            13 => Self::HeadingReset {
+                delta_deg: Wire::get(r)?,
+            },
             14 => Self::RemoteIdFailed,
             15 => Self::GeofenceRestored,
             16 => Self::MissionAccepted {
@@ -1086,6 +1092,7 @@ impl Wire for Event {
                 disarmed: Wire::get(r)?,
             },
             41 => Self::UpsideDown,
+            42 => Self::CompassInconsistent,
             t => return Err(DecodeError::BadTag(t)),
         })
     }

@@ -114,6 +114,7 @@
 #![deny(missing_docs)]
 
 pub mod ekf;
+pub mod mag_check;
 pub mod magmodel;
 pub mod nav;
 
@@ -197,7 +198,9 @@ pub struct EstimatorConfig {
     /// Noise (1σ, including model error), m/s², of the averaged horizontal specific force
     /// in drag fusion.
     pub drag_noise_mps2: f32,
-    /// If the magnetometer is rejected continuously for this long, the heading is reset to it, µs.
+    /// A magnetometer rejected continuously for at least this long may reset
+    /// the heading, µs: only when its refused samples were consistent over
+    /// the window and the vehicle is slow ([`mag_check`]).
     pub mag_reset_after_us: i64,
     /// Barometer dead zone while ground effect is expected
     /// ([`Estimator::set_ground_effect`]), m: a barometer height up to this
@@ -273,6 +276,12 @@ pub struct Report {
     /// That heading reset's change of the yaw, new minus old, rad (wrapped
     /// to ±π); 0 without one.
     pub heading_delta_rad: f32,
+    /// The compass was refused long enough for a reset but the heading was
+    /// kept: its readings were inconsistent
+    /// ([`mag_check::Verdict::Inconsistent`]; set once, when the compass
+    /// becomes distrusted), or GNSS aiding holds the heading while the
+    /// vehicle moves (set once per refusal).
+    pub mag_inconsistent: bool,
     /// The position was reset to GNSS in this step: new minus old position,
     /// NED, m.
     pub pos_reset_ned_m: Option<Vec3>,
@@ -376,8 +385,14 @@ pub struct Estimator {
     /// the last covariance prediction, (m/s)² per axis (HL2; added at the
     /// next [`Self::flush_cov`]).
     clip_vel_var: f32,
-    /// The first moment the magnetometer was rejected continuously.
-    mag_reject_since: Option<Timestamp>,
+    /// The magnetometer samples refused since the first refusal.
+    mag_win: mag_check::MagWindow,
+    /// The compass was shown inconsistent and may not reset the heading
+    /// until a tested consistent window clears it.
+    mag_distrusted: bool,
+    /// The compass's refusal was reported while the heading was kept on
+    /// the GNSS-aided estimate; cleared when the compass fuses or resets.
+    mag_kept_reported: bool,
     /// A heading source has set the yaw (PX4's `yaw_align`).
     yaw_aligned: bool,
     /// The yaw is not aligned and not observable this step (PX4's
@@ -469,6 +484,11 @@ pub const EPH_KEEP_FACTOR: f32 = 2.5;
 /// for a gap (it bounds each step's integration time instead).
 pub const GAP_RATE_MARGIN_RPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
 
+/// A compass may reset the heading only while the vehicle turns slower
+/// than this, rad/s (10 °/s), or is at rest: a reset is never a snap in
+/// the middle of a turn ([`mag_check`]).
+pub const MAG_RESET_RATE_MAX_RPS: f32 = 10.0 * core::f32::consts::PI / 180.0;
+
 /// The yaw variance while no heading source has aligned the yaw, rad²
 /// (1σ of 3 rad: unknown). It starts there and is held at most there,
 /// uncorrelated with the other states; no measurement sees it, so its
@@ -517,7 +537,9 @@ impl Estimator {
             acc_xy_sum: [0.0; 2],
             acc_n: 0,
             clip_vel_var: 0.0,
-            mag_reject_since: None,
+            mag_win: mag_check::MagWindow::EMPTY,
+            mag_distrusted: false,
+            mag_kept_reported: false,
             yaw_aligned: false,
             yaw_held: true,
             cov_from: Nav::ZERO,
@@ -577,6 +599,14 @@ impl Estimator {
     #[must_use]
     pub const fn yaw_aligned(&self) -> bool {
         self.running && self.yaw_aligned
+    }
+
+    /// The compass was shown inconsistent (its refused readings wandered
+    /// as the vehicle turned, or its strength is no Earth field) and may
+    /// not reset the heading; it still fuses when within the gate.
+    #[must_use]
+    pub const fn mag_distrusted(&self) -> bool {
+        self.mag_distrusted
     }
 
     /// Sets the accelerometer calibration (`ACC_OFF_*`, `ACC_SCALE_*`):
@@ -725,11 +755,8 @@ impl Estimator {
                 }
             }
             Some(SRC_MAG) => {
-                if let Some(m) = self.pending.mag.take()
-                    && let Some(d) = self.fuse_mag(t, m)
-                {
-                    rep.heading_reset = true;
-                    rep.heading_delta_rad = d;
+                if let Some(m) = self.pending.mag.take() {
+                    self.fuse_mag(t, m, &mut rep);
                 }
             }
             Some(SRC_PSEUDO) => self.fuse_pseudo(t),
@@ -1259,14 +1286,14 @@ impl Estimator {
         }
     }
 
-    /// Magnetometer fusion. `Some(change of the yaw)` if the heading was
-    /// reset.
-    fn fuse_mag(&mut self, t: Timestamp, m_body: Vec3) -> Option<f32> {
+    /// Magnetometer fusion. A heading reset or a compass found
+    /// inconsistent is reported in `rep`.
+    fn fuse_mag(&mut self, t: Timestamp, m_body: Vec3, rep: &mut Report) {
         let w = self.nav.q.rotate(m_body);
         let horiz = libm::sqrtf(w.x * w.x + w.y * w.y);
         // Near the magnetic poles (weak horizontal component) the heading is undefined.
         if horiz < 0.1 * w.norm() || horiz <= 0.0 {
-            return None;
+            return;
         }
         let r = wrap_pi(libm::atan2f(w.y, w.x) - self.cfg.mag_declination_rad);
         let mut h = [0.0; N];
@@ -1279,24 +1306,70 @@ impl Estimator {
             // when the compass starts, then sets `yaw_align`).
             self.yaw_aligned = true;
             self.yaw_held = false;
-            return Some(self.reset_yaw(t, r, sd));
+            rep.heading_reset = true;
+            rep.heading_delta_rad = self.reset_yaw(t, r, sd);
+            return;
         }
         if self.fuse_scalar(&h, r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_mag = Some(t);
-            self.mag_reject_since = None;
-            return None;
+            self.mag_win.clear();
+            self.mag_kept_reported = false;
+            return;
         }
-        // Continuous rejection: the heading may have drifted a lot and the gate never
-        // corrects it. When the time is up the heading is reset to the measured magnetic heading
-        // (same logic as the GNSS position reset; x-io Fusion's magnetic
-        // recovery idea). Roll/pitch are kept, it is only rotated
-        // about the world z; velocity and position are world vectors and do not change.
-        let since = *self.mag_reject_since.get_or_insert(t);
-        if t < since || t.duration_since(since).as_micros() < self.cfg.mag_reset_after_us {
-            return None;
+        // Continuous rejection: the heading may have drifted and the gate
+        // never corrects it, or the compass is wrong (an uncalibrated
+        // offset, a disturbance). The refused samples are gathered; after
+        // `mag_reset_after_us` the window judges the compass. Only a
+        // consistent one, with the vehicle slow, resets the heading (to
+        // the window's mean, not one sample); an inconsistent one is
+        // reported and the gyro keeps the heading.
+        self.mag_win
+            .push(t, r, m_body.norm(), self.nav.q.to_euler().z);
+        if self.mag_win.age_us(t) < self.cfg.mag_reset_after_us {
+            return;
         }
-        Some(self.reset_yaw(t, r, sd))
+        match self.mag_win.verdict() {
+            mag_check::Verdict::Unknown => {}
+            mag_check::Verdict::Inconsistent => {
+                rep.mag_inconsistent = !self.mag_distrusted && !self.mag_kept_reported;
+                self.mag_distrusted = true;
+                self.mag_win.clear();
+            }
+            mag_check::Verdict::Consistent { tested } => {
+                if tested {
+                    self.mag_distrusted = false;
+                }
+                if self.mag_distrusted {
+                    // Steady at rest proves nothing about an offset: the
+                    // compass has to follow a turn first.
+                    self.mag_win.clear();
+                    return;
+                }
+                // With GNSS aiding and moving, the velocity keeps the
+                // heading (PX4 stops the compass there instead of
+                // resetting to it). Otherwise only slow: no snap in a turn.
+                // At rest means on the ground: a steady hover can pass the
+                // IMU's still test (PX4 takes its `vehicle_at_rest` from
+                // the land detector).
+                if self.horizontal_aided(t) && !(self.ground_hint && self.at_rest(t)) {
+                    // Not evidence against the compass (a heading that is
+                    // really wrong makes the GNSS velocity refused, the
+                    // aiding drops and the reset is allowed again), but
+                    // announced once: the compass disagrees.
+                    rep.mag_inconsistent = !self.mag_kept_reported;
+                    self.mag_kept_reported = true;
+                    return;
+                }
+                let slow = self.at_rest(t) || self.last_rate_rps.norm() < MAG_RESET_RATE_MAX_RPS;
+                if !slow {
+                    return;
+                }
+                let mean = self.mag_win.mean_innovation();
+                rep.heading_reset = true;
+                rep.heading_delta_rad = self.reset_yaw(t, mean, sd);
+            }
+        }
     }
 
     /// Turns the attitude about the world z so that the compass heading's
@@ -1313,7 +1386,8 @@ impl Estimator {
         }
         let _ = self.cov.set(IR + 2, IR + 2, sd * sd);
         self.t_mag = Some(t);
-        self.mag_reject_since = None;
+        self.mag_win.clear();
+        self.mag_kept_reported = false;
         wrap_pi(-r)
     }
 
