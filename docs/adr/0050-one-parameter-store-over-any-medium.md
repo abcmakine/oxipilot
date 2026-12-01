@@ -2,7 +2,7 @@
 # ADR-0050: One parameter store over any storage medium, chosen by data
 
 **Status:** Proposed (2026-12-01), by a worker session for the
-coordinator; decision-log row DL-new-adr0050. A plan with no code change; stages
+coordinator; decision-log row DL375. A plan with no code change; stages
 PS1..PS5 below. Open questions decided by the coordinator for the
 owner on 2026-12-01 ("change cost is very low now"; the balance between
 hobby ease and industrial rigour) and written into the Decision.

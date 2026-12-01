@@ -17,8 +17,8 @@
 # DS12110 / DS12930 were not opened: every entry stays `verified = false`
 # until compared with them (write the document revision in `source`).
 #
-# SCOPE: as narrow as the F405 table: the pins the Cube Orange and Cube
-# Orange+ board files use, and for each pin only the signals they use plus
+# SCOPE: as narrow as the F405 table: the pins the Cube Orange, Cube
+# Orange+ and Kakute H7 board files use, and for each pin only the signals they use plus
 # a few that show a conflict. A pin missing here is "not in the table", not
 # "not on the chip". No data is taken from another autopilot project's
 # target files (docs/clean-room-policy.md): which pins are listed follows
@@ -492,11 +492,71 @@ verified = false
 request = 32
 verified = false
 
+# The Kakute H7's (2026-12-01): USART1 receive, the motor timers TIM2,
+# TIM3, TIM5, TIM8 (the channels it uses and each update request). Same
+# numbers in the H743ZI, H743VI and H757ZI-CM7 metadata.
+[dma.usart1_rx]
+request = 41
+verified = false
+
+[dma.tim2_ch2]
+request = 19
+verified = false
+
+[dma.tim2_ch3]
+request = 20
+verified = false
+
+[dma.tim2_up]
+request = 22
+verified = false
+
+[dma.tim3_ch3]
+request = 25
+verified = false
+
+[dma.tim3_ch4]
+request = 26
+verified = false
+
+[dma.tim3_up]
+request = 27
+verified = false
+
+[dma.tim5_ch1]
+request = 55
+verified = false
+
+[dma.tim5_ch3]
+request = 57
+verified = false
+
+[dma.tim5_up]
+request = 59
+verified = false
+
+[dma.tim8_ch3]
+request = 49
+verified = false
+
+[dma.tim8_ch4]
+request = 50
+verified = false
+
+[dma.tim8_up]
+request = 51
+verified = false
+
 # --- ADC inputs: analog mode, ADC12_INPn ---
 
 [pin.PA2]
-af = { usart2_tx = 7 }  # Cube: power brick voltage (analog); USART2 is on PD5/PD6 there
+af = { usart2_tx = 7, tim2_ch3 = 1, tim5_ch3 = 2 }  # Cube: power brick voltage (analog); USART2 is on PD5/PD6 there. Kakute H7: motor 6 (TIM5 CH3)
 adc = 14
+verified = false
+
+[pin.PC0]
+af = {}  # Kakute H7: battery voltage (analog)
+adc = 10
 verified = false
 
 [pin.PA3]
@@ -562,7 +622,15 @@ af = { i2c1_sda = 4, i2c4_sda = 6, tim4_ch4 = 2, uart4_tx = 8 }
 verified = false
 
 [pin.PB10]
-af = { i2c2_scl = 4, usart3_tx = 7, spi2_sck = 5 }
+af = { i2c2_scl = 4, usart3_tx = 7, spi2_sck = 5, tim2_ch3 = 1 }  # Kakute H7: motor 4
+verified = false
+
+[pin.PB6]
+af = { i2c1_scl = 4, usart1_tx = 7 }
+verified = false
+
+[pin.PB7]
+af = { i2c1_sda = 4, usart1_rx = 7 }
 verified = false
 
 [pin.PB11]
@@ -596,7 +664,23 @@ af = { usart3_rx = 7 }
 verified = false
 
 [pin.PA0]
+af = { uart4_tx = 8, tim2_ch1 = 1, tim5_ch1 = 2 }  # Kakute H7: motor 5 (TIM5 CH1)
+verified = false
+
+[pin.PD1]
 af = { uart4_tx = 8 }
+verified = false
+
+[pin.PD0]
+af = { uart4_rx = 8 }
+verified = false
+
+[pin.PA9]
+af = { usart1_tx = 7, spi2_sck = 5 }  # USB VBUS on the OTG FS pins' boards
+verified = false
+
+[pin.PA10]
+af = { usart1_rx = 7 }
 verified = false
 
 [pin.PA1]
@@ -627,7 +711,28 @@ verified = false
 af = { usart6_rx = 7 }
 verified = false
 
-# --- Timer outputs: TIM1 (AF1), TIM4 (AF2) ---
+# --- Timer outputs: TIM1 (AF1), TIM4 (AF2); the Kakute H7's TIM2 (AF1),
+# TIM3 (AF2), TIM8 (AF3) ---
+
+[pin.PB0]
+af = { tim3_ch3 = 2, tim8_ch2n = 3 }
+verified = false
+
+[pin.PB1]
+af = { tim3_ch4 = 2, tim8_ch3n = 3 }
+verified = false
+
+[pin.PB3]
+af = { tim2_ch2 = 1 }  # JTDO at reset
+verified = false
+
+[pin.PC8]
+af = { tim3_ch3 = 2, tim8_ch3 = 3 }
+verified = false
+
+[pin.PC9]
+af = { tim3_ch4 = 2, tim8_ch4 = 3 }
+verified = false
 
 [pin.PE9]
 af = { tim1_ch1 = 1 }
@@ -662,7 +767,12 @@ af = {}  # also tim1_ch1 (AF1)
 verified = false
 
 [pin.PC1]
-af = {}
+af = {}  # Kakute H7: battery current (analog)
+adc = 11
+verified = false
+
+[pin.PB12]
+af = { spi2_nss = 5 }  # Kakute H7: OSD chip select (GPIO)
 verified = false
 
 [pin.PC2]

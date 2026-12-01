@@ -170,14 +170,21 @@ pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
     }
 }
 
-/// `init` every 100 ms until the chip answers.
+/// Probes the candidates every 100 ms until one answers by its chip id
+/// (the F4's probe; the bus may be SPI here).
 #[cfg(oxi_family = "stm32h7")]
-pub(crate) async fn start_baro(mut dev: BaroDev) -> BaroDev {
-    while dev.init().is_err() {
+pub(crate) async fn start_baro(p: crate::sensors_h7::BaroProbe) -> BaroDev {
+    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
+        core::array::from_fn(|i| p.candidates[i].as_str());
+    let mut bus = p.bus;
+    loop {
+        match oxi_drivers::baro::probe(bus, &names, core_types::SensorId(0)) {
+            Ok(d) => return d,
+            Err(b) => bus = b,
+        }
         let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
         embassy_time::Timer::after_millis(100).await;
     }
-    dev
 }
 
 /// Barometer I/O (ADR-0002: I/O is async, the control loop is not): find

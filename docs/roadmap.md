@@ -43,7 +43,9 @@ defaults decided from `scenarios` and `jsbsim` (DL291).
 
 State of 2026-11-29. Per board, with sources, in `docs/hardware-status.md`.
 
-- Nothing has flown a real flight. The control law is PX4's cascade
+- The first real flight: 2026-12-01 on the GEPRC F405, two flights of
+  4 to 5 s in Stabilize; not yet C2: a 13.5 Hz roll oscillation and three
+  code defects (bench GP24). The control law is PX4's cascade
   (ADR-0030). The gates run locally (`bash tools/ci/gates.sh`); GitHub
   Actions is off.
 - **GEPRC F405** (ICM-42688-P, DPS310, CRSF, DShot, on-board log,

@@ -11,7 +11,7 @@ use core::future::poll_fn;
 use core::task::Poll;
 
 use embassy_stm32::gpio::{Level, Output};
-use embassy_stm32::rcc::{Hsi48Config, Sysclk, VoltageScale, mux::Usbsel};
+use embassy_stm32::rcc::{APBPrescaler, Hsi48Config, Sysclk, VoltageScale, mux::Usbsel};
 use embassy_stm32::usb::{self, Driver};
 use embassy_stm32::{Config, Peri, bind_interrupts, peripherals};
 use embassy_usb::class::dfu::consts::{DfuAttributes, Status};
@@ -46,7 +46,9 @@ const LEAVE_MS: u32 = 100;
 const BLINK_MS: u32 = 200;
 
 /// The clock configuration: HSI core, HSI48 with CRS for USB, voltage
-/// scale 3 (its reset value).
+/// scale 3 (its reset value). At scale 3 the APB buses run at most at
+/// 50 MHz, so the 64 MHz HSI is halved for all four (embassy asserts the
+/// limit; a panic there reset the chip in a loop on the first bench).
 pub fn config() -> Config {
     let mut c = Config::default();
     c.rcc.sys = Sysclk::HSI;
@@ -57,6 +59,10 @@ pub fn config() -> Config {
     });
     c.rcc.mux.usbsel = Usbsel::HSI48;
     c.rcc.voltage_scale = VoltageScale::Scale3;
+    c.rcc.apb1_pre = APBPrescaler::DIV2;
+    c.rcc.apb2_pre = APBPrescaler::DIV2;
+    c.rcc.apb3_pre = APBPrescaler::DIV2;
+    c.rcc.apb4_pre = APBPrescaler::DIV2;
     c
 }
 

@@ -2,11 +2,11 @@
 # ADR-0051: Parameter defaults come from the board file
 
 **Status:** Proposed (2026-12-01), by a worker session for the
-coordinator; decision-log row DL-new-adr0051. A plan with no code change;
+coordinator; decision-log row DL377. A plan with no code change;
 stages BD1..BD5 below. The three open questions were answered by the
 owner on 2026-12-01, accepting the recommendations ("let's make sure
 this is done in a planned way and documented well; I accept your
-recommendations"; decision-log row DL-new-owner0051), and are written
+recommendations"; decision-log row DL378), and are written
 into items 5, 9 and 10. Builds on ADR-0043 (parameters in groups, the
 table composed at compile time, the metadata to the ground station),
 ADR-0049 (the firmware is built per board file) and ADR-0050 (the

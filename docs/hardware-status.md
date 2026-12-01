@@ -6,21 +6,25 @@ been seen on it (DL292). This page holds facts already written in an ADR
 note, the roadmap or the decision log, with the source next to each; it
 does not hold new measurements. The open checks per board, with ids, are
 in [`bench/`](bench/); their ids carry the board's prefix (`GP` GEPRC,
-`CO` Cube Orange, `SW` SpeedyBee Wing, `ES` ESP32) so that they never read as a
+`CO` Cube Orange, `KH` Kakute H7, `SW` SpeedyBee Wing, `ES` ESP32) so that they never read as a
 roadmap step.
 
 A cell says one of: **ran** (date, what was seen), **failed** (date,
 symptom), **never run** (the code exists, the board has not run it),
 **n/a** (the board has no such part), **none** (no code for it).
 
-State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
+State of 2026-12-01, `main` at 4947cd1. The first real flight was flown
+on 2026-12-01 on the GEPRC F405 HD: two short flights, defects found
+(bench GP24).
 
 ## Boards
 
 | Board | Board file | MCU | On the bench | Bench page |
 |---|---|---|---|---|
-| GEPRC GEP-F405-HD v1 | `boards/geprc-f405-hd.toml` | STM32F405 | yes, propellers off | [geprc-f405-hd.md](bench/geprc-f405-hd.md) |
+| GEPRC GEP-F405-HD v1 | `boards/geprc-f405-hd.toml` | STM32F405 | yes; first real flight 2026-12-01: two flights of 4 to 5 s, a 13.5 Hz roll oscillation (tuning) and three code defects being fixed (GP24). Runs the PS1 parameter store branch (`3fef43d`, GP25): `main` is not loaded before PS1 merges | [geprc-f405-hd.md](bench/geprc-f405-hd.md) |
 | Cube Orange | `boards/cube-orange.toml` | STM32H743 | yes, USB only | [cube-orange.md](bench/cube-orange.md) |
+| Holybro Kakute H7 (v1.5) | `boards/kakute-h7.toml` (from PX4's configuration, DL373; unverified) | STM32H743 | yes, USB only; 2026-12-01: OxiBoot's H7 port benched (ADR-0042 H7-B0..B4, PR 143, DL372) and seen from a real power-up; the firmware runs (KH1), ICM-42688-P and SPA06 found, the alternatives probe verified (PR 144, DL374); no parameter save (ADR-0050, KH11); barometer I2C errors from the compass probe, a fix on branch `i2c-mag-baro-share` not benched (KH12) | [kakute-h7.md](bench/kakute-h7.md) |
+| MicoAir H743 v2 | on branch `claude/micoair-h743-board-440b02`, not merged | STM32H743 | paused: the owner's boards do not enumerate on USB | none |
 | Cube Orange+ | `boards/cube-orange-plus.toml` | STM32H757 | no (data kept for the dual-core work, ADR-0033 BC8) | see the Cube page |
 | SpeedyBee F4 Wing | none | STM32F405 | in hand, never connected | [speedybee-f4-wing.md](bench/speedybee-f4-wing.md) |
 | Crazyflie 2.1+ | `boards/crazyflie-2-1.toml` | STM32F405 | set aside (DL296) | none; its record is roadmap track CF |
@@ -51,13 +55,14 @@ State of 2026-11-26, `main` at 78b1d78. Nothing has flown a real flight.
 | Motor outputs (DShot), motor test | ran before 2026-11-21 (roadmap "bench-verified"); 2026-11-27 the AO2 output stage drives 4 DShot outputs; 2026-11-28 motor test per output: all four spun on USB with battery, vehicle parameters OUT1..4_FUNC 2/3/4/1 match its wiring (bench GP6) | 2026-11-27: AUX1..AUX6 driven at 1000 us disarmed (AO2, read back, no scope); motor test never run |
 | Bidirectional DShot (`MOT_BIDIR` 1) | never run (roadmap B11) | never run |
 | ESC identification | ran: four Bluejay ESCs (roadmap) | never run |
-| Parameter store | ran: Save and reload (roadmap); two slots on this board not recorded | ran 2026-11-27 (PR 104): two slots in the FRAM, "loaded from FRAM"; `BRD_ROLL_OFF` saved and applied after a restart. A power cut during a Save: never run |
+| Parameter store | ran: Save and reload (roadmap); two slots on this board not recorded; 2026-12-01 the PS1 branch (ADR-0050) read a format-2 table and wrote format 3 (GP25) | ran 2026-11-27 (PR 104): two slots in the FRAM, "loaded from FRAM"; `BRD_ROLL_OFF` saved and applied after a restart. A power cut during a Save: never run |
 | On-board log, download | ran 2026-11-18 (roadmap B3) | never run |
 | Watchdog | not recorded (item 8 of the book's testing page is the check) | never run |
 | OSD (MAX7456) | never run (roadmap E21, code only) | n/a |
 | Version report (`AUTOPILOT_VERSION`, 0.1.0 plus git hash and board name, DL360) | ran 2026-12-01 with `main` 9023d64: `Oxipilot 0.1.0 (9023d642) geprc-f405-hd`, loop worst 450 us, 0 overruns (bench GP23) | ran 2026-12-01 with `main` 9023d64: `Oxipilot 0.1.0 (9023d642) cube-orange`, loop worst 249 us, 0 overruns (bench CO11) |
 | Kill and return switch bands (`RC_KILL_*`, `RC_RTL_*`, PR 129, DL357) | ran 2026-11-29: the kill switch on channel 8 cut the motors (the owner; before the bands), the band image booted (GP21); the band with a transmitter is not yet seen | booted 2026-11-29 with the parameters listed; no RC on this board |
 | Crash and runaway guards (PR 127, DL355) | booted 2026-11-29 (GP20); the guards themselves are bench GP19 | booted 2026-11-29 (CO bench, Done) |
+| Flight | ran 2026-12-01: two short flights in Stabilize; a 13.5 Hz roll oscillation, take-off not detected, a false 8S cell count in the air, integrator wind-up on the ground (GP24) | never run |
 | Audit fixes of PR 95 and later merges (PR 97 to 101) | never run as a whole | ran 2026-11-27 (bench CO1): an image of `main` with the FRAM store, the compass and ADS-B branches booted, no overruns, 0 IMU errors |
 
 ## Unverified data

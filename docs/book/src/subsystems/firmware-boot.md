@@ -257,16 +257,23 @@ setup and the IMU, before the watchdog and the control timer:
    Cube Orange: `PA8` low (peripheral 5 V), `PE3` high (sensor 3.3 V),
    every chip select high (`PC14`, `PD7`, `PC13`, `PE4`, `PC2`, the idle
    `PC1`, `PC15`, the FRAM's `PD10`), 20 ms.
-2. **IMU** (`setup_imu`): the image's IMUs in key order; the first whose
-   driver passes `init` (reset, WHO_AM_I, configuration read back) is
-   read in the control loop with its own `rotation`. A chip that does
+2. **IMU** (`setup_imu`): the image's IMUs in key order, each with its
+   board file's `type`, then its `alternatives` in order; the first
+   driver that passes `init` (reset, WHO_AM_I, configuration read back) is
+   read in the control loop with its sensor's `rotation`. A chip that does
    not answer costs its driver's reset delays (200 ms for the MPU-style
-   chips), then the next is tried. Every SPI flag wait of the H7's SPI is
+   chips), then the next is tried. The status line lists the first three
+   tries: `ok`, the identity byte read, or `?` (`imu: none answered, probe
+   47`: the MPU-6000 probe read 0x47, an ICM-42688-P's id). Every SPI flag wait of the H7's SPI is
    bounded (`spin_until`, 20000 polls), so a dead bus ends in an error,
    not a hang; the SPI clock is the kernel clock / 16 (6.25 MHz, under
    the ICM-20948's and ICM-20649's 7 MHz).
 3. **Barometer** (`setup_baro`): the image's barometers off the chosen
-   IMU's bus first. One on the IMU's SPI bus would be read with
+   IMU's bus first; the first whose bus comes up and that has a driver in
+   the image is handed to the I/O task, which probes its `type` and
+   `alternatives` every 100 ms until one answers
+   (`oxi_drivers::baro::probe`, as on the F4: at the board's address, then
+   at the other strap address on I2C). One on the IMU's SPI bus would be read with
    interrupts off around each transaction (`BaroSpi`, a few microseconds).
 4. **Compass and GNSS**: as on the F405 (`mag::setup` on the image's
    `mag0` bus, `gnss::setup` on the port with the GPS role), on the H7's
