@@ -24,7 +24,7 @@
 //! | [`rc`] | [`Rc`] | `crsf`, `sbus` |
 //! | [`esc`] | (encoding only) | `dshot`, `brushed` (duty, timer period) |
 //! | [`osd`] | (character writes) | `max7456` (also AT7456E) |
-//! | [`usb`] | (decisions only) | [`usb::OutWatch`]: when to re-arm an OTG OUT endpoint |
+//! | [`usb`] | (decisions only) | [`usb::OutWatch`]: when to re-arm an OTG OUT endpoint; [`usb::InWatch`]: when to re-attach after the IN direction stopped |
 //!
 //! # Dispatch (ADR-0007)
 //!
