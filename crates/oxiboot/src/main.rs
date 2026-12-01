@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! OxiBoot's binary: the chip-family part (`f4`, `h7_chip`, `esp32`) on the MCU,
+//! OxiBoot's binary: the chip-family part (`f4`, `stm32h7`, `esp32`) on the MCU,
 //! nothing on the host (the logic is the library, tested there).
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
@@ -12,7 +12,13 @@ mod esp32_flash;
 #[cfg(all(target_os = "none", oxi_family = "stm32f4"))]
 mod f4;
 #[cfg(all(target_os = "none", oxi_family = "stm32h7"))]
-mod h7_chip;
+mod stm32h7;
+#[cfg(all(target_os = "none", oxi_family = "stm32h7"))]
+mod stm32h7_flash;
+#[cfg(all(target_os = "none", oxi_family = "stm32h7"))]
+mod stm32h7_time;
+#[cfg(all(target_os = "none", oxi_family = "stm32h7"))]
+mod stm32h7_usb;
 
 #[cfg(not(target_os = "none"))]
 fn main() {}

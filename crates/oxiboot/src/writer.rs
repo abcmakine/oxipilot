@@ -7,7 +7,7 @@
 //! another region. The sequence:
 //!
 //! 1. Bytes are gathered into a buffer ([`CHUNK`] bytes by default; the
-//!    H7's is [`crate::h7`]'s `BUFFER`, two chunks, because its 1024-byte
+//!    H7's is [`crate::h7_flash`]'s `BUFFER`, two chunks, because its 1024-byte
 //!    image header puts the vectors past the first chunk). Nothing is erased
 //!    or written until the first chunk (or a shorter whole image) is in.
 //! 2. The first chunk is checked ([`check::admit`] for an image,

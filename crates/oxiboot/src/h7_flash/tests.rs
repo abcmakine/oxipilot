@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The H7 family's rules against the H743's own MCU table (read here, so
-//! a table change that breaks OxiBoot's H7 side fails on the host).
+//! The H7 flash rules against the H743's own MCU table (read here, so a
+//! table change that breaks OxiBoot's H7 side fails on the host).
 
 use super::*;
 use crate::check;
-use crate::handover::{self, sequence};
 use crate::layout::{Region, Sector};
-use crate::writer::{CHUNK, Error, Fault, Flash, Writer};
+use crate::writer::{CHUNK, Error, Fault, Flash, Target, Writer};
 use oxi_board::fwstamp::mcuboot::{self, BOARD_CLASS_ANY, Identity, Pack, Version};
-use std::collections::{BTreeMap, BTreeSet};
 
 const V: u32 = 0x0001_0000;
-
 fn leak<T>(v: Vec<T>) -> &'static [T] {
     Box::leak(v.into_boxed_slice())
 }
 
 /// `mcu/stm32h743.toml` as OxiBoot's build would see it (the same steps
 /// as build.rs, which the default host build runs for the F405).
-fn h743() -> Chip {
+pub(crate) fn h743() -> Chip {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../mcu/stm32h743.toml");
     let mcu = oxi_board::mcu::load(std::path::Path::new(path)).unwrap();
     let l = oxi_board::layout::resolve(&mcu).unwrap().unwrap();
@@ -202,93 +199,6 @@ fn the_watchdog_is_stretched_only_when_the_option_bytes_start_it() {
     assert!(hardware_watchdog(shipped & !OPTSR_IWDG1_SW));
 }
 
-// --- the ECC-fault mark ---------------------------------------------------------
-
-fn far_of(addr: u32) -> u32 {
-    (addr - FLASH_BASE) % BANK_BYTES / WORD
-}
-
-#[test]
-fn a_fault_in_slot_a_makes_the_next_start_skip_it() {
-    let c = h743();
-    let a = c.slot_a.origin + 0x4_0020;
-    let m = fault_mark(0, [SR_DBECCERR, 0], [far_of(a), 0], &c);
-    assert_eq!(
-        skip(m),
-        Skip {
-            board_image: false,
-            slot_a: true
-        }
-    );
-}
-
-#[test]
-fn a_fault_in_the_board_image_makes_the_next_start_use_the_defaults() {
-    let c = h743();
-    let a = c.board_image.origin + 0x40;
-    let m = fault_mark(0, [SR_DBECCERR, 0], [far_of(a), 0], &c);
-    assert_eq!(
-        skip(m),
-        Skip {
-            board_image: true,
-            slot_a: false
-        }
-    );
-}
-
-#[test]
-fn faults_add_up_so_two_bad_regions_never_loop() {
-    // A start that skipped the board image then faulted in slot A keeps
-    // both bits: the next start reads neither.
-    let c = h743();
-    let m1 = fault_mark(0, [SR_DBECCERR, 0], [far_of(c.board_image.origin), 0], &c);
-    let m2 = fault_mark(m1, [SR_DBECCERR, 0], [far_of(c.slot_a.origin), 0], &c);
-    assert_eq!(
-        skip(m2),
-        Skip {
-            board_image: true,
-            slot_a: true
-        }
-    );
-}
-
-#[test]
-fn a_fault_outside_the_read_regions_or_without_the_flag_marks_nothing() {
-    let c = h743();
-    // OxiBoot's own sector, a bank-2 parameter sector, no flag at all.
-    assert_eq!(fault_mark(0, [SR_DBECCERR, 0], [0x10, 0], &c), 0);
-    assert_eq!(
-        fault_mark(0, [0, SR_DBECCERR], [0, far_of(0x081C_0000)], &c),
-        0
-    );
-    assert_eq!(fault_mark(0, [0, 0], [far_of(c.slot_a.origin), 0], &c), 0);
-    // A register holding something else is left as it was.
-    assert_eq!(fault_mark(0x1234, [0, 0], [0, 0], &c), 0x1234);
-    assert_eq!(skip(0x1234), Skip::default());
-    assert_eq!(skip(0), Skip::default());
-}
-
-#[test]
-fn a_bank_2_address_is_found_from_its_own_fail_register() {
-    assert_eq!(ecc_address(1, SR_DBECCERR, 3), Some(0x0810_0060));
-    assert_eq!(ecc_address(0, SR_DBECCERR, FAR_WORD), Some(0x080F_FFE0));
-    assert_eq!(ecc_address(0, SR_SNECCERR, 3), None);
-    assert_eq!(ecc_address(2, SR_DBECCERR, 3), None);
-}
-
-#[test]
-fn a_download_clears_only_its_own_region_from_the_mark() {
-    let both = MARK_MAGIC | MARK_BOARD | MARK_SLOT;
-    assert_eq!(
-        after_download(both, Target::Firmware),
-        MARK_MAGIC | MARK_BOARD
-    );
-    assert_eq!(after_download(both, Target::Board), MARK_MAGIC | MARK_SLOT);
-    assert_eq!(after_download(both, Target::OxiBoot), both);
-    assert_eq!(after_download(MARK_MAGIC | MARK_SLOT, Target::Firmware), 0);
-    assert_eq!(after_download(0x1234, Target::Firmware), 0);
-}
-
 // --- the write path on H7 flash -------------------------------------------------
 
 /// 2 MB of H7 flash: erases by bank and sector number, programs whole
@@ -455,216 +365,4 @@ fn the_held_unit_is_one_whole_flash_word() {
     assert_eq!(&head[32..64], &img[32..64]);
     w.finish().unwrap();
     assert_eq!(w.flash().view(c.slot_a.origin, 32), &img[..32]);
-}
-
-// --- the hand-over plan ---------------------------------------------------------
-
-fn written(plan: &[Op]) -> Vec<u32> {
-    plan.iter()
-        .filter_map(|op| match *op {
-            Op::Write { addr, .. } | Op::Modify { addr, .. } => Some(addr),
-            Op::Fill { addr, .. } => Some(addr),
-            Op::Wait { .. } => None,
-        })
-        .collect()
-}
-
-/// A register file with the H7 rules the plan depends on: ready flags
-/// follow their enables, the switch follows a ready source, the source in
-/// use cannot be stopped, a locked bank ignores CR writes except LOCK,
-/// flag registers clear through CCR.
-struct H7Model {
-    regs: BTreeMap<u32, u32>,
-}
-
-impl H7Model {
-    /// OxiBoot as embassy-stm32 leaves it on the H7: the core on the HSI,
-    /// HSI48 on for USB, USB, GPIO, CRS and SYSCFG clocked, backup access
-    /// on, both flash banks unlocked at x32, one wait state.
-    fn running() -> Self {
-        let mut regs = BTreeMap::new();
-        regs.insert(SCB_CCR, 0x0004_0200);
-        regs.insert(RCC_CR, CR_HSION | CR_HSIRDY | CR_HSI48ON | CR_HSI48RDY);
-        regs.insert(RCC_CFGR, 0);
-        regs.insert(RCC_D2CCIP2R, 0b11 << 20);
-        regs.insert(RCC_AHB1ENR, 1 << 27);
-        regs.insert(RCC_AHB4ENR, 0x7FF);
-        regs.insert(RCC_APB1HENR, 1 << 1);
-        regs.insert(RCC_APB4ENR, (1 << 1) | (1 << 16));
-        regs.insert(RCC_RSR, 1 << 24);
-        regs.insert(PWR_CR1, 0xF000_C000 | PWR_DBP);
-        regs.insert(FLASH_ACR, 0x11);
-        for b in 0..2 {
-            regs.insert(bank_reg(b, CR), CR_PSIZE_X32);
-            regs.insert(bank_reg(b, SR), SR_EOP | SR_SNECCERR);
-        }
-        Self { regs }
-    }
-
-    fn get(&self, a: u32) -> u32 {
-        self.regs.get(&a).copied().unwrap_or(0)
-    }
-
-    fn write(&mut self, a: u32, v: u32) {
-        let old = self.get(a);
-        let v = match a {
-            RCC_CR => {
-                let sws = (self.get(RCC_CFGR) & CFGR_SWS) >> 3;
-                let mut v = v;
-                if sws == 0 {
-                    v |= CR_HSION;
-                }
-                let rdy = CR_HSIRDY | CR_CSIRDY | CR_HSI48RDY | CR_HSERDY | CR_PLLRDY;
-                (v & !rdy) | (old & rdy)
-            }
-            RCC_CFGR => {
-                let sw = v & 0b111;
-                assert_eq!(sw, 0, "the plan only switches to the HSI");
-                assert_ne!(self.get(RCC_CR) & CR_HSIRDY, 0, "HSI not ready");
-                v & !CFGR_SWS
-            }
-            x if x == bank_reg(0, CCR) || x == bank_reg(1, CCR) => {
-                let sr = x - CCR + SR;
-                let s = self.get(sr);
-                self.regs.insert(sr, s & !v);
-                0
-            }
-            x if x == bank_reg(0, CR) || x == bank_reg(1, CR) => {
-                if old & CR_LOCK != 0 {
-                    old
-                } else {
-                    v
-                }
-            }
-            _ => v,
-        };
-        self.regs.insert(a, v);
-    }
-
-    fn settle(&mut self, a: u32) -> u32 {
-        if a == RCC_CR {
-            let mut cr = self.get(a);
-            for (on, rdy) in [
-                (CR_HSION, CR_HSIRDY),
-                (CR_CSION, CR_CSIRDY),
-                (CR_HSI48ON, CR_HSI48RDY),
-                (CR_HSEON, CR_HSERDY),
-                (CR_PLLON, CR_PLLRDY),
-            ] {
-                cr = if cr & on != 0 { cr | rdy } else { cr & !rdy };
-            }
-            self.regs.insert(a, cr);
-        }
-        self.get(a)
-    }
-
-    fn run(&mut self, plan: &[Op]) {
-        for op in plan {
-            match *op {
-                Op::Write { addr, value } => self.write(addr, value),
-                Op::Fill { addr, words, value } => {
-                    for i in 0..u32::from(words) {
-                        self.write(addr + 4 * i, value);
-                    }
-                }
-                Op::Modify { addr, clear, set } => {
-                    let v = self.settle(addr);
-                    self.write(addr, (v & !clear) | set);
-                }
-                Op::Wait { addr, mask, want } => {
-                    let v = self.settle(addr);
-                    assert_eq!(v & mask, want, "wait at {addr:#010x} never ends");
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_h7_plan_leaves_reset_values_and_the_caches_off() {
-    let mut m = H7Model::running();
-    m.run(PLAN);
-    assert_eq!(m.get(SCB_CCR) & (CCR_IC | CCR_DC), 0);
-    assert_eq!(m.get(RCC_CR), CR_HSION | CR_HSIRDY);
-    assert_eq!(m.get(RCC_CFGR), 0);
-    assert_eq!(m.get(RCC_D2CCIP2R) & D2CCIP2R_USBSEL, 0);
-    for (rst, en, bits) in USED {
-        assert_eq!(m.get(rst), 0, "{rst:#010x}");
-        assert_eq!(m.get(en) & bits, 0, "{en:#010x}");
-    }
-    assert_eq!(m.get(PWR_CR1) & PWR_DBP, 0);
-    assert_eq!(m.get(FLASH_ACR), ACR_RESET);
-    for b in 0..2 {
-        assert_eq!(m.get(bank_reg(b, CR)), CR_RESET);
-        assert_eq!(m.get(bank_reg(b, SR)), 0);
-    }
-}
-
-#[test]
-fn the_h7_plan_keeps_what_it_does_not_own() {
-    let mut m = H7Model::running();
-    m.run(PLAN);
-    // The reset flags for the firmware, the RTC's bus clock, PWR_CR1's
-    // other bits.
-    assert_eq!(m.get(RCC_RSR), 1 << 24);
-    assert_eq!(m.get(RCC_APB4ENR), 1 << 16);
-    assert_eq!(m.get(PWR_CR1), 0xF000_C000);
-    assert!(!written(PLAN).contains(&RCC_RSR));
-}
-
-#[test]
-fn the_h7_plan_only_clears_clock_enables_never_sets_one() {
-    for op in PLAN {
-        if let Op::Modify { addr, set, .. } = *op
-            && USED.iter().any(|&(_, en, _)| en == addr)
-        {
-            assert_eq!(set, 0, "{addr:#010x}");
-        }
-    }
-}
-
-#[test]
-fn the_h7_plan_on_locked_banks_changes_nothing_in_them() {
-    // A start straight from the decision: the banks were never unlocked.
-    let mut m = H7Model::running();
-    for b in 0..2 {
-        m.regs.insert(bank_reg(b, CR), CR_RESET);
-    }
-    m.run(PLAN);
-    for b in 0..2 {
-        assert_eq!(m.get(bank_reg(b, CR)), CR_RESET);
-    }
-}
-
-#[test]
-fn the_caches_go_off_before_any_peripheral_is_touched() {
-    assert_eq!(written(&PLAN[..1]), [SCB_CCR]);
-    assert_eq!(
-        PLAN[1],
-        Op::Write {
-            addr: SCB_ICIALLU,
-            value: 0
-        }
-    );
-}
-
-#[test]
-fn every_h7_address_is_aligned_and_in_core_or_peripheral_space() {
-    for part in sequence(PLAN) {
-        for op in part {
-            let addr = match *op {
-                Op::Write { addr, .. }
-                | Op::Fill { addr, .. }
-                | Op::Modify { addr, .. }
-                | Op::Wait { addr, .. } => addr,
-            };
-            assert_eq!(addr % 4, 0, "{addr:#010x}");
-            let core = (0xE000_E000..0xE000_F000).contains(&addr);
-            let periph = (0x4000_0000..0x6000_0000).contains(&addr);
-            assert!(core || periph, "{addr:#010x}");
-        }
-    }
-    assert!(!written(PLAN).contains(&handover::SCB_VTOR));
-    let addrs: BTreeSet<u32> = written(PLAN).into_iter().collect();
-    assert!(addrs.contains(&SCB_CCR));
 }

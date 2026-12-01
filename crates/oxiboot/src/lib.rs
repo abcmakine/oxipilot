@@ -19,6 +19,10 @@
 //!   copied to RAM, flash pages mapped through the cache).
 //! - [`esp_flash`]: the ESP32's SPI flash set-up rules (dummy cycles,
 //!   drive, the flash chips' quad-enable bits).
+//! - [`h7_flash`]: the STM32H7 family's flash rules (sector names,
+//!   flash words, the status rule, the IWDG1 option).
+//! - [`h7_mark`]: the H7's ECC-fault mark (a damaged region skipped at
+//!   the next start).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -35,7 +39,9 @@ pub mod esp;
 pub mod esp_flash;
 // The H7 family's rules (ADR-0042 "H7 family"), likewise only where they run.
 #[cfg(any(test, oxi_family = "stm32h7"))]
-pub mod h7;
+pub mod h7_flash;
+#[cfg(any(test, oxi_family = "stm32h7"))]
+pub mod h7_mark;
 pub mod handover;
 pub mod ident;
 pub mod layout;

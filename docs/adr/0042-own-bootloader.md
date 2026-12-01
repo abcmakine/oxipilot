@@ -1404,7 +1404,7 @@ ECC-fault mark instead of an ECC scrub (below).
 
 **Layout.** Part 5's H7-AB, unchanged (`mcu/stm32h743.toml`; the
 geometry in `mcu/family/stm32h7.toml`): bank 1 sector 0 OxiBoot (128 KB,
-the build uses 33076 B), sectors 1-5 slot A, 6 the board image, 7 the
+the build uses 33132 B), sectors 1-5 slot A, 6 the board image, 7 the
 boot record; bank 2 slot B and the parameters. H7-AB has no spare sector,
 so OxiBoot's own update has no staging region yet: a download to the
 `oxiboot` region is refused as "no region" (OB5 for the H7 decides
@@ -1427,7 +1427,7 @@ per power-up; the firmware writes the same value after the jump.
 sector count or bank count of the same controller needs no code. A
 program is whole 32-byte flash words inside one bank; each word is
 eight aligned writes with PG set, then the bank's status is read. The
-status rule (`h7::outcome`): busy, protection, sequence and operation
+status rule (`h7_flash::outcome`): busy, protection, sequence and operation
 errors fail the write; a corrected single ECC error does not; **a double
 ECC error refuses the download**. The program parallelism is x32, as in
 embassy-stm32.
@@ -1454,7 +1454,7 @@ fault anywhere else (OxiBoot's own code) only resets. This replaces the
 user's next download repairs the region, as a cut download does on the
 F405.
 
-**Hand-over.** `h7::PLAN` between the core's steps (`handover::QUIET`,
+**Hand-over.** `handover::h7::PLAN` between the core's steps (`handover::QUIET`,
 `CLEAR`, unchanged): both caches off first (OxiBoot never turns the data
 cache on, so there is no dirty line to clean; the instruction cache is
 invalidated), then only the peripherals OxiBoot used (USB OTG FS, GPIO

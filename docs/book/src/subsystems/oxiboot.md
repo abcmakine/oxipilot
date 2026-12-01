@@ -191,7 +191,7 @@ is in ADR-0042, "OB4b notes".
 |---|---|---|
 | OxiBoot, F405 (gate `oxiboot`) | 30160 B of the 32768 B region (29528 B before the OB4b hand-over plan) | 248 B (stack excluded) |
 | the same without the board-image reader (`measure-no-reader`) | 28156 B | 248 B |
-| OxiBoot, H743 (gate `oxiboot`, not run on a board) | 33076 B of the 131072 B region (sector 0) | 260 B (stack excluded) |
+| OxiBoot, H743 (gate `oxiboot`, not run on a board) | 33132 B of the 131072 B region (sector 0) | 260 B (stack excluded) |
 
 The reader, with the LED and button code it feeds, costs 1372 B. The
 largest parts are the USB stack and the DFU state machine (embassy-usb),
@@ -210,8 +210,13 @@ the HAL's clock setup, SHA-256 and the image parser.
 | `crates/oxiboot/src/handover.rs` | the hand-over sequence as data: the core's steps, the F4 plan, the watchdog option |
 | `crates/oxiboot/src/arm.rs` | runs a hand-over plan, the last core steps and the branch (any Cortex-M4/M7 family) |
 | `crates/oxiboot/src/f4.rs` | the F4 family: watchdog, request word, crystal measurement, clocks, flash, USB DFU, jump |
-| `crates/oxiboot/src/h7.rs` | the H7 family's rules: sector names, flash words, the status rule, the ECC-fault mark, the watchdog option, the H7 hand-over plan |
-| `crates/oxiboot/src/h7_chip.rs` | the H7 family: watchdog, backup registers, HSI48 clocks, flash controller, fault handler, USB DFU, jump |
+| `crates/oxiboot/src/h7_flash.rs` | the H7 family's flash rules: sector names from the table, flash words, the status rule, the IWDG1 option, the write buffer |
+| `crates/oxiboot/src/h7_mark.rs` | the H7's ECC-fault mark: which region a fault names, what the next start skips |
+| `crates/oxiboot/src/handover/h7.rs` | the H7 hand-over plan (caches off first) |
+| `crates/oxiboot/src/stm32h7.rs` | the H7 family's start: watchdog, backup registers, fault handler, decision, jump |
+| `crates/oxiboot/src/stm32h7_flash.rs` | the H7 flash controller (register access only) |
+| `crates/oxiboot/src/stm32h7_usb.rs` | the H7 clocks (HSI, HSI48 with the CRS) and the USB DFU device |
+| `crates/oxiboot/src/stm32h7_time.rs` | milliseconds from the M7's cycle counter |
 | `crates/oxiboot/src/esp.rs` | the ESP32 family's payload check and load plan |
 | `crates/oxiboot/src/esp32.rs` | the ESP32 family: watchdogs, cache MMU, copy, UART, jump (ROM functions) |
 | `crates/oxiboot/src/esp_flash.rs` | the ESP32's SPI flash rules: header fields, dummy cycles, drive, the QE-bit table |
@@ -373,8 +378,8 @@ the way back. The Cube Orange keeps its shipped bootloader (stage 1).
 - **Clocks:** the core on the HSI (64 MHz), USB on HSI48 trimmed by the
   CRS: no crystal is measured.
 - **Flash:** sectors named by bank and number from the MCU table's list
-  (`h7::place`), whole 32-byte words (`h7::words_ok`), the status read
-  by `h7::outcome`: a double ECC error refuses the download. The first
+  (`h7_flash::place`), whole 32-byte words (`h7_flash::words_ok`), the status read
+  by `h7_flash::outcome`: a double ECC error refuses the download. The first
   flash word of an image is held back whole and checked through
   `check::image_held`; the write path gathers 2048 B before its first
   check, because the H7's 1024-byte header puts the vectors past the
@@ -384,7 +389,7 @@ the way back. The Cube Orange keeps its shipped bootloader (stage 1).
   backup register 1 and resets; the next start skips it (board image:
   the defaults; slot A: DFU with no timeout) until a download rewrites
   it.
-- **Hand-over:** `h7::PLAN`: caches off first, then the peripherals
+- **Hand-over:** `handover::h7::PLAN`: caches off first, then the peripherals
   OxiBoot used reset and unclocked, the clock tree back on the HSI, the
   flash locked at its reset latency. Kept: the reset flags, PWR_CR3
   (written once per power-up), the RTC's bus clock.
