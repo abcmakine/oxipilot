@@ -34,7 +34,7 @@
 | `boardlint`, `fwstamp`, `hotpath` | `tools/*` | BSD-3-Clause | Board lint and image, firmware stamp, control-step machine-code gate (ADR-0026) |
 | `logget` | `tools/logget` | BSD-3-Clause | Lists and downloads the board's flight logs over MAVLink |
 | `logdec` | `tools/logdec` | BSD-3-Clause | Log decoder: CSV per record kind, summary, gyro spectrum; flight analyses: step responses, vibration and `GYRO_LPF_HZ` advice, oscillation, motor outputs (links the GPL log crate) |
-| `sizecheck` | `tools/sizecheck` | BSD-3-Clause | Size tool: **placeholder, not implemented yet** (the size gate is in `tools/ci/gates.sh`) |
+| `sizecheck` | `tools/sizecheck` | BSD-3-Clause | Size tool (ADR-0049): an ELF's flash and static RAM against the FLASH and RAM regions of its `memory.x`, or a `[boot_layout]` region of its MCU table; the gates `size` and `oxiboot` use it. `tools/fw-build.sh <board>` builds the firmware for one board file and prints the ELF and `memory.x` paths |
 | `replay`, `paramgen`, `msp-bench` | `tools/*` | BSD-3-Clause | Log replay, parameter reference, Betaflight bench |
 | `magtable` | `tools/magtable` | BSD-3-Clause | Generates the core's world magnetic model table from the public WMM coefficient file; run by hand (see [Estimator](../subsystems/estimator.md)) |
 
