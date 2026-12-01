@@ -472,39 +472,47 @@ gate_size() {
 
 gate_hotpath() {
     # ADR-0026: the control step's machine code must not depend on what else
-    # is in the binary. The code reachable from the control interrupt in the
-    # default board's release firmware is compared, per function, with the
-    # committed baseline: instruction count (2 % or 8 instructions per
-    # function, 1 % in total) and out-of-line call sites (exact).
+    # is in the binary. For every board file that builds (the builds of
+    # `size`, tools/fw-build.sh), the code reachable from the control
+    # interrupt is compared, per function, with that board's own baseline
+    # tools/hotpath/baseline/<board>.txt (ADR-0049 G3; since DM2 each image
+    # carries only its board's drivers, so each board has its own step):
+    # instruction count (2 % or 8 instructions per function, 1 % in total)
+    # and out-of-line call sites (exact). A board that builds and has no
+    # baseline fails until one is written.
     # Accept a deliberate change: HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
-    # (commit tools/hotpath/baseline.txt, say why in the PR).
-    # HOTPATH_BOARDS="crazyflie-2-1 ..." also builds those boards and checks
-    # them against the same baseline. Since DM2 an image compiles only the
-    # drivers its board file names, so a board with other sensors (the
-    # Crazyflie's IMU) has a different step and does not match the default
-    # board's baseline.
-    section "control-step machine code (hotpath)"
-    local baseline=tools/hotpath/baseline.txt write=() tool board
-    [[ "${HOTPATH_WRITE:-0}" == 1 ]] && write=(--write)
-    (cd crates/firmware && cargo build --release) || {
-        fail "hotpath: firmware did not build"
-        return
-    }
-    cargo build --quiet --release -p hotpath || {
+    # rewrites every board's baseline; HOTPATH_WRITE="<board> ..." only
+    # those boards' (commit the files, say why in the PR).
+    section "control-step machine code (hotpath, every board)"
+    local tool board baseline write w
+    tool="$(host_tool hotpath)" || {
         fail "hotpath: the tool did not build"
         return
     }
-    tool=target/release/hotpath
-    [[ -x "$tool.exe" ]] && tool="$tool.exe"
-    "$tool" --elf "crates/firmware/target/$TARGET/release/firmware" --baseline "$baseline" "${write[@]}" ||
-        fail "hotpath: the control step's machine code changed (default board)"
-    for board in ${HOTPATH_BOARDS:-}; do
-        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo build --release --target-dir "target/$board") || {
-            fail "hotpath: firmware did not build for $board"
+    w="${HOTPATH_WRITE:-0}"
+    fw_build_all
+    for board in $(printf '%s\n' "${!FW_STATE[@]}" | sort); do
+        case "${FW_STATE[$board]}" in
+        nofeature)
+            echo "$board: no firmware feature for its MCU yet (not built)"
             continue
-        }
-        "$tool" --elf "crates/firmware/target/$board/$TARGET/release/firmware" --baseline "$baseline" ||
-            fail "hotpath: the control step's machine code differs on $board"
+            ;;
+        failed)
+            fail "hotpath: the firmware does not build for $board"
+            continue
+            ;;
+        esac
+        baseline="tools/hotpath/baseline/$board.txt"
+        write=()
+        if [[ "$w" == 1 || " $w " == *" $board "* ]]; then
+            write=(--write)
+        elif [[ ! -f "$baseline" ]]; then
+            fail "hotpath: no baseline $baseline (write it with HOTPATH_WRITE=$board)"
+            continue
+        fi
+        printf '%s: ' "$board"
+        "$tool" --elf "${FW_ELF[$board]}" --baseline "$baseline" "${write[@]}" ||
+            fail "hotpath: the control step's machine code changed on $board"
     done
 }
 

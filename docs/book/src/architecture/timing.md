@@ -520,12 +520,14 @@ How the code is kept that way:
 
 ### The `hotpath` gate
 
-`bash tools/ci/gates.sh hotpath` builds the default board's release
-firmware, disassembles it with the toolchain's `llvm-objdump` and walks
+`bash tools/ci/gates.sh hotpath` takes every board's release firmware
+(the builds of the `size` gate, `tools/fw-build.sh <board>`), disassembles it with the toolchain's `llvm-objdump` and walks
 every function reachable from `TIM6_DAC` by calls and tail branches.
 Failure paths (panics, bounds-check and overflow exits) are counted as one
 callee, `(cold path)`, and not followed. The result is compared with
-`tools/hotpath/baseline.txt`:
+that board's own baseline, `tools/hotpath/baseline/<board>.txt` (ADR-0049
+G3: since ADR-0047 DM2 an image carries only its board's drivers, so each
+board has a step of its own):
 
 ```text
 hotpath: TIM6_DAC reaches 166 functions, 35699 instructions, 113588 bytes, 1113 call sites
@@ -559,12 +561,15 @@ step, a core change that grows `Autopilot::step`):
 HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 ```
 
-rewrites the baseline. Commit it in the same PR and say there what grew
+rewrites every board's baseline; `HOTPATH_WRITE="cube-orange ..."`
+rewrites only the boards named. Commit them in the same PR and say there what grew
 and what it costs a step, ideally with the board's worst-step line.
 
-The second board (`HOTPATH_BOARDS="crazyflie-2-1" bash tools/ci/gates.sh
-hotpath`) builds the same step code at another link address and is
-checked against the same baseline; CI checks the default board only.
+Every board file that builds is checked (four today: `crazyflie-2-1`,
+`cube-orange`, `example-f405`, `geprc-f405-hd`). A new board brings its
+baseline, written once with `HOTPATH_WRITE=<board>`; until then the gate
+fails for it. A board whose MCU has no firmware feature yet is reported
+and skipped.
 
 What the gate cannot see: cycles. Flash wait states, the flash
 accelerator's cache and bus waits only show on the board, in the
