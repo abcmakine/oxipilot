@@ -15,6 +15,13 @@
 //! watch, while a read is pending and the interrupt cannot run, whether to
 //! arm the endpoint the way the reference stacks do (transfer size, one
 //! packet, clear NAK, enable).
+//!
+//! [`InWatch`] (module `in_watch`) decides when the IN direction has
+//! stopped for good while a host is there, so the firmware re-attaches.
+
+mod in_watch;
+
+pub use in_watch::{IN_STALL_MS, InWatch, REATTACH_HOLDOFF_MS};
 
 /// The OUT endpoint as its control register and the core's interrupt status
 /// show it, read while the USB interrupt cannot run.

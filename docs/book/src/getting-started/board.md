@@ -212,7 +212,28 @@ Two things in the firmware's `usb_io.rs` keep the link alive: at every bus reset
 `UsbResetHook` cancels such packets (`abort_usb_in_transfers`), and every
 packet write gives up after 100 ms (`USB_WRITE_TIMEOUT`), cancels the
 packet, stops a running motor test and waits for the host again. Status
-slot 7 counts the cancelled packets (`ua N`).
+slot 7 counts the cancelled packets (`ua N`). The cancel clears the
+endpoint's stale NAK-effective flag before it sets NAK, so it waits for
+this NAK and not an earlier one, and counts an endpoint that stays enabled
+anyway (`k` in the first `usbrx` line).
+
+When cancelling is not enough the board re-attaches (DL-new). On the Cube
+Orange (2026-12-01, a compass calibration turned by hand on a moving USB
+cable, USB power only) the stream stopped after about 7 s and stayed
+stopped, the host opening the port and writing to it again, until a power
+cycle; the board had not reset. Whether the board's endpoint or the host's
+pipe was wedged could not be seen: the diagnostics travel on the same
+link. A re-enumeration resets both, so when the host is there (DTR set,
+or a packet from it in the last 3 s) and has taken no packet for 3 s
+(`oxi_drivers::usb::InWatch`; a write that succeeds right after a
+cancelled one proves nothing), `usb_reattach` drops the pull-up (soft
+disconnect) for 250 ms, cancels the IN transfers while no host polls
+them, and attaches again. The host enumerates the device anew and the
+link waits for the connection as after any reset; re-attaches are at
+least 10 s apart and counted (`R` in the first `usbrx` line). An open
+port handle does not survive the re-enumeration: the ground station
+reopens the port. A closed port (no DTR, nothing sent) is never
+re-attached.
 
 The receive side has its own task, `usb_rx` (spawned by `mavlink_usb`,
 which keeps the send half of the CDC class). It reads the OUT endpoint

@@ -145,7 +145,7 @@ pub(crate) async fn io_main(
         (mavlink_usb) => {{
             let (tx, rx) = class.split();
             spawner.spawn(usb_rx(rx).unwrap());
-            mavlink_link(Transport::Usb(tx)).await
+            mavlink_link(Transport::Usb(UsbTx::new(tx))).await
         }};
     }
     io_spawns!(start);
