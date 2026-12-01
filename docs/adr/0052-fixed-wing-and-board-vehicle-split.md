@@ -318,7 +318,7 @@ equal today's), a plane-only build, and both, written in the notes of
 this ADR. A board lists both classes only if both fit with the margin
 the `size` gate requires.
 
-**FW2 as built (2026-12-01, decision-log row DL-new-fw2).** Measured in
+**FW2 as built (2026-12-01, decision-log row DL387).** Measured in
 one checkout on the GEPRC F405 board file: main 346112 B flash and
 103612 B RAM; FW2 multirotor-only 346048 B and 103612 B (the step
 unchanged, `hotpath` equal); multirotor and plane 352576 B and 103684 B;
