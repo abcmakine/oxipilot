@@ -2,7 +2,8 @@
 # ADR-0046: Multirotor only today; the other vehicle classes later
 
 **Status:** Accepted (2026-11-26, the owner's decision through the
-coordinator; decision-log row DL295). Narrows the reading of the project
+coordinator; decision-log row DL295); amended 2026-12-01 (the plane
+class started, see "Amendment"). Narrows the reading of the project
 plan's "air, land and sea" and of ADR-0016; builds on DL71 (classes as
 build features). Touches the roadmap's Phase F.
 
@@ -54,6 +55,19 @@ each on DL71's mechanism and each with its own ADR. Until then:
 - When the first second class starts, the work includes the parts DL71
   left open: the class tag on every parameter, the board-file field, the
   boot check, and the size measurement DL71 asked for.
+
+## Amendment (2026-12-01): the plane class is started
+
+The owner started fixed wing on 2026-12-01 ("today let's make a small
+start on board-vehicle and second-vehicle definitions, toward
+fixed-wing trials"). ADR-0052 (Proposed) is the plan, stages FW1..FW9.
+For the plane class only, rules 2 and 4 above no longer apply: code,
+parameters and board-file fields for it are written under ADR-0052, and
+the SpeedyBee F4 Wing gets its board file (ADR-0052 FW3). Rule 3's
+first step (the class tag and the board-file field) is ADR-0052 FW1.
+Rover, VTOL and boat stay later classes. Rule 1's texts change with the
+stages: "multirotor; fixed wing in progress" once Manual runs on a board
+(FW3), "multirotor and fixed wing" after the first plane flight (FW6).
 
 ## Alternatives
 

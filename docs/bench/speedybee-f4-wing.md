@@ -2,9 +2,10 @@
 # Bench: SpeedyBee F4 Wing
 
 STM32F405. The board is in the owner's hands; there is no board file for
-it and the firmware has never run on it. It is a fixed-wing board, and
-fixed wing is a later vehicle class (ADR-0046), so nothing here is on the
-roadmap's first targets (DL296).
+it and the firmware has never run on it. It is a fixed-wing board; the
+plane class was started on 2026-12-01 (ADR-0052, Proposed): SW1 is
+its stage FW3, after the class plumbing (FW1) and the plane's Manual
+mode (FW2).
 
 ## Open
 
