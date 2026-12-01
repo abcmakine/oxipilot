@@ -169,8 +169,10 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
 
 - **One topic per file** (DL354, DL365). The topic decides, not the
   line count: when a file holds two topics they go into two files,
-  however short each one is, and a file that is one topic is not split
-  for its length. A split moves code only. A new topic goes into its own module, never into
+  however short each one is. About 800 lines is a warning, not a limit:
+  a file past it is looked at again for a second topic hiding inside,
+  and the PR says why it stays whole if it is one topic. A split moves
+  code only. A new topic goes into its own module, never into
   `core-autopilot/src/lib.rs` or `firmware/src/main.rs`: those two are thin
   roots (types, constants, `step`; statics, the loop interrupt, `main`).
   A new `Autopilot` method goes into the file of its topic, a new guard
