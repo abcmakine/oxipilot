@@ -16,6 +16,7 @@ that catch a missed step and the misses that no gate catches. Read
 | A new flight controller board | [Add a board](add-board.md) |
 | A new multirotor layout | [Add a frame type](add-frame.md) |
 | A command that takes many steps (calibrations) | [Add a core command that runs over many steps](multi-step-command.md) |
+| A learned monitor or a bounded learned term in the loop (planned, ADR-0054) | [Add a neural network](add-neural-network.md) |
 
 Three rules apply to every guide:
 
