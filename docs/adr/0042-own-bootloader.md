@@ -1374,7 +1374,7 @@ board by DTR and RTS.
 |---|---|---|
 | OB-E1 | the table, the `esp` module, the packer's ESP mode, `src/esp32/` and the build; OxiBoot boots `esp32-sih` from slot A | the coordinator sees the sih report on COM13 through OxiBoot |
 | OB-E2 | the UART front end of the write path and its host tool; the request word | the coordinator updates the firmware over COM13 without `espflash` |
-| OB-E3 | the gate: `oxiboot` builds the ESP32 family too (a proposal to the gate owner). **Absorbed by ADR-0049 G4 (2026-12-01, DL-new-g4):** feature `mcu-esp32`, target and toolchain from the table's `[[core]]`; 11776 of 61440 B | `gates.sh oxiboot` covers it |
+| OB-E3 | the gate: `oxiboot` builds the ESP32 family too (a proposal to the gate owner). **Absorbed by ADR-0049 G4 (2026-12-01, DL371):** feature `mcu-esp32`, target and toolchain from the table's `[[core]]`; 11776 of 61440 B | `gates.sh oxiboot` covers it |
 
 **Not yet confirmed (bench):** that the ROM leaves SPI0 able to serve
 the cache without ESP-IDF's extra flash setup; that `esp-hal`'s

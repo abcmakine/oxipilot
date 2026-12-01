@@ -116,7 +116,7 @@ called `Enumerate::next`, but the inlined off-by-default path still grew
 - The second board (`crazyflie-2-1`) builds the same step code at another
   link address (checked: identical counts and calls against the same
   baseline). The gate checks the default board; `HOTPATH_BOARDS` adds
-  others. **Note 2026-12-01 (ADR-0049 G3, DL-new-g3):** since ADR-0047 DM2
+  others. **Note 2026-12-01 (ADR-0049 G3, DL370):** since ADR-0047 DM2
   each image carries only its board's drivers, so the boards no longer
   share a step. The gate now checks every board file that builds against
   its own baseline, `tools/hotpath/baseline/<board>.txt` (`baseline.txt`
