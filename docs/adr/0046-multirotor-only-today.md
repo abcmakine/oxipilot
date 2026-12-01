@@ -3,7 +3,8 @@
 
 **Status:** Accepted (2026-11-26, the owner's decision through the
 coordinator; decision-log row DL295); amended 2026-12-01 (the plane
-class started, see "Amendment"). Narrows the reading of the project
+class started, see "Amendment") and 2026-12-02 (the layout of the
+later classes, ADR-0053). Narrows the reading of the project
 plan's "air, land and sea" and of ADR-0016; builds on DL71 (classes as
 build features). Touches the roadmap's Phase F.
 
@@ -68,6 +69,18 @@ first step (the class tag and the board-file field) is ADR-0052 FW1.
 Rover, VTOL and boat stay later classes. Rule 1's texts change with the
 stages: "multirotor; fixed wing in progress" once Manual runs on a board
 (FW3), "multirotor and fixed wing" after the first plane flight (FW6).
+
+## Amendment (2026-12-02): the later classes' layout (ADR-0053)
+
+ADR-0053 fixes where rover (boats as a rover frame), sub and VTOL go:
+their folder, feature, board name and bit, parameter prefix and stages
+(R1.., S1.., V1..). Rules 2 and 4 still apply to these classes, with
+one exception: only the skeleton files ADR-0053 lists may exist before
+a class's stage 1, namely `crates/core-autopilot/src/<class>/mod.rs`
+(a module comment, behind an off-by-default feature of the class's
+name) and the reserved bit in `crates/board/src/classes.rs` (outside
+`NAMES`, so boardlint still refuses the name). Helicopter and airship
+are candidates in ADR-0053 with no files.
 
 ## Alternatives
 
