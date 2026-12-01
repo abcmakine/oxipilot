@@ -2,7 +2,12 @@
 # ADR-0052: Fixed wing as the second vehicle class; the board and the vehicle described apart
 
 **Status:** Proposed (2026-12-01), by a worker session for the
-coordinator; decision-log row DL-new. A plan with no code change;
+coordinator; decision-log row DL-new-adr0052. The owner answered the
+open questions on 2026-12-01 (decision-log row DL-new-owner0052): the
+conventional airframe is the standard, an extensible airframe structure
+is required (section 3 item 2), and the other recommendations are
+accepted as starting points, not as final ("I accept your other
+recommendations as a starting point"); section 13 records each. A plan with no code change;
 stages FW1..FW9 below. Starts the class the owner opened on 2026-12-01
 ("today let's make a small start on board-vehicle and second-vehicle
 definitions, toward fixed-wing trials"). Amends ADR-0046 (section 9).
@@ -130,20 +135,48 @@ layer over the common ones.
    Rust names say `Plane`; parameters keep the `FW_` prefix the ground
    stations already show for fixed wings.
 
-2. **The airframe is data, as the frame is.** `core_vehicle::Airframe`
-   lists presets; each says which surface servo *k* is and its roll,
-   pitch and yaw effect, and that motor 1 pushes along the body x axis:
+2. **The airframe is a table chosen by data, and the conventional
+   airframe is the standard** (owner, 2026-12-01: "an extensible
+   structure is a requirement"). As multirotors come in frames, planes
+   come in layouts, so no layout is written as control code.
+   `core_vehicle::Airframe` is one `const` table entry per layout, read
+   by one generic code path:
 
-   | `FW_AIRFRAME` | Airframe | Servos |
+   - **actuators**: up to `MAX_SERVOS` surfaces and up to four motors.
+     Each surface has a type (aileron, elevator, rudder, elevon, V-tail,
+     flap, ...: a label for the ground station and the log, not a branch
+     in the code) and its roll, pitch and yaw effect per unit
+     deflection. Each motor has its thrust along body x and its yaw
+     effect, so a twin-motor plane yaws by differential thrust with no
+     new code;
+   - **inputs that are not control axes**: a surface may follow a
+     direct input instead (flaps from a flap channel, ADR-0048's code
+     406), with its own range;
+   - **the safe state**: per actuator, its disarmed and kill value
+     (item 6).
+
+   The control code produces roll, pitch and yaw demands and a throttle;
+   the allocation (item 4) turns them into actuator commands from the
+   table. **A new airframe is one table entry plus its tests** (signs:
+   a roll demand moves each surface the right way; a pure pitch demand
+   leaves roll at zero; saturation keeps roll first; the arming check
+   finds every actuator an output), and, if it needs a new surface type,
+   one label. The first entries:
+
+   | `FW_AIRFRAME` | Airframe | Actuators |
    |---|---|---|
-   | 0 | flying wing | 1 left elevon, 2 right elevon (rudder optional: 3) |
-   | 1 | conventional | 1 left aileron, 2 right aileron, 3 elevator, 4 rudder |
-   | 2 | V-tail | 1 left aileron, 2 right aileron, 3 left V-tail, 4 right V-tail |
+   | 0 (default) | conventional | motor 1; servos 1 left aileron, 2 right aileron, 3 elevator, 4 rudder |
+   | 1 | flying wing | motor 1; servos 1 left elevon, 2 right elevon |
+   | 2 | V-tail | motor 1; servos 1 left aileron, 2 right aileron, 3 left V-tail, 4 right V-tail |
 
-   A single-servo aileron, flaps, spoilers and a steering wheel come with
-   the first airframe that needs them. A custom surface list (one type
-   and three torques per surface) is not in this ADR, as ADR-0048
-   question 6 kept custom rotor geometry out.
+   Later entries need no design: a twin-motor conventional, a
+   conventional with flaps, a single-servo aileron, a flying wing with a
+   rudder. **The same table filled from parameters** (a type and three
+   effects per actuator) is the extension for a layout no entry covers:
+   a "custom" airframe read at boot into the same table, so the control
+   code and the allocation stay as they are. It is not in the first
+   stages (as ADR-0048 question 6 kept custom rotor geometry out) and
+   comes when a vehicle needs it.
 
 3. **Outputs.** ADR-0048's codes keep their meaning: 1..12 motor *k*,
    33..40 servo *k*, where the airframe says what servo *k* is, as the
@@ -152,12 +185,14 @@ layer over the common ones.
    surface of the airframe. A plane's motor output does not idle-spin:
    armed at zero throttle it is stopped (no `MOT_IDLE`, no airmode).
 
-4. **Mixing reuses the allocation.** The airframe gives an effectiveness
-   matrix (ADR-0019): surface columns for roll, pitch and yaw with a
-   signed range -1..1, the motor column on thrust along x with 0..1.
-   The pseudo-inverse is computed at boot as for a multirotor; for the
-   three presets it reduces to the familiar mixes (elevons: pitch plus or
-   minus roll). The saturation order for a plane is roll, then pitch,
+4. **Mixing reuses the allocation.** The airframe's table is turned
+   into an effectiveness matrix (ADR-0019) at boot: surface columns for
+   roll, pitch and yaw with a signed range -1..1, motor columns on
+   thrust along x (and yaw, for differential thrust) with 0..1. The
+   pseudo-inverse is computed at boot as for a multirotor, so a new
+   table entry is mixed with no new code; for the three first entries
+   it reduces to the familiar mixes (elevons: pitch plus or minus
+   roll). The saturation order for a plane is roll, then pitch,
    then yaw; thrust is decoupled.
 
 5. **Trim.** Three control-space trims, `FW_TRIM_ROLL`, `FW_TRIM_PITCH`,
@@ -254,8 +289,10 @@ wings are built.
    lift and drag linear in the angle of attack up to a stall angle and
    falling beyond it, control-surface moments proportional to deflection
    and dynamic pressure, damping, a propeller thrust that falls with
-   airspeed; one flying-wing and one conventional parameter set.
-   Deterministic and fast, it runs in the `scenarios` gate: hand launch,
+   airspeed. Its airframe is described by the same kind of table as the
+   core's (section 3 item 2), so a new layout is a new parameter set,
+   not new plant code; the conventional plane is the first set, the
+   flying wing the second. Deterministic and fast, it runs in the `scenarios` gate: hand launch,
    level flight, bank and pitch steps, RC loss circle, battery descent.
 2. **JSBSim** (FW7): an aircraft file of our own,
    `sim/jsbsim/aircraft/oxiwing/`, written from published rules of
@@ -293,9 +330,9 @@ benched by the coordinator before the merge (DL303).
 | Stage | Area and files | Gates | Bench |
 |---|---|---|---|
 | **FW1** class plumbing | Boards: `crates/board` (`[board] classes`, absent = multirotor), `tools/boardlint` (names, repeats, outputs per class); Firmware: `tools/fw-build.sh` (class features), `crates/firmware/Cargo.toml` features, the boot check; Core: `crates/params` (`group!` class tag), the multirotor groups tagged, `tools/paramgen` (class column) | `boards`, `firmware`, `core`, `docs` | GEPRC and Cube: boot unchanged, same parameters, `hotpath` and `size` equal |
-| **FW2** plane vehicle and Manual (host only) | Core: `core-vehicle` (`Vehicle::Plane`, `Airframe`, effectiveness), `core-autopilot/src/plane/` (Manual, safe state, output check), the multirotor code behind its feature, `FRAME_CLASS`, `FW_AIRFRAME`, `FW_TRIM_*`, `MAV_TYPE` by class; size measurement (section 8) | `core`, `quick`, then `firmware` | none (host); multirotor boards' `hotpath` unchanged |
-| **FW3** SpeedyBee F4 Wing board file | Boards: `boards/speedybee-f4-wing.toml` from the maker's documents and the board (DL290), `classes = ["plane"]`, `[params]` when BD2 is merged (flying wing, output functions); `docs/bench/speedybee-f4-wing.md` | `boards`, `firmware`, `docs` | SpeedyBee: SW1, SW2 (boot, USB, loop line, sensors), outputs in Manual with servos and no propeller: each surface moves the right way |
-| **FW4** plane plant in SITL | Simulation: `sim/physics`, `sim/vehicles`, `sim/runner` (`--vehicle plane`), `scenarios/` (glide in Manual) | `quick`, `scenarios` | none |
+| **FW2** plane vehicle, airframe table and Manual (host only) | Core: `core-vehicle` (`Vehicle::Plane`; the `Airframe` table format and its generic path to the effectiveness matrix; the entries conventional (default), flying wing and V-tail, each with the sign, saturation and output-check tests of section 3 item 2), `core-autopilot/src/plane/` (Manual, safe state, output check), the multirotor code behind its feature, `FRAME_CLASS`, `FW_AIRFRAME`, `FW_TRIM_*`, `MAV_TYPE` by class; size measurement (section 8) | `core`, `quick`, then `firmware` | none (host); multirotor boards' `hotpath` unchanged |
+| **FW3** SpeedyBee F4 Wing board file | Boards: `boards/speedybee-f4-wing.toml` from the maker's documents and the board (DL290), `classes = ["plane"]`, `[params]` when BD2 is merged (output functions; `FW_AIRFRAME` stays at the conventional default unless the maker's documents show the board is sold for one layout; the owner's plane, if another layout, is a parameter, not a board-file line); `docs/bench/speedybee-f4-wing.md` | `boards`, `firmware`, `docs` | SpeedyBee: SW1, SW2 (boot, USB, loop line, sensors), outputs in Manual with servos and no propeller: each surface moves the right way |
+| **FW4** plane plant in SITL | Simulation: `sim/physics`, `sim/vehicles`, `sim/runner` (`--vehicle plane`), the plant's airframe table with the conventional set first and the flying wing second, `scenarios/` (glide in Manual) | `quick`, `scenarios` | none |
 | **FW5** Stabilize and the plane's failsafes | Core: `core-autopilot/src/plane/` (attitude and rate control, turn coordination, RC loss circle, battery descent, kill), the `FW_*` groups; scenarios on the FW4 plant | `core`, `quick`, `scenarios` | none (host) |
 | **FW6** SpeedyBee in Stabilize | Firmware only if the bench needs it; bench page | `firmware` | SpeedyBee, no propeller: surfaces counter a tilt, failsafe on RC off; then the first hand-launched flight (owner) |
 | **FW7** JSBSim plane | Simulation: `sim/jsbsim/aircraft/oxiwing/`, `oxi_jsbsim.py` plane mode, the gate's plane profile (a proposal to the coordinator, `tools/ci` is theirs) | `quick`, `jsbsim` | none |
@@ -312,7 +349,9 @@ geofence) is its own ADR after FW8.
 - A board says which classes it is for; a build carries only those.
   Multirotor boards are untouched in behaviour, size and step code.
 - The vehicle stays parameters: one airframe parameter and three trims
-  added for a plane, beside the output parameters that exist; the board
+  added for a plane, the airframe a table entry chosen by it, so a new
+  layout (twin motor, flaps, more surfaces) is one entry and its tests,
+  not control code; beside the output parameters that exist; the board
   maker's file can ship a ready plane through `[params]`.
 - The plane reuses the allocation, the output functions, the mounting,
   the estimator and the supervision; its own code is its modes, its
@@ -331,53 +370,62 @@ geofence) is its own ADR after FW8.
   expressed by `[params]` (ADR-0051).
 - **One build per class** (ArduPilot's way): rejected in ADR-0016 and
   DL71; it multiplies what is tested and flashed.
-- **A custom surface list as parameters** (type and three torques per
-  surface): flexible, but asks the user for what presets know; it can
-  be added as a "custom" airframe later.
+- **Each airframe as its own mixing code** (a `match` per layout
+  writing the surfaces): the obvious start for three layouts, but every
+  new layout would be new control code and new review of the step; the
+  owner asked for an extensible structure. A table read by one path
+  makes a layout data.
+- **A custom surface list as parameters from the start** (type and three
+  effects per actuator): the most general, but asks every user for what
+  the table entries already know; it stays the later extension, filling
+  the same table at boot.
 - **A plane-only mixer outside the allocation**: simpler for three
   presets, but a second mixer to test, and VTOL later needs rotors and
   surfaces in one matrix.
 - **Airspeed sensor required** (the reference's plane default): most
   hobby wings have none, and the owner's board ships without one.
 
-## 13. Open questions for the owner
+## 13. Open questions for the owner: answered
 
-Each with the recommended answer.
+The owner answered on 2026-12-01 (decision-log row DL-new-owner0052):
+"just as a drone can have different features, a plane can too; we can
+take a classic conventional type as the standard, but an extensible
+structure is a requirement. I accept your other recommendations as a
+starting point." Question 3 is decided as below; the other answers are
+the recommendations, accepted **as starting points, not as final**: a
+stage may revisit one with a reason, in its decision-log row.
 
 1. **The class parameter: `FRAME_CLASS` (0 multirotor, 1 plane) existing
    only in a build with more than one class, beside `FRAME_TYPE` and
-   `FW_AIRFRAME`?** Recommended: yes. It keeps ADR-0016's rule (no
+   `FW_AIRFRAME`?** Starting point: yes. It keeps ADR-0016's rule (no
    parameter with one valid value) and the names users of other ground
    stations recognise.
 2. **The SpeedyBee F4 Wing's classes: `["plane"]` only, or
-   `["plane", "multirotor"]`?** Recommended: plane only. Its outputs and
-   power board are for a wing; one class keeps the image small and needs
-   no class parameter. A second class is one line once FW2 has measured
-   the size.
-3. **Which airframe is yours (flying wing, conventional, V-tail)?**
-   Recommended: the board's default airframe and the first SITL plant
-   follow it; if the trial plane is a flying wing (the usual SpeedyBee
-   wing build), `FW_AIRFRAME` 0 is the board default and FW4 starts with
-   the flying wing.
-4. **The vehicle as parameters, no vehicle file?** Recommended: yes
+   `["plane", "multirotor"]`?** Starting point: plane only. Its outputs
+   and power board are for a wing; one class keeps the image small and
+   needs no class parameter. A second class is one line once FW2 has
+   measured the size.
+3. **Which airframe is the standard?** Decided: the conventional
+   airframe (ailerons, elevator, rudder, one motor) is the default
+   `FW_AIRFRAME` and the first SITL plant (FW4); the structure is
+   extensible, a new layout being one table entry and its tests (section
+   3 item 2, built in FW2). The SpeedyBee keeps the conventional default
+   unless its maker's documents say otherwise (FW3).
+4. **The vehicle as parameters, no vehicle file?** Starting point: yes
    (section 2); presets for a whole airframe can live in OxiDeck as
    parameter lists.
-5. **The kill switch on a plane: motor only, surfaces keep stabilizing,
-   or every output to its disarmed value?** Recommended: motor only. A
-   plane with dead surfaces falls; one that keeps its wings level glides
-   down where the pilot can see it.
+5. **The kill switch on a plane: motor only, surfaces keep stabilizing?**
+   Starting point: motor only. A plane with dead surfaces falls; one
+   that keeps its wings level glides down where the pilot can see it.
 6. **RC loss without navigation: a level circle at trim throttle for a
-   time, then a gliding circle down?** Recommended: yes, `FW_FS_LOIT_T`
-   default 30 s. Cutting the motor at once loses height near the pilot
-   for nothing; flying on with no plan takes the plane away.
-7. **No airspeed sensor in the first stages?** Recommended: yes (section
-   5); the sensor is FW9, optional.
+   time, then a gliding circle down?** Starting point: yes,
+   `FW_FS_LOIT_T` default 30 s.
+7. **No airspeed sensor in the first stages?** Starting point: yes
+   (section 5); the sensor is FW9, optional.
 8. **SITL: our own plant first, JSBSim with our own aircraft file
-   second?** Recommended: yes (section 7); no LGPL aircraft file copied
-   into the repository.
-9. **The Cube Orange as a plane board too (`["multirotor", "plane"]`)?**
-   Recommended: later, after the SpeedyBee has flown; its H743 has the
-   room, but it adds a second bench to every plane stage.
+   second?** Starting point: yes (section 7); no LGPL aircraft file
+   copied into the repository.
+9. **The Cube Orange as a plane board too?** Starting point: later,
+   after the SpeedyBee has flown.
 10. **Hand launch first, automatic launch detection later and off by
-    default?** Recommended: yes; the pilot's throttle is the simplest and
-    safest first take-off.
+    default?** Starting point: yes.
