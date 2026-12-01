@@ -59,6 +59,27 @@ use std::path::{Path, PathBuf};
 use oxi_board::board::BoardDef;
 use oxi_board::placement::{self, Slot};
 
+/// The vehicle classes (DL71, ADR-0052 section 2): the build carries at
+/// least one `class-*` feature and every class the board file lists.
+fn check_classes(def: Option<&oxi_board::board::BoardDef>) {
+    let built =
+        |n: &str| env::var_os(format!("CARGO_FEATURE_CLASS_{}", n.to_uppercase())).is_some();
+    let names = oxi_board::classes::NAMES;
+    assert!(
+        names.iter().any(|(n, _)| built(n)),
+        "no vehicle class feature: build with class-multirotor (tools/fw-build.sh passes the board's classes)"
+    );
+    if let Some(d) = def {
+        let mask = d.board.class_mask();
+        for (n, b) in names {
+            assert!(
+                mask & b == 0 || built(n),
+                "OXI_BOARD lists the class {n}, but this build has no feature class-{n}"
+            );
+        }
+    }
+}
+
 fn main() {
     let dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
@@ -101,6 +122,7 @@ fn main() {
     if traffic {
         println!("cargo::rustc-cfg=oxi_traffic");
     }
+    check_classes(def.as_ref());
 
     // ADR-0042 OB3: on a chip with a `[boot_layout]` the firmware links in
     // slot A (after the image header under OxiBoot, at the slot's start

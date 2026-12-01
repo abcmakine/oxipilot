@@ -4,7 +4,7 @@
 
 oxi_params::group! {
     /// Hover thrust.
-    pub struct HoverParams in "Hover thrust" {
+    pub struct HoverParams in "Hover thrust", class MULTIROTOR {
         /// Hover thrust each arm starts from: the motor command that holds the vehicle in a hover (PX4
         /// MPC_THR_HOVER and its default; PX4's Crazyflie airframe sets 0.7). Learned in flight by
         /// PX4's hover thrust estimator within this value +-0.2 and written by the autopilot at disarm

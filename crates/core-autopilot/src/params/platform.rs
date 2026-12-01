@@ -74,7 +74,7 @@ oxi_params::group! {
     pub struct OutputParams in "Frame and outputs" {
         /// Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5
         /// octo +
-        pub frame_type: i32 = 0 as "FRAME_TYPE", range 0..=5, flags [DISARMED_ONLY];
+        pub frame_type: i32 = 0 as "FRAME_TYPE", range 0..=5, flags [DISARMED_ONLY, MULTIROTOR];
         /// Output OUT1 function from the next boot: -1 board default, 0 none, 1..12 motor at that
         /// position of the frame (quad X: 1 front right, 2 rear left, 3 front left, 4 rear right)
         pub out1_func: i32 = -1 as "OUT1_FUNC", range -1..=12, flags [DISARMED_ONLY];

@@ -37,7 +37,20 @@ that the one firmware binary reads at boot. Background:
      takes the firmware's place from slot A instead, ADR-0042 OB3; the
      firmware is then built for it, step 7) and
      `loop_hz` (a loop rate other than 1 kHz: 500 or 1000, the rates the
-     firmware runs; any other is a boot fault and a boardlint warning);
+     firmware runs; any other is a boot fault and a boardlint warning),
+     and `classes` (the vehicle classes the board is for, DL71 and
+     ADR-0052: `["multirotor"]`, `["plane"]` or both, the first being the
+     board's default class; absent means multirotor only).
+     `tools/fw-build.sh` builds the firmware with one `class-<name>`
+     feature per class, a class without a feature yet stops the build
+     with exit status 3 (the plane's comes with ADR-0052 FW2), and the
+     image carries the list only when it is not multirotor alone, so a
+     multirotor board's image keeps its bytes. boardlint refuses an
+     unknown or repeated name and an empty list; it does not check the
+     output count against the classes (owner, DL385: limiting by
+     outputs can block experimental work). A board that carries several
+     classes switches between them by parameter, a board built with one
+     needs a new build for another;
    - `[led.<name>]` (`pin`, `active_low`) for further LEDs;
    - `[bus.spiN]` (`sck`, `miso`, `mosi`) and `[bus.i2cN]` (`scl`, `sda`,
      and `external = true` for a bus that leaves the board: a GNSS
@@ -234,5 +247,7 @@ check and no log noise.
 | A sensor or UART driver that has not run on a board yet (no `verified = true` in `crates/drivers/manifest.toml`) | `boardlint` (warning); run it on the desk, then mark it in the manifest |
 | Rotation, motor order, crystal frequency | only the desk (a wrong crystal: USB does not enumerate) |
 | Firmware built for another `app_offset`, a `loop_hz` the firmware does not run | boot fault, arming refused |
+| `classes`: an unknown or repeated name, an empty list | `boardlint` |
+| A firmware built without a class the board file lists | the firmware build (`build.rs`); at boot, an image asking for a class the firmware lacks: boot fault "board image needs <class>", arming refused |
 | `[boot]`: an unknown `rom_entry`, a pin not in the MCU table, a button without its level, an interim without the shipped bootloader's offset | `boardlint` |
 | `[boot_layout]` of the MCU table: overlap, a hole, a parameter sector inside a slot, slot B too small for a swap | `boardlint` (for every board on the chip) |

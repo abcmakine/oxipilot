@@ -78,7 +78,7 @@ runs and cannot take one from `OXI_BOARD`:
 
 ```
 OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
-    --no-default-features --features mcu-stm32h743 --target-dir target/stm32h743-cube-orange
+    --no-default-features --features mcu-stm32h743,class-multirotor --target-dir target/stm32h743-cube-orange
 ```
 
 `tools/fw-build.sh cube-orange` runs exactly that, and the `size` gate
@@ -233,7 +233,7 @@ the normal patterns (all follow `boot_fault`).
 `Config::platform_fault` when the firmware CRC does not match its stamp
 (an unstamped development build is not a fault), the board setup did not
 finish (`boot_fault`: no board image, an image this build does not fit
-(`board image app_offset mismatch`, `board image loop_hz unsupported`), IMU missing or not answering; no
+(`board image app_offset mismatch`, `board image needs <class>`, `board image loop_hz unsupported`), IMU missing or not answering; no
 crystal in the image, `BOOT_NO_HSE`, is only a warning), or the parameter store did not give
 the last saved table (`params::store_fault`: corrupt store, failed save).
 The core refuses every arm with `PlatformFault` for the whole run, and

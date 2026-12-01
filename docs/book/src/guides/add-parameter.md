@@ -31,6 +31,16 @@ Background: [Parameters and storage](../subsystems/parameters.md).
    `table!` of `crates/core-autopilot/src/params.rs` (a group of another
    crate also needs `oxi-params` in that crate's dependencies).
 
+   **The vehicle class** (DL71, ADR-0052). A group that only one vehicle
+   class reads says so in its header, `pub struct RateParams in "Rate
+   controller", class MULTIROTOR { .. }`, and every field carries the tag;
+   a group without `class` is common to every class. In a common group a
+   single field that belongs to one class carries it in its own flags
+   (`FRAME_TYPE`: `flags [DISARMED_ONLY, MULTIROTOR]`). The parameter page
+   shows the class in its own column. Today the tag only labels; from
+   ADR-0052 FW2 a build without the class leaves its groups out of the
+   table.
+
 2. **Name and shape.** At most 16 characters of `A-Z 0-9 _` (the MAVLink
    limit, `ParamId`), upper case with the group first (`ACRO_EXPO`,
    `RC_KILL_CH`). The field's name follows the code style: the unit in its
@@ -111,6 +121,7 @@ Background: [Parameters and storage](../subsystems/parameters.md).
 | Name too long or not `A-Z a-z 0-9 _`, default outside its range, empty range | build (a `const` check in `group!`) |
 | Two parameters with one name, in a group or across the table | build (a `const` check in `table!`) |
 | A number without a range, a `bool` with one, a type other than `f32`/`i32`/`bool` | build (`group!`) |
+| A group `class` that is not a vehicle class flag | build (a `const` check in `group!`) |
 | Reference page not regenerated | `docs` (`paramgen --check`) |
 | Table too large for the store | `size` (firmware build fails on the assertion) |
 | Log header too large | `test` (`crates/log`) |

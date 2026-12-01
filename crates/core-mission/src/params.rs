@@ -4,7 +4,7 @@
 
 oxi_params::group! {
     /// Return.
-    pub struct ReturnParams in "Return" {
+    pub struct ReturnParams in "Return", class MULTIROTOR {
         /// Return: height above home (PX4 RTL_RETURN_ALT)
         pub return_alt_m: f32 = 60.0 as "RTL_RETURN_ALT", range 2.0..=120.0, unit "m";
         /// Return: loiter over home before landing
@@ -16,7 +16,7 @@ oxi_params::group! {
 
 oxi_params::group! {
     /// Take-off and landing.
-    pub struct LandingParams in "Take-off and landing" {
+    pub struct LandingParams in "Take-off and landing", class MULTIROTOR {
         /// Take-off height: a take-off command (MAVLink NAV_TAKEOFF) that gives no height (NaN) climbs
         /// to this height above the ground reference; one that gives a height climbs to that, below the
         /// fence ceiling (PX4 MIS_TAKEOFF_ALT)

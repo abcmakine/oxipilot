@@ -310,6 +310,20 @@ the field a board runs 1 kHz as before. Any other rate is the boot fault
 created, the check comes first) instead of a silent 1 kHz, and boardlint
 warns about it. What the rate changes in the firmware: [Timing](../architecture/timing.md#loop-rate-from-the-board-image).
 
+## Vehicle classes (`classes`)
+
+`[board] classes` lists the vehicle classes the board is for (DL71,
+ADR-0052): `multirotor`, `plane`; the first is the board's default
+class, and without the field the board is multirotor only. The firmware
+is built with one `class-<name>` feature per listed class
+(`tools/fw-build.sh`; only `class-multirotor` exists until ADR-0052 FW2),
+and its build script refuses a build that lacks one. The image carries
+the list in `TAG_CLASSES` only when it is not multirotor alone, so the
+images of today's boards keep their bytes. At boot, after the
+application offset and before the loop rate, the firmware compares the
+image's classes with the ones it was built with; a class it lacks is the
+boot fault `board image needs <class>` and arming is refused.
+
 ## Task placement (`[placement]`)
 
 Which task runs on which core and executor (ADR-0031). A **build-time**
@@ -469,6 +483,7 @@ it:
 | 6 | `TAG_OSD` | bus index, chip select, chip (0 MAX7456), `u16` highest SPI clock in kHz ([above](#analog-osd-osd)) |
 | 7 | `TAG_LOG_DEST` | one per log destination: kind (`LOG_DEST` number), highest `LOG_MODE`, flags (bit 0 the default), `u32` address, `u32` size (0 unless a memory region) ([above](#log-destinations-log)); a second record of the same kind is rejected |
 | 8 | `TAG_MOTOR_LAYOUT` | flags (bit 0: the rotors turn the other way), then the frame position of each motor output in image order (0: not given); only with `[out.motor] positions` or `spin` |
+| 9 | `TAG_CLASSES` | class bit mask (bit 0 multirotor, bit 1 plane), then the default class's bit; only when `[board] classes` is not multirotor alone ([above](#vehicle-classes-classes)) |
 
 A board that uses none of them gives the same bytes as before (the GEPRC
 and `example-f405` images were byte-identical to those built before the

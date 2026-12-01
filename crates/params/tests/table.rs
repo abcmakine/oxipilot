@@ -362,3 +362,28 @@ fn the_saved_image_loads_into_a_composed_table() {
     }
     assert_eq!(p.board, Params::DEFAULT.board);
 }
+
+oxi_params::group! {
+    /// A group only planes read (ADR-0052).
+    pub struct PlaneOnly in "Plane only", class PLANE {
+        /// Trim airspeed.
+        pub trim: f32 = 15.0 as "FW_AIRSPD_TRIM", range 5.0..=40.0, unit "m/s";
+        /// Airframe.
+        pub airframe: i32 = 0 as "FW_AIRFRAME", range 0..=2, flags [REBOOT_REQUIRED];
+    }
+}
+
+#[test]
+fn a_group_class_tags_every_field_and_keeps_their_own_flags() {
+    assert_eq!(PlaneOnly::CLASS, Flags::PLANE);
+    for d in PlaneOnly::DEFS {
+        assert_eq!(d.flags.class(), Flags::PLANE);
+        assert_eq!(d.flags.class_name(), "plane");
+    }
+    assert!(PlaneOnly::DEFS[1].flags.contains(Flags::REBOOT_REQUIRED));
+    // A group without a class is common; a field may still carry one.
+    assert_eq!(Platform::CLASS, Flags::NONE);
+    assert_eq!(Platform::DEFS[0].flags.class_name(), "common");
+    assert_eq!(Platform::DEFS[2].flags.class_name(), "multirotor");
+    assert_eq!(Flags::MULTIROTOR.with(Flags::PLANE).class_name(), "several");
+}

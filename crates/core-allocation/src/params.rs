@@ -4,7 +4,7 @@
 
 oxi_params::group! {
     /// Allocation.
-    pub struct AllocationParams in "Allocation" {
+    pub struct AllocationParams in "Allocation", class MULTIROTOR {
         /// How the collective thrust makes room for the torques when the motors saturate (PX4
         /// MC_AIRMODE): 0 thrust is only lowered, roll/pitch gives way at low thrust (PX4's default);
         /// 1 thrust moves up or down for roll/pitch, yaw never raises it; 2 thrust moves for yaw too
