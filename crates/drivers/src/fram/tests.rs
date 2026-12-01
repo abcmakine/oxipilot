@@ -273,7 +273,7 @@ fn boot(chip: SimChip) -> (Format, Option<f32>, SimChip) {
     let s = SlotStore::open(f, 32 * 1024, [&mut a, &mut b]).unwrap();
     let sel = store::select(&s, store::F15G_LAYOUT);
     let mut t = ParamSet::new(&DEFS);
-    let alt = match t.load(sel.records[0].bytes(s.read(sel.slot))) {
+    let alt = match t.load(sel.records[0].bytes(s.read(sel.slot).unwrap_or(&[]))) {
         Ok(_) => match t.get(0) {
             Some(ParamValue::F32(v)) => Some(v),
             _ => None,

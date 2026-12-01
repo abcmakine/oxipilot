@@ -143,10 +143,22 @@ fn sector_bytes(origin: usize, length: usize) -> &'static [u8] {
 }
 
 impl Flash for F4 {
-    fn read(&self, slot: usize) -> &[u8] {
-        self.slots
-            .get(slot)
-            .map_or(&[], |s| sector_bytes(s.origin, s.length))
+    /// x32 parallelism: one word per program (`program_bytes` 4 in the
+    /// MCU table).
+    fn unit(&self) -> usize {
+        4
+    }
+
+    fn slot_len(&self, slot: usize) -> usize {
+        self.slots.get(slot).map_or(0, |s| s.length)
+    }
+
+    fn read(&self, slot: usize) -> Option<&[u8]> {
+        Some(
+            self.slots
+                .get(slot)
+                .map_or(&[], |s| sector_bytes(s.origin, s.length)),
+        )
     }
 
     fn erase(&mut self, slot: usize) -> Result<(), store::FlashError> {
@@ -162,8 +174,17 @@ impl Flash for F4 {
         .map_err(|()| store::FlashError::Erase)
     }
 
-    fn program(&mut self, slot: usize, offset: usize, word: u32) -> Result<(), store::FlashError> {
+    fn program(
+        &mut self,
+        slot: usize,
+        offset: usize,
+        data: &[u8],
+    ) -> Result<(), store::FlashError> {
         let s = self.slots.get(slot).ok_or(store::FlashError::Program)?;
+        let &[b0, b1, b2, b3] = data else {
+            return Err(store::FlashError::Program);
+        };
+        let word = u32::from_le_bytes([b0, b1, b2, b3]);
         if !offset.is_multiple_of(4) || offset + 4 > s.length {
             return Err(store::FlashError::Program);
         }

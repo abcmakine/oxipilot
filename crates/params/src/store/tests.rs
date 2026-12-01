@@ -64,12 +64,26 @@ enum Tear {
 
 const TEARS: [Tear; 5] = [Tear::Before, Tear::After, Tear::A, Tear::B, Tear::C];
 
-/// Flash of two sectors that obeys NOR rules (programming only clears
-/// bits, a word is programmed only when erased) and loses power at one
-/// chosen operation.
+/// Format 2's trailer words this file writes by hand (offsets from the
+/// trailer's start; the store reads them, it no longer writes them).
+const T_LEN: usize = 0;
+const T_REC: usize = 4;
+const T_SEQ: usize = 36;
+const T_VERSION: usize = 40;
+const T_MAGIC: usize = 44;
+
+/// A medium of two slots that obeys NOR rules (programming only clears
+/// bits, a unit is programmed only when erased), programs `unit` bytes at
+/// a time and loses power at one chosen operation. With `ecc`, a unit
+/// whose program or erase was cut does not read (as the H7's flash word
+/// with a double ECC error): the whole slot then reads `None`.
 #[derive(Clone)]
 struct Fake {
     slots: [Vec<u8>; 2],
+    unit: usize,
+    ecc: bool,
+    /// Units that do not read (per slot, per unit).
+    torn: [Vec<bool>; 2],
     /// Operations done so far.
     ops: usize,
     /// Cut at this operation, torn this way.
@@ -86,8 +100,16 @@ impl Fake {
     }
 
     fn sectors(a: usize, b: usize) -> Self {
+        Self::medium(4, false, a, b)
+    }
+
+    /// A medium of program unit `unit`, with or without ECC.
+    fn medium(unit: usize, ecc: bool, a: usize, b: usize) -> Self {
         Self {
             slots: [vec![0xFF; a], vec![0xFF; b]],
+            unit,
+            ecc,
+            torn: [vec![false; a / unit], vec![false; b / unit]],
             ops: 0,
             cut: None,
             dead: false,
@@ -98,11 +120,11 @@ impl Fake {
 
     /// The same flash after a power cycle: whatever is in the cells stays.
     fn reboot(&self) -> Self {
-        Self {
-            slots: self.slots.clone(),
-            erases: self.erases,
-            ..Self::blank()
-        }
+        let mut f = Self::medium(self.unit, self.ecc, 0, 0);
+        f.slots = self.slots.clone();
+        f.torn = self.torn.clone();
+        f.erases = self.erases;
+        f
     }
 
     fn cut_at(mut self, op: usize, tear: Tear) -> Self {
@@ -115,6 +137,61 @@ impl Fake {
         self.rng ^= self.rng >> 17;
         self.rng ^= self.rng << 5;
         self.rng.to_le_bytes()[0]
+    }
+
+    /// The bytes of `slot` as they are, readable or not.
+    fn bytes(&self, slot: usize) -> &[u8] {
+        self.slots.get(slot).map_or(&[], Vec::as_slice)
+    }
+
+    /// Programs `data` at `offset` as one operation, whatever the unit
+    /// (older firmware programs words).
+    fn prog(&mut self, slot: usize, offset: usize, data: &[u8]) -> Result<(), FlashError> {
+        let tear = self.step().map_err(|()| FlashError::Program)?;
+        let n = data.len();
+        let cell = &mut self.slots[slot][offset..offset + n];
+        assert!(
+            cell.iter().all(|&b| b == 0xFF),
+            "programmed a unit that was not erased (slot {slot}, offset {offset})"
+        );
+        // Bits of `data` not yet programmed when the power went: A the
+        // first half programmed, B every other bit, C the second half.
+        for (i, (c, &d)) in cell.iter_mut().zip(data).enumerate() {
+            let pending = match tear {
+                None | Some(Tear::After) => 0,
+                Some(Tear::Before) => 0xFF,
+                Some(Tear::A) => {
+                    if i < n / 2 {
+                        0
+                    } else {
+                        0xFF
+                    }
+                }
+                Some(Tear::B) => 0xAA,
+                Some(Tear::C) => {
+                    if i < n / 2 {
+                        0xFF
+                    } else {
+                        0
+                    }
+                }
+            };
+            *c &= d | pending;
+        }
+        if self.ecc && matches!(tear, Some(Tear::A | Tear::B | Tear::C)) {
+            for u in offset / self.unit..(offset + n).div_ceil(self.unit) {
+                self.torn[slot][u] = true;
+            }
+        }
+        match tear {
+            None => Ok(()),
+            Some(_) => Err(FlashError::Program),
+        }
+    }
+
+    /// Programs one 32-bit word, as older firmware does.
+    fn prog_word(&mut self, slot: usize, offset: usize, w: u32) -> Result<(), FlashError> {
+        self.prog(slot, offset, &w.to_le_bytes())
     }
 
     /// `Some(tear)` when this operation is the one cut.
@@ -135,14 +212,30 @@ impl Fake {
 }
 
 impl Flash for Fake {
-    fn read(&self, slot: usize) -> &[u8] {
-        self.slots.get(slot).map_or(&[], Vec::as_slice)
+    fn unit(&self) -> usize {
+        self.unit
+    }
+
+    fn slot_len(&self, slot: usize) -> usize {
+        self.bytes(slot).len()
+    }
+
+    fn read(&self, slot: usize) -> Option<&[u8]> {
+        let torn = self.torn.get(slot).is_some_and(|t| t.contains(&true));
+        (!torn).then(|| self.bytes(slot))
     }
 
     fn erase(&mut self, slot: usize) -> Result<(), FlashError> {
         let tear = self.step().map_err(|()| FlashError::Erase)?;
         self.erases[slot] += 1;
         let n = self.slots[slot].len();
+        let units = self.torn[slot].len();
+        match tear {
+            None | Some(Tear::After) => self.torn[slot].fill(false),
+            Some(Tear::Before) => {}
+            Some(Tear::A) => self.torn[slot][..units / 2].fill(false),
+            Some(Tear::B | Tear::C) => self.torn[slot].fill(self.ecc),
+        }
         match tear {
             None | Some(Tear::After) => self.slots[slot].fill(0xFF),
             Some(Tear::Before) => {}
@@ -165,27 +258,10 @@ impl Flash for Fake {
         }
     }
 
-    fn program(&mut self, slot: usize, offset: usize, word: u32) -> Result<(), FlashError> {
-        let tear = self.step().map_err(|()| FlashError::Program)?;
-        let cell = &mut self.slots[slot][offset..offset + 4];
-        let old = u32::from_le_bytes([cell[0], cell[1], cell[2], cell[3]]);
-        assert_eq!(
-            old, ERASED,
-            "programmed a word that was not erased (slot {slot}, offset {offset})"
-        );
-        // Bits of `word` not yet programmed when the power went.
-        let pending = match tear {
-            None | Some(Tear::After) => 0,
-            Some(Tear::Before) => ERASED,
-            Some(Tear::A) => 0xFFFF_0000,
-            Some(Tear::B) => 0xAAAA_AAAA,
-            Some(Tear::C) => 0x0000_FFFF,
-        };
-        cell.copy_from_slice(&(old & (word | pending)).to_le_bytes());
-        match tear {
-            None => Ok(()),
-            Some(_) => Err(FlashError::Program),
-        }
+    fn program(&mut self, slot: usize, offset: usize, data: &[u8]) -> Result<(), FlashError> {
+        assert_eq!(data.len(), self.unit, "one unit at a time");
+        assert_eq!(offset % self.unit, 0, "a unit's place");
+        self.prog(slot, offset, data)
     }
 }
 
@@ -242,7 +318,7 @@ fn tables(p: &[u8]) -> Tables {
 /// The records the boot would load.
 fn loaded(f: &Fake) -> (Selection, Tables) {
     let sel = select(f, LEGACY);
-    (sel, tables_in(f.read(sel.slot), &sel.records))
+    (sel, tables_in(f.bytes(sel.slot), &sel.records))
 }
 
 fn sv(f: &mut Fake, p: &[u8]) -> Result<Selection, SaveError> {
@@ -264,7 +340,7 @@ fn old_firmware_save(f: &mut Fake, p: &[u8]) -> Result<(), FlashError> {
     for (i, w) in p.chunks_exact(4).enumerate() {
         let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
         if w != ERASED {
-            f.program(0, 4 * i, w)?;
+            f.prog_word(0, 4 * i, w)?;
         }
     }
     Ok(())
@@ -444,7 +520,7 @@ fn every_cut_at_the_firmware_capacity() {
             let mut f = start.reboot().cut_at(op, tear);
             let _ = save(&mut f, F15G_LAYOUT, &new_b, F15G_LAYOUT, true);
             let sel = select(&f, F15G_LAYOUT);
-            let got = &f.read(sel.slot)[..BOARD_CAP];
+            let got = &f.bytes(sel.slot)[..BOARD_CAP];
             assert_eq!(sel.format, Format::Slot, "cut at {op} ({tear:?})");
             assert!(
                 got == &old_b[..] || got == &new_b[..],
@@ -499,16 +575,20 @@ fn the_first_save_after_an_old_store_keeps_it_as_the_fallback() {
     let mut f = legacy_flash(&old);
     let sel = sv(&mut f, &payload(42.0, 2)).unwrap();
     assert_eq!((sel.slot, sel.seq), (1, 1));
-    assert_eq!(f.erases, [0, 1], "the old store is not erased");
+    assert_eq!(
+        f.erases,
+        [0, 0],
+        "the old store is not erased, slot 1 was blank"
+    );
     assert!(
         !sel.other_incomplete,
         "an old store is not an incomplete save"
     );
     assert!(!sel.after_downgrade, "the old store is older than the slot");
-    assert_eq!(&f.read(0)[..CAP], &old[..]);
+    assert_eq!(&f.bytes(0)[..CAP], &old[..]);
     // The next save goes to slot 0 and replaces the old store.
     let sel = sv(&mut f, &payload(43.0, 2)).unwrap();
-    assert_eq!((sel.slot, sel.seq, f.erases), (0, 2, [1, 1]));
+    assert_eq!((sel.slot, sel.seq, f.erases), (0, 2, [1, 0]));
 }
 
 #[test]
@@ -521,18 +601,22 @@ fn saves_alternate_between_the_slots() {
         assert_eq!(sel.slot, usize::from(k % 2 == 0));
         assert_eq!(loaded(&f).1, tables(&p));
     }
-    assert_eq!(f.erases, [3, 3], "wear is shared");
+    assert_eq!(
+        f.erases,
+        [2, 2],
+        "wear is shared (a blank slot is not erased)"
+    );
 }
 
-/// Writes a version-2 slot by hand: `payload` with `layout`, sequence
+/// Writes a format-2 slot by hand, as the firmware before ADR-0050 did: `payload` with `layout`, sequence
 /// `seq`, the given slot-0 fingerprint.
 fn write_slot(f: &mut Fake, slot: usize, p: &[u8], layout: Layout, seq: u32, fp: u32) {
     f.erase(slot).unwrap();
-    let t = f.read(slot).len() - TRAILER_LEN;
+    let t = f.bytes(slot).len() - TRAILER_LEN;
     for (i, w) in p.chunks_exact(4).enumerate() {
         let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
         if w != ERASED {
-            f.program(slot, 4 * i, w).unwrap();
+            f.prog_word(slot, 4 * i, w).unwrap();
         }
     }
     let d = [
@@ -542,26 +626,27 @@ fn write_slot(f: &mut Fake, slot: usize, p: &[u8], layout: Layout, seq: u32, fp:
         layout[1].offset,
         layout[1].room,
         fp,
-        TRAILER_WORD,
+        48,
     ];
     for (i, &w) in d.iter().enumerate() {
-        f.program(slot, t + 4 * i, w).unwrap();
+        f.prog_word(slot, t + 4 * i, w).unwrap();
     }
-    f.program(slot, t + T_CRC, trailer_crc(p, &d, seq)).unwrap();
-    f.program(slot, t + T_OPEN, OPEN_MARK).unwrap();
-    f.program(slot, t + T_SEQ, seq).unwrap();
-    f.program(slot, t + T_VERSION, FORMAT_VERSION).unwrap();
-    f.program(slot, t + T_MAGIC, SLOT_MAGIC).unwrap();
+    f.prog_word(slot, t + T_CRC, trailer_crc(p, &d, seq, FORMAT_V2))
+        .unwrap();
+    f.prog_word(slot, t + T_OPEN, OPEN_MARK).unwrap();
+    f.prog_word(slot, t + T_SEQ, seq).unwrap();
+    f.prog_word(slot, t + T_VERSION, FORMAT_V2).unwrap();
+    f.prog_word(slot, t + T_MAGIC, SLOT_MAGIC).unwrap();
 }
 
 /// Writes only the fixed tail of a slot of another format version.
 fn write_foreign(f: &mut Fake, slot: usize, version: u32, seq: u32) {
     f.erase(slot).unwrap();
-    let t = f.read(slot).len() - TRAILER_LEN;
+    let t = f.bytes(slot).len() - TRAILER_LEN;
     f.slots[slot][..64].fill(0x3C); // its records, unreadable to us
-    f.program(slot, t + T_SEQ, seq).unwrap();
-    f.program(slot, t + T_VERSION, version).unwrap();
-    f.program(slot, t + T_MAGIC, SLOT_MAGIC).unwrap();
+    f.prog_word(slot, t + T_SEQ, seq).unwrap();
+    f.prog_word(slot, t + T_VERSION, version).unwrap();
+    f.prog_word(slot, t + T_MAGIC, SLOT_MAGIC).unwrap();
 }
 
 #[test]
@@ -633,7 +718,7 @@ fn a_trailer_length_or_record_beyond_the_slot_is_not_valid() {
         }
         d[at / 4] = value;
         let n = (d[0] as usize).min(t);
-        let crc = trailer_crc(&f.slots[0][..n], &d, 1);
+        let crc = trailer_crc(&f.slots[0][..n], &d, 1, FORMAT_V2);
         f.slots[0][t + at..t + at + 4].copy_from_slice(&value.to_le_bytes());
         f.slots[0][t + T_CRC..t + T_CRC + 4].copy_from_slice(&crc.to_le_bytes());
         assert_ne!(
@@ -680,7 +765,7 @@ fn a_shorter_payload_is_valid_and_the_rest_reads_erased() {
     let sel = save(&mut f, LEGACY, &p[..SECOND], layout, true).unwrap();
     assert_eq!(sel.format, Format::Slot);
     assert!(
-        f.read(0)[SECOND..SECTOR - TRAILER_LEN]
+        f.bytes(0)[SECOND..SECTOR - TRAILER_LEN]
             .iter()
             .all(|&b| b == 0xFF)
     );
@@ -695,8 +780,8 @@ fn erased_words_are_not_programmed() {
     sv(&mut f, &p).unwrap();
     assert_eq!(
         f.ops,
-        1 + 1 + words + 7 + 4,
-        "erase, open mark, the record's words, seven trailer words, CRC, sequence, version, magic"
+        1 + words + 7 + 4,
+        "open mark, the record's words, seven trailer words, CRC, sequence, version, magic (a blank slot is not erased)"
     );
 }
 
@@ -704,13 +789,19 @@ fn erased_words_are_not_programmed() {
 struct Stuck(Fake);
 
 impl Flash for Stuck {
-    fn read(&self, slot: usize) -> &[u8] {
-        self.0.read(slot)
+    fn unit(&self) -> usize {
+        self.0.unit
+    }
+    fn slot_len(&self, slot: usize) -> usize {
+        self.0.slot_len(slot)
+    }
+    fn read(&self, slot: usize) -> Option<&[u8]> {
+        Flash::read(&self.0, slot)
     }
     fn erase(&mut self, slot: usize) -> Result<(), FlashError> {
         self.0.erase(slot)
     }
-    fn program(&mut self, _: usize, _: usize, _: u32) -> Result<(), FlashError> {
+    fn program(&mut self, _: usize, _: usize, _: &[u8]) -> Result<(), FlashError> {
         Ok(())
     }
 }
@@ -732,6 +823,8 @@ fn a_save_that_does_not_read_back_fails_and_keeps_the_old_table() {
 fn flash_errors_are_reported_and_keep_the_old_table() {
     let old = payload(15.0, 0);
     let mut f = Fake::blank();
+    // Two saves: the next one's target holds a table and is erased first.
+    sv(&mut f, &old).unwrap();
     sv(&mut f, &old).unwrap();
     let mut e = f.reboot().cut_at(0, Tear::Before);
     assert_eq!(sv(&mut e, &payload(2.5, 1)), Err(SaveError::Erase));
@@ -773,7 +866,7 @@ fn a_store_written_with_one_capacity_is_read_by_a_build_with_another() {
         // fallback, readable with its own layout.
         let sel = save(&mut f, LEGACY, &b, then, true).unwrap();
         assert_eq!((sel.slot, sel.seq, sel.records), (1, 2, then), "{what}");
-        assert_eq!(f.erases, [1, 1], "{what}: nothing else erased");
+        assert_eq!(f.erases, [0, 0], "{what}: both slots were blank");
         assert_eq!(loaded(&f).1, tables_in(&b, &then), "{what}");
         f.slots[1][0] ^= 0x01; // the newest slot broken: the fallback
         assert_eq!(loaded(&f).1, tables_in(&a, &first), "{what}: fallback");
@@ -788,7 +881,7 @@ fn the_trailer_is_found_at_the_end_of_any_slot_length() {
     let b = payload(16.0, 1);
     let sel = sv(&mut f, &b).unwrap();
     assert_eq!(sel.slot, 1);
-    assert_eq!(&f.read(1)[2 * SECTOR - 4..], &SLOT_MAGIC.to_le_bytes());
+    assert_eq!(&f.bytes(1)[2 * SECTOR - 4..], &SLOT_MAGIC.to_le_bytes());
     assert_eq!(loaded(&f).1, tables(&b));
 }
 
@@ -797,11 +890,11 @@ fn a_newer_format_is_reported_and_kept_unless_the_save_is_deliberate() {
     let ours = payload(15.0, 0);
     let mut f = Fake::blank();
     sv(&mut f, &ours).unwrap(); // slot 0, seq 1
-    write_foreign(&mut f, 1, 3, 10);
+    write_foreign(&mut f, 1, 4, 10);
     let sel = select(&f, LEGACY);
     assert_eq!(
         (sel.format, sel.slot, sel.newer_format),
-        (Format::Slot, 0, Some(3))
+        (Format::Slot, 0, Some(4))
     );
     assert!(!sel.other_incomplete, "a newer format is not a cut save");
     assert_eq!(loaded(&f).1, tables(&ours));
@@ -828,8 +921,8 @@ fn an_older_foreign_slot_is_not_reported() {
     assert_eq!((sel.slot, sel.seq, sel.newer_format), (1, 2, None));
     // Both slots foreign: only a deliberate save, into slot 0.
     let mut g = Fake::blank();
-    write_foreign(&mut g, 0, 3, 5);
-    write_foreign(&mut g, 1, 3, 6);
+    write_foreign(&mut g, 0, 4, 5);
+    write_foreign(&mut g, 1, 4, 6);
     assert_eq!(
         save(&mut g, LEGACY, &payload(3.0, 1), LAYOUT, false),
         Err(SaveError::NewerFormat)
@@ -1158,7 +1251,7 @@ fn a_garbage_carry_buffer_is_refused_and_erases_nothing() {
 fn a_carry_keeps_whether_the_operator_asked() {
     let mut f = Fake::blank();
     sv(&mut f, &payload(15.0, 0)).unwrap();
-    write_foreign(&mut f, 1, 3, 9);
+    write_foreign(&mut f, 1, 4, 9);
     let p = payload(42.0, 2);
     let mut c: Carry<CAP> = Carry::new();
     c.put([&p[..SECOND], &p[SECOND..]], LAYOUT, false).unwrap();
@@ -1199,4 +1292,330 @@ fn a_carry_refuses_a_record_longer_than_its_room() {
         Err(SaveError::TooLong)
     );
     assert!(!c.pending());
+}
+
+// --- ADR-0050 PS1: the program unit, format 3, the background erase ----
+
+/// The media of the plan: a 4-byte unit (F405 flash, FRAM), the H7's
+/// 32-byte flash word with ECC, and the two crossed, so the format does
+/// not lean on either property alone.
+const MEDIA: [(usize, bool); 4] = [(4, false), (4, true), (32, false), (32, true)];
+/// Room for the test payload and a 96-byte trailer.
+const BIG: usize = 512;
+
+fn on(unit: usize, ecc: bool) -> Fake {
+    Fake::medium(unit, ecc, BIG, BIG)
+}
+
+/// The words of a slot's last bytes (`from_end`: 4 is the last word).
+fn tail_word(f: &Fake, slot: usize, from_end: usize) -> u32 {
+    word_from_end(f.bytes(slot), from_end).unwrap()
+}
+
+#[test]
+fn the_trailer_grows_with_the_unit_and_keeps_48_bytes_for_a_word() {
+    assert_eq!(trailer_len(4), Some(TRAILER_LEN));
+    assert_eq!(trailer_len(8), Some(56));
+    assert_eq!(trailer_len(16), Some(64));
+    assert_eq!(trailer_len(32), Some(96));
+    for bad in [0, 1, 2, 3, 12, 64, 256] {
+        assert_eq!(trailer_len(bad), None, "unit {bad}");
+    }
+}
+
+#[test]
+fn a_medium_with_an_unsupported_unit_refuses_the_save_untouched() {
+    for unit in [2, 64] {
+        let mut f = Fake::medium(unit, false, BIG, BIG);
+        assert_eq!(sv(&mut f, &payload(3.0, 1)), Err(SaveError::TooLong));
+        assert_eq!(f.ops, 0, "unit {unit}: nothing erased or written");
+    }
+}
+
+#[test]
+fn every_save_writes_format_3_with_its_marks_where_the_unit_puts_them() {
+    for (unit, ecc) in MEDIA {
+        let what = std::format!("unit {unit}, ecc {ecc}");
+        let mut f = on(unit, ecc);
+        sv(&mut f, &payload(3.0, 1)).unwrap();
+        let tlen = trailer_len(unit).unwrap();
+        assert_eq!(tail_word(&f, 0, 4), SLOT_MAGIC, "{what}");
+        assert_eq!(tail_word(&f, 0, 8), FORMAT_VERSION, "{what}");
+        assert_eq!(tail_word(&f, 0, 12), 1, "{what}: sequence");
+        assert_eq!(tail_word(&f, 0, 20) as usize, tlen, "{what}");
+        assert_eq!(tail_word(&f, 0, tlen), OPEN_MARK, "{what}");
+        // The rest of the open mark's unit and of the body's rounding is
+        // left erased.
+        let b = f.bytes(0);
+        let open_unit = &b[BIG - tlen + 4..BIG - tlen + unit];
+        let padding = &b[BIG - tlen + unit..BIG - 44];
+        assert!(
+            open_unit.iter().chain(padding).all(|&x| x == 0xFF),
+            "{what}"
+        );
+        assert_eq!(select(&f, LEGACY).format, Format::Slot, "{what}");
+    }
+}
+
+#[test]
+fn a_save_programs_whole_units_and_the_commit_last() {
+    for (unit, ecc) in MEDIA {
+        let mut f = on(unit, ecc);
+        let p = payload(3.0, 1);
+        let units = p
+            .chunks(unit)
+            .filter(|c| c.iter().any(|&b| b != 0xFF))
+            .count();
+        sv(&mut f, &p).unwrap();
+        // Open mark, payload units, body units, then the words before the
+        // commit when they have units of their own, the commit.
+        let tail_units = (trailer_len(unit).unwrap() - unit) / unit;
+        assert_eq!(f.ops, 1 + units + tail_units, "unit {unit}");
+        // The slot is not current until the last operation completes.
+        let total = f.ops;
+        let mut g = on(unit, ecc).cut_at(total - 1, Tear::Before);
+        assert!(sv(&mut g, &p).is_err());
+        assert_eq!(select(&g.reboot(), LEGACY).format, Format::Nothing);
+    }
+}
+
+/// Starting states of a medium: blank, one save, both slots written.
+fn starts(unit: usize, ecc: bool) -> Vec<(&'static str, Fake, Option<Vec<u8>>)> {
+    let blank = on(unit, ecc);
+    let mut one = on(unit, ecc);
+    let a = payload(15.0, 0);
+    sv(&mut one, &a).unwrap();
+    let mut two = one.reboot();
+    let b = payload(16.0, 1);
+    sv(&mut two, &b).unwrap();
+    vec![
+        ("blank", blank, None),
+        ("one save", one, Some(a)),
+        ("two saves", two, Some(b)),
+    ]
+}
+
+#[test]
+fn a_cut_save_on_every_medium_gives_the_old_table_or_the_new() {
+    let new = payload(42.0, 2);
+    for (unit, ecc) in MEDIA {
+        for (label, start, old) in starts(unit, ecc) {
+            let old = old.as_deref().map(tables);
+            let total = ops_of_save(&start, &new);
+            for op in 0..total {
+                for tear in TEARS {
+                    let what =
+                        std::format!("unit {unit}, ecc {ecc}, {label}, cut at {op} ({tear:?})");
+                    let mut f = start.reboot().cut_at(op, tear);
+                    assert!(sv(&mut f, &new).is_err(), "{what}");
+                    let boot = f.reboot();
+                    assert_old_or_new(&boot, old.as_ref(), &tables(&new), &what);
+                    let mut g = boot.reboot();
+                    let after = payload(7.0, 0);
+                    sv(&mut g, &after).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+                    assert_eq!(loaded(&g).1, tables(&after), "{what}: the save after");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_torn_flash_word_reads_as_an_invalid_slot_never_a_fault() {
+    let old = payload(15.0, 0);
+    let mut f = on(32, true);
+    sv(&mut f, &old).unwrap();
+    // The commit unit of the next save torn: slot 1 does not read at all.
+    let total = ops_of_save(&f, &payload(2.5, 1));
+    let mut g = f.reboot().cut_at(total - 1, Tear::B);
+    assert!(sv(&mut g, &payload(2.5, 1)).is_err());
+    let boot = g.reboot();
+    assert_eq!(Flash::read(&boot, 1), None, "the torn word does not read");
+    let sel = select(&boot, LEGACY);
+    assert_eq!((sel.format, sel.slot, sel.seq), (Format::Slot, 0, 1));
+    assert!(
+        sel.other_incomplete,
+        "reported as a save that did not complete"
+    );
+    assert_eq!(loaded(&boot).1, tables(&old));
+    // The next save erases the torn slot and becomes current.
+    let mut h = boot.reboot();
+    let sel = sv(&mut h, &payload(3.5, 1)).unwrap();
+    assert_eq!((sel.slot, sel.seq), (1, 2));
+    // A torn slot 0 with nothing else: no table, no fault, a save works.
+    let mut k = on(32, true).cut_at(1, Tear::C);
+    assert!(sv(&mut k, &old).is_err());
+    let boot = k.reboot();
+    assert_eq!(select(&boot, LEGACY).format, Format::Nothing);
+    // Nothing valid: the save takes slot 0 again, erasing the torn word.
+    assert_eq!(sv(&mut boot.reboot(), &old).map(|s| s.slot), Ok(0));
+}
+
+#[test]
+fn a_format_2_table_loads_and_the_next_save_writes_format_3_beside_it() {
+    // A store of the firmware before ADR-0050 (the GEPRC's flash, the
+    // Cube's FRAM): format 2 in slot 0.
+    let old = payload(15.0, 0);
+    let mut f = Fake::blank();
+    write_slot(&mut f, 0, &old, LAYOUT, 7, 0);
+    let sel = select(&f, LEGACY);
+    assert_eq!((sel.format, sel.slot, sel.seq), (Format::Slot, 0, 7));
+    assert_eq!(loaded(&f).1, tables(&old));
+    // The next save goes to the other slot, format 3, numbered past it;
+    // the format-2 slot stays as the fallback.
+    let new = payload(42.0, 2);
+    let sel = sv(&mut f, &new).unwrap();
+    assert_eq!((sel.slot, sel.seq), (1, 8));
+    assert_eq!(tail_word(&f, 1, 8), FORMAT_VERSION);
+    assert_eq!(tail_word(&f, 0, 8), FORMAT_V2);
+    f.slots[1][0] ^= 0x01;
+    assert_eq!(
+        loaded(&f).1,
+        tables(&old),
+        "format 2 still read as the fallback"
+    );
+    f.slots[1][0] ^= 0x01;
+    // The save after that replaces the format-2 slot.
+    let sel = sv(&mut f, &payload(43.0, 2)).unwrap();
+    assert_eq!((sel.slot, sel.seq), (0, 9));
+    assert_eq!(tail_word(&f, 0, 8), FORMAT_VERSION);
+}
+
+#[test]
+fn a_cut_first_save_after_a_format_2_store_keeps_it() {
+    let old = payload(15.0, 0);
+    let mut start = Fake::blank();
+    write_slot(&mut start, 0, &old, LAYOUT, 3, 0);
+    sweep(&start, Some(&old), "format 2 in slot 0");
+    let mut both = Fake::blank();
+    write_slot(&mut both, 0, &payload(14.0, 0), LAYOUT, 2, 0);
+    write_slot(&mut both, 1, &old, LAYOUT, 3, 0);
+    sweep(&both, Some(&old), "format 2 in both slots");
+}
+
+#[test]
+fn a_damaged_format_3_trailer_or_payload_is_not_valid() {
+    for (unit, ecc) in [(4, false), (32, false)] {
+        let p = payload(3.0, 1);
+        let tlen = trailer_len(unit).unwrap();
+        for from_end in [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44] {
+            let mut f = on(unit, ecc);
+            sv(&mut f, &p).unwrap();
+            f.slots[0][BIG - from_end] ^= 0x01;
+            assert_ne!(
+                select(&f, LEGACY).format,
+                Format::Slot,
+                "unit {unit}: bit flipped at -{from_end}"
+            );
+        }
+        let mut f = on(unit, ecc);
+        sv(&mut f, &p).unwrap();
+        f.slots[0][SECOND + 3] ^= 0x80;
+        assert_eq!(
+            select(&f, LEGACY).format,
+            Format::Nothing,
+            "unit {unit}: payload"
+        );
+        assert!(tlen >= TRAILER_LEN);
+    }
+}
+
+#[test]
+fn a_format_3_trailer_length_no_unit_gives_is_not_valid() {
+    let mut f = on(4, false);
+    let p = payload(3.0, 1);
+    sv(&mut f, &p).unwrap();
+    // The same CRC rule over a trailer length no supported unit gives.
+    let at = |from_end: usize| BIG - from_end;
+    let mut d = [0u32; 7];
+    for (k, x) in d.iter_mut().enumerate() {
+        *x = tail_word(&f, 0, 44 - 4 * k);
+    }
+    for tlen in [44u32, 52, 60, 100] {
+        let mut g = f.reboot();
+        d[6] = tlen;
+        let crc = trailer_crc(&g.slots[0][..d[0] as usize], &d, 1, FORMAT_VERSION);
+        g.slots[0][at(20)..at(16)].copy_from_slice(&tlen.to_le_bytes());
+        g.slots[0][at(16)..at(12)].copy_from_slice(&crc.to_le_bytes());
+        assert_ne!(select(&g, LEGACY).format, Format::Slot, "length {tlen}");
+    }
+}
+
+#[test]
+fn a_cut_save_is_found_by_its_open_mark_on_every_unit() {
+    for (unit, _) in MEDIA {
+        let mut f = on(unit, false).cut_at(1, Tear::After);
+        let _ = sv(&mut f, &payload(3.0, 1));
+        assert!(cut_save(f.bytes(0)), "unit {unit}");
+        assert!(!cut_save(&[0xFF; BIG]), "erased is not a cut save");
+        assert!(!cut_save(&[0x5A; BIG]), "leftovers are not a cut save");
+    }
+}
+
+#[test]
+fn the_background_erase_clears_the_spare_slot_so_a_save_only_programs() {
+    for (unit, ecc) in MEDIA {
+        let what = std::format!("unit {unit}, ecc {ecc}");
+        let mut f = on(unit, ecc);
+        sv(&mut f, &payload(15.0, 0)).unwrap();
+        sv(&mut f, &payload(16.0, 0)).unwrap(); // slot 1 current, slot 0 older
+        assert_eq!(erase_spare(&mut f, LEGACY), Ok(Some(0)), "{what}");
+        assert_eq!(
+            erase_spare(&mut f, LEGACY),
+            Ok(None),
+            "{what}: already erased"
+        );
+        assert_eq!(loaded(&f).1, tables(&payload(16.0, 0)), "{what}");
+        let erases = f.erases;
+        let sel = sv(&mut f, &payload(17.0, 0)).unwrap();
+        assert_eq!(
+            (sel.slot, f.erases),
+            (0, erases),
+            "{what}: no erase in the save"
+        );
+    }
+}
+
+#[test]
+fn a_cut_background_erase_keeps_the_table_and_the_save_still_works() {
+    for (unit, ecc) in MEDIA {
+        let mut start = on(unit, ecc);
+        sv(&mut start, &payload(15.0, 0)).unwrap();
+        sv(&mut start, &payload(16.0, 0)).unwrap();
+        let cur = tables(&payload(16.0, 0));
+        for tear in TEARS {
+            let what = std::format!("unit {unit}, ecc {ecc}, {tear:?}");
+            let mut f = start.reboot().cut_at(0, tear);
+            let _ = erase_spare(&mut f, LEGACY);
+            let boot = f.reboot();
+            assert_eq!(loaded(&boot).1, cur, "{what}");
+            let mut g = boot.reboot();
+            let new = payload(17.0, 0);
+            sv(&mut g, &new).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+            assert_eq!(loaded(&g).1, tables(&new), "{what}");
+        }
+    }
+}
+
+#[test]
+fn the_background_erase_leaves_what_only_the_operator_may_replace() {
+    // Another program's data in the spare slot.
+    let mut f = Fake::blank();
+    sv(&mut f, &payload(15.0, 0)).unwrap();
+    f.slots[1].fill(0x5A);
+    assert_eq!(erase_spare(&mut f, LEGACY), Ok(None));
+    // A newer format.
+    let mut g = Fake::blank();
+    sv(&mut g, &payload(15.0, 0)).unwrap();
+    write_foreign(&mut g, 1, 4, 10);
+    assert_eq!(erase_spare(&mut g, LEGACY), Ok(None));
+    // An old single-slot store, and a store with nothing valid.
+    let mut h = legacy_flash(&payload(15.0, 0));
+    assert_eq!(erase_spare(&mut h, LEGACY), Ok(None));
+    let mut k = Fake::blank();
+    k.slots[0].fill(0x5A);
+    assert_eq!(erase_spare(&mut k, LEGACY), Ok(None));
+    assert_eq!(f.erases, [0, 0]);
+    assert_eq!(g.erases, [0, 1], "only write_foreign's own erase");
+    assert_eq!((h.erases, k.erases), ([0, 0], [0, 0]));
 }
