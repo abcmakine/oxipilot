@@ -89,7 +89,7 @@ all: `bash tools/ci/gates.sh <tier>`.
 | What comes next, in phases and steps | `docs/roadmap.md` |
 | How the system works today (developer book, English) | `docs/book/` (mdBook); its introduction's "Start here" lists five pages |
 | The system at a glance | `docs/book/src/diagrams/*.svg` |
-| Why a decision was made this way | `docs/adr/` (0001..0048; index with one line each: book `contributing/decisions.md`) |
+| Why a decision was made this way | `docs/adr/` (0001..0049; index with one line each: book `contributing/decisions.md`) |
 | What was decided during the work, by whom, where it is written | `docs/decision-log.md` (a row for every decision taken in a session) |
 | Gaps against PX4, ArduPilot, Betaflight, INAV (review of 2026-11-21) | `docs/reference-comparison-2026-11-21.md` |
 | The project's licence (BSD-3-Clause) and the dependency policy | `docs/licensing.md` |
