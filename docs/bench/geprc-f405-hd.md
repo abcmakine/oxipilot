@@ -17,6 +17,10 @@ storage, USB replug, watchdog, ESC identification, yaw oscillation,
 battery, GNSS, compass and its calibration) is the book's
 [On the board](../book/src/contributing/testing.md#on-the-board).
 
+**Firmware on the board (2026-12-01):** the parameter store branch of
+ADR-0050 (PS1, `3fef43d`), which saved its table in format 3 (GP25). Do
+not load `main` before PS1 merges.
+
 ## Open
 
 | Id | Check | Precondition | Source |
@@ -32,12 +36,15 @@ battery, GNSS, compass and its calibration) is the book's
 | GP11 | **GNSS** (book testing step 11) and **compass** with its calibration (steps 12, 13); the GEPRC has no compass of its own: the compass is the GNSS module's (`[sensor.mag0]`, probed from the `mag-small` set), so `MAG_ROT` is set to the module's mounting in the vehicle (ADR-0045; it does not depend on `BRD_ROT`, GP1b). | GNSS module; outdoors | roadmap D1 to D3 |
 | GP12 | **Hover thrust save** survives a restart. | after a flight | roadmap B5 |
 | GP13 | **OSD** draws over the camera. | camera, battery | roadmap E21 |
+| GP26 | **Second flight after the flight-1 fixes** (GP24): take-off detected, cell count held in the air, rate integrator not winding up on the ground; then the 13.5 Hz roll oscillation tuned out from the logs (`RATE_RP_*`, `GYRO_LPF_HZ`; roadmap C4, C8) before a hover is tried (C2). | the fixes merged and loaded; battery, propellers on, owner's word | GP24 |
 | GP14 | **Flight configuration** (`BENCH_PROFILE` 0, calibrations saved). Last before Phase C. | owner's word | roadmap A11 |
 
 ## Done
 
 | Id | Check | Seen |
 |---|---|---|
+| GP24 | **First real flight.** Settings written and saved before it: Stabilize on every mode-switch position (`RC_MODE1`..`RC_MODE6` = 2), `LAUNCH_CTL` 0, `AIRMODE` 1, `RATE_RP_P/I/D` 0.08/0.25/0.001, `RATE_Y_P` 0.15, `GYRO_LPF_HZ` 40, `FS_HOLD_T` 1, `CRASH_AIR` 1, `CRASH_GND` 2; `THR_HOVER` 0.3 and `DISARM_IDLE_T` 60 left as they were. Two short flights (on-board logs 35 and 37, about 4 to 5 s airborne each). Right: motor order and directions, axis signs, a level lift-off, low gyro noise, balanced motors, 0 overruns; the kill switch (channel 8) stopped a climb at 17.6 s of log 37. Wrong: a 13.5 Hz roll oscillation growing from lift-off in both flights (tuning); with `AIRMODE` 1 the oscillation raised the collective thrust and the quad climbed at 5.6 m/s with the throttle stick at the bottom. Code defects found, being fixed: take-off not detected (flight 35 disarmed by the no-take-off guard after 10 s); battery cells counted again as 8S in the air on voltage spikes (a false critical level, arming refused until a power cycle); the rate integrator winding up on the ground. Next: GP26 | 2026-12-01 |
+| GP25 | Parameter store PS1 (ADR-0050), branch firmware `3fef43d`, USB only: a format-2 table saved by `main` loaded with the new code; the next save wrote format 3; two saves with a changed value reloaded correctly. The board stays on this firmware until PS1 merges | 2026-12-01 |
 | GP23 | `main` 9023d64 (after PR 134 to 137), USB only, no battery, loaded through OxiBoot (`dfu-util -a firmware`, exit 74 as expected): `Oxipilot 0.1.0 (9023d642) geprc-f405-hd` (the version report of DL360), `firmware crc ok; L1 slot A`, params from flash, loop worst 450 us, 0 overruns, 0 IMU errors, `step max us baro 419 plain 455`, `baro dps310` err 0, DShot frames out on 4 outputs (ESCs unpowered); `prearm: no RC` (receiver unpowered) | 2026-12-01 |
 | GP22 | Arm switch band (`RC_ARM_LO`/`RC_ARM_HI`, c2621c3), USB only: written once with dfu-util and twice from OxiDeck's new Firmware page (PR 58, PR 59: load, flash, link back); 139 then 142 parameters, `RC_KILL_CH` 8, `RC_ARM_CH` 5 and the outputs kept; also booted on the Cube Orange. The band itself with the transmitter is not yet seen | 2026-11-29 |
 | GP19 | Crash guards (DL355): the owner ran (a) to (d) on the bench, propellers off, and reported them working; the events were not read back here | 2026-11-29 (owner) |
