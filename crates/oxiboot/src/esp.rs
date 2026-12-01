@@ -412,7 +412,7 @@ mod tests {
     /// A real packed image against the chip this build is for, as OxiBoot
     /// reads it on the board (slot A erased after it):
     /// `OXIBOOT_ESP_IMAGE=../../target/esp32/sih.img cargo test
-    /// --no-default-features --features xtensa-esp32 -- --ignored --nocapture`.
+    /// --no-default-features --features mcu-esp32 -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs a packed image (OXIBOOT_ESP_IMAGE)"]
     fn a_real_packed_image_passes_this_chips_check() {

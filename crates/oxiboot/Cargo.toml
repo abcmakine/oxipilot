@@ -38,13 +38,14 @@ mcu-stm32f405 = ["embassy-stm32/stm32f405rg"]
 # leaves out so its bytes do not move.
 mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "oxi-board/held-word"]
 # The ESP32 family (ADR-0042 "ESP32 family"): second-stage bootloader on
-# the classic ESP32, no crate beyond the library's. `xtensa-<table>`, not
-# `mcu-<table>`: it builds with the Espressif toolchain (`cargo +esp esp32`,
-# see .cargo/config.toml), not in the `oxiboot` gate's Arm loop (OB-E3).
-xtensa-esp32 = []
+# the classic ESP32, no crate beyond the library's. It builds with the
+# Espressif toolchain that the table's `[[core]] toolchain` names
+# (`cargo +esp esp32`, see .cargo/config.toml); the `oxiboot` gate takes it
+# like any other table, or reports it skipped (ADR-0049, OB-E3).
+mcu-esp32 = []
 # ES7 bench diagnostic on the ESP32: on the PLL, prints the clock and SPI
 # registers and sweeps the flash dummy cycles. Never released.
-esp32-diag = ["xtensa-esp32"]
+esp32-diag = ["mcu-esp32"]
 # Size measurement only (ADR-0042 OB2, "the image reader's size is
 # measured"): the board-image reader is replaced by "no image", so the
 # binary's size difference is the reader's cost. Never released.

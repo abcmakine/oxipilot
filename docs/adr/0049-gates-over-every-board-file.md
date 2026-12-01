@@ -4,7 +4,8 @@
 **Status:** Proposed (2026-12-01), by a worker session for the
 coordinator; decision-log row DL367. An audit with no code change: the
 findings and a staged plan. `tools/ci` is the coordinator's; the owner
-decides. Records the owner's remark of 2026-12-01 that a gate named
+decides. Stages G1..G4 implemented by a worker session on 2026-12-01
+(DL-new-g1..g4, "Implementation notes" below); G5 and G6 open. Records the owner's remark of 2026-12-01 that a gate named
 `h7` among the gates is absurd, and the request to find and remove every
 case like it.
 
@@ -94,3 +95,36 @@ one ESP32 OxiBoot build where the toolchain is installed.
 - `size` is stricter for the F405 (slot A, 576 KB), which is the real limit.
 - Every board's step is guarded, not only the GEPRC's; a new board brings a baseline file.
 - More disk under `crates/firmware/target/` (one directory per board).
+
+## Implementation notes (G1..G4, 2026-12-01)
+
+Measured in one worktree; commits on the branch of the worker session.
+
+- **G1** (DL-new-g1): `tools/fw-build.sh <board>` and `sizecheck`
+  (section headers read from the ELF itself, no `llvm-size`). Numbers
+  identical to the old gates at 4d99ce1: GEPRC flash 343776 B, RAM
+  103588 B; Cube Orange 387512 / 655360 B, RAM 115060 / 524288 B.
+  `cube-flash.sh --pack-only` builds through `fw-build.sh` (the build was
+  the one the `h7` gate had left, not rebuilt).
+- **G2** (DL-new-g2): `size` over every board, `h7` gone, 16 gates.
+  **The F405 against slot A** (576 KB less the 512-byte header, 588288 B):
+  GEPRC 343784 B, **244504 B free (41.6 %)**; example-f405 339756 B
+  (248532 free); crazyflie-2-1 340276 / 638976 B (its app offset). RAM
+  103588 / 131072 B. The 8 B over G1 are the build stamp's `-dirty`.
+  `cube-orange-plus` reported "no firmware feature".
+- **G3** (DL-new-g3): one baseline per board. `baseline.txt` moved
+  unchanged to `baseline/geprc-f405-hd.txt` and matches the
+  `fw-build.sh` build exactly (175 functions, 42790 instructions). New:
+  crazyflie-2-1 183 / 43186, cube-orange 179 / 43053, example-f405 175 /
+  42802. `HOTPATH_WRITE="<board> ..."` rewrites only the boards named.
+- **G4** (DL-new-g4): `TARGET` left the script. `[[core]]` takes an
+  optional `toolchain`; `mcu/esp32.toml` has a core with
+  `xtensa-esp32-none-elf` and `toolchain = "esp"`. The OxiBoot feature is
+  `mcu-esp32`. OxiBoot F405 30160 / 32768 B and H743 33132 / 131072 B,
+  sha256-identical before and after; ESP32 11776 / 61440 B (built where
+  `esp` is installed, else "skipped"). `nostd` passes for both targets.
+  `-Zbuild-std` goes after the cargo subcommand: `cargo clippy` re-runs
+  `cargo check` and drops `-Z` flags given before it.
+- Found on the way (for G6): two board builds print `oxi-drivers`
+  warnings (an unused import and an unused macro) that no gate sees, as
+  F14 predicted.

@@ -29,8 +29,6 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-TARGET="thumbv7em-none-eabihf"
-
 # The accepted third-party licences (docs/licensing.md §3: MIT, Apache-2.0,
 # BSD-2/3, Unicode, Zlib, ISC), as SPDX identifiers. This is the only list:
 # a licence expression passes when it holds with these alone.
@@ -119,6 +117,59 @@ core_source_dirs() {
     done
 }
 
+# What a gate needs of an MCU table's cores (ADR-0049): every `[[core]]`
+# as "target toolchain" lines ("-" when the pinned toolchain builds it).
+core_targets() {
+    awk 'function out() { if (t != "") print t, (tc == "" ? "-" : tc); t = ""; tc = "" }
+        /^\[\[core\]\]/ { out(); c = 1; next }
+        /^\[/ { out(); c = 0; next }
+        c && $1 == "target" { t = $3; gsub(/"/, "", t) }
+        c && $1 == "toolchain" { tc = $3; gsub(/"/, "", tc) }
+        END { out() }' "$1"
+}
+
+# The cargo arguments that pick a core's toolchain and, for a target the
+# toolchain carries no prebuilt core library for, build it from source.
+# Prints nothing and returns 1 when the toolchain is not installed. A
+# named toolchain's own tool directories (the Xtensa linker of `esp`)
+# are put on PATH by toolchain_path.
+toolchain_args() {
+    local target="$1" tc="$2" sysroot
+    if [[ "$tc" == - ]]; then
+        sysroot="$(rustc --print sysroot)"
+    else
+        rustup toolchain list | grep -q "^$tc\b" || return 1
+        sysroot="$(rustc "+$tc" --print sysroot)" || return 1
+        printf '%s\n' "+$tc"
+    fi
+    sysroot="$(cygpath -u "$sysroot" 2>/dev/null || echo "$sysroot")"
+    [[ -d "$sysroot/lib/rustlib/$target" ]] || printf '%s\n' "-Zbuild-std=core"
+}
+# toolchain_args' words in two arrays: TC_PLUS (`+<toolchain>`, before the
+# cargo subcommand) and TC_Z (`-Z` flags, after it: `cargo clippy` runs
+# `cargo check` again and drops the flags given before the subcommand).
+TC_PLUS=() TC_Z=()
+split_toolchain_args() {
+    local w
+    TC_PLUS=() TC_Z=()
+    for w in $1; do
+        case "$w" in
+        +*) TC_PLUS+=("$w") ;;
+        *) TC_Z+=("$w") ;;
+        esac
+    done
+}
+toolchain_path() {
+    local tc="$1" sysroot d p=""
+    [[ "$tc" == - ]] && return 0
+    sysroot="$(rustc "+$tc" --print sysroot)" || return 0
+    sysroot="$(cygpath -u "$sysroot" 2>/dev/null || echo "$sysroot")"
+    for d in "$sysroot"/*/bin; do
+        [[ -d "$d" && "$d" != "$sysroot/bin" ]] && p="$d:$p"
+    done
+    printf '%s' "$p"
+}
+
 gate_fmt() {
     section "format (cargo fmt)"
     cargo fmt --all --check || fail "format: run 'cargo fmt --all'"
@@ -171,18 +222,31 @@ gate_scenarios() {
 }
 
 gate_nostd() {
-    # The core, bus, HAL, drivers and physics (for SIH) must build for the MCU target.
-    # Access to std and alloc becomes a build error here.
-    section "no_std ($TARGET)"
-    local args=() cores
+    # The core, bus, HAL, drivers and physics (for SIH) must build for every
+    # MCU target: each distinct `[[core]] target` of mcu/*.toml (ADR-0049),
+    # with the toolchain the table names. Access to std and alloc becomes a
+    # build error here. A target whose toolchain is not installed is
+    # reported "skipped", not failed.
+    local args=() cores pair target tc tca path
     cores="$(core_crates)" || {
+        section "no_std"
         fail "no_std: the workspace's core crates could not be listed"
         return
     }
     for c in $cores oxi-bus oxi-plain oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
-    cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"
+    while read -r target tc; do
+        section "no_std ($target)"
+        if ! tca="$(toolchain_args "$target" "$tc")"; then
+            echo "$target: skipped: toolchain $tc not installed"
+            continue
+        fi
+        path="$(toolchain_path "$tc")"
+        split_toolchain_args "$tca"
+        PATH="$path$PATH" cargo "${TC_PLUS[@]}" check "${TC_Z[@]}" --target "$target" "${args[@]}" ||
+            fail "no_std build ($target)"
+    done < <(for t in mcu/*.toml; do core_targets "$t"; done | sort -u)
 }
 
 gate_deps() {
@@ -615,19 +679,23 @@ gate_oxiboot() {
     # workspace (crates/oxiboot). Its library (decision, request word,
     # board-image reader, write path) is formatted, linted and tested on
     # the host; the binary is built for every MCU table that has a
-    # [boot_layout] and an `mcu-<name>` feature in crates/oxiboot, linted
-    # for the MCU, and its flash and static RAM measured against the
-    # memory.x its build.rs generated (FLASH = the layout's OxiBoot region).
-    # A table with a layout and no feature yet is reported, not failed
-    # (the H7 build is OB6).
+    # [boot_layout] and an `mcu-<name>` feature in crates/oxiboot, with the
+    # target and toolchain of the table's first [[core]] (ADR-0049), linted
+    # for it, and its flash measured by sizecheck against the layout's
+    # OxiBoot region; its static RAM against the RAM of the memory.x its
+    # build.rs generated, where the family links with one (the ESP32 links
+    # with its own oxiboot-esp32.x, whose RAM regions the linker checks).
+    # A table with a layout and no feature yet is reported, not failed, and
+    # so is one whose toolchain is not installed.
     section "OxiBoot (host tests, build and size per chip family)"
-    local host size mcu memx elf measured flash ram flash_max ram_max
+    local t mcu target tc tca path elf memx tool memargs
     (cd crates/oxiboot && cargo fmt --check) || fail "oxiboot: run 'cargo fmt' in crates/oxiboot"
     (cd crates/oxiboot && cargo clippy --all-targets -- -D warnings) || fail "oxiboot: clippy (host)"
     (cd crates/oxiboot && cargo test) || fail "oxiboot: host tests failed"
-    host="$(rustc -vV | sed -n 's/^host: //p')"
-    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
-    [[ -x "$size" ]] || size="$size.exe"
+    tool="$(host_tool sizecheck)" || {
+        fail "oxiboot: the sizecheck tool did not build"
+        return
+    }
     for t in mcu/*.toml; do
         grep -q '^\[boot_layout\]' "$t" || continue
         mcu="$(basename "$t" .toml)"
@@ -635,29 +703,31 @@ gate_oxiboot() {
             echo "$mcu: has a [boot_layout], no OxiBoot build yet"
             continue
         fi
-        (cd crates/oxiboot && cargo clippy --release --target "$TARGET" --no-default-features \
-            --features "mcu-$mcu" --target-dir "target/$mcu" -- -D warnings) ||
+        read -r target tc < <(core_targets "$t")
+        if [[ -z "${target:-}" ]]; then
+            fail "oxiboot: $t has no [[core]] target"
+            continue
+        fi
+        if ! tca="$(toolchain_args "$target" "$tc")"; then
+            echo "$mcu: skipped: toolchain $tc not installed"
+            continue
+        fi
+        path="$(toolchain_path "$tc")"
+        split_toolchain_args "$tca"
+        (cd crates/oxiboot && PATH="$path$PATH" cargo "${TC_PLUS[@]}" clippy "${TC_Z[@]}" --release --target "$target" \
+            --no-default-features --features "mcu-$mcu" --target-dir "target/$mcu" -- -D warnings) ||
             fail "oxiboot: clippy ($mcu)"
-        (cd crates/oxiboot && cargo build --release --target "$TARGET" --no-default-features \
-            --features "mcu-$mcu" --target-dir "target/$mcu") || {
+        (cd crates/oxiboot && PATH="$path$PATH" cargo "${TC_PLUS[@]}" build "${TC_Z[@]}" --release --target "$target" \
+            --no-default-features --features "mcu-$mcu" --target-dir "target/$mcu") || {
             fail "oxiboot: does not build for $mcu"
             continue
         }
-        elf="crates/oxiboot/target/$mcu/$TARGET/release/oxiboot"
-        memx="$(ls -t crates/oxiboot/target/"$mcu"/$TARGET/release/build/oxiboot-*/out/memory.x 2>/dev/null | head -1)"
-        if [[ ! -x "$size" || -z "$memx" ]]; then
-            fail "oxiboot: llvm-size or the generated memory.x not found ($mcu)"
-            continue
-        fi
-        flash_max="$(awk '$1 == "FLASH" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        ram_max="$(awk '$1 == "RAM" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        measured="$("$size" -A "$elf")"
-        flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
-        ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
-        printf 'oxiboot %s: flash %d / %d B   ram %d / %d B (stack excluded)\n' \
-            "$mcu" "$flash" "$flash_max" "$ram" "$ram_max"
-        ((flash <= flash_max)) || fail "oxiboot: does not fit its region on $mcu: $flash > $flash_max"
-        ((ram <= ram_max)) || fail "oxiboot: RAM exceeded on $mcu: $ram > $ram_max"
+        elf="crates/oxiboot/target/$mcu/$target/release/oxiboot"
+        memx="$(ls -t crates/oxiboot/target/"$mcu"/"$target"/release/build/oxiboot-*/out/memory.x 2>/dev/null | head -1)"
+        memargs=()
+        [[ -n "$memx" ]] && memargs=(--memory-x "$memx")
+        "$tool" --elf "$elf" --mcu "$t" --region oxiboot "${memargs[@]}" --label "oxiboot $mcu" ||
+            fail "oxiboot: does not fit its region on $mcu"
     done
 }
 

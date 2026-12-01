@@ -427,3 +427,4 @@ marked "not used" was not used on `main` when the log was split
 | DL-new-g1 | 2026-12-01 | Worker session | One firmware build path (`tools/fw-build.sh <board>`) and a real `sizecheck` (ELF sections against `memory.x` or a layout region); numbers identical to the old gates (ADR-0049 G1) |
 | DL-new-g2 | 2026-12-01 | Worker session | `size` builds every board file and checks it against its MCU's regions (F405: slot A); `FLASH_BUDGET_B`, `RAM_BUDGET_B` and the `h7` gate removed, 16 gates (ADR-0049 G2) |
 | DL-new-g3 | 2026-12-01 | Worker session | `hotpath` per board: every building board against `tools/hotpath/baseline/<board>.txt` (GEPRC's moved unchanged, three new), `HOTPATH_BOARDS` removed (ADR-0049 G3) |
+| DL-new-g4 | 2026-12-01 | Worker session | `nostd` and `oxiboot` take target and toolchain from each MCU table's `[[core]]`; ESP32 core entry with `toolchain = "esp"`, OxiBoot feature `xtensa-esp32` renamed `mcu-esp32`, OB-E3 absorbed (ADR-0049 G4) |
