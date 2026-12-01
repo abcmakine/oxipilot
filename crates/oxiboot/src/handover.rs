@@ -63,6 +63,10 @@ pub const fn sequence(family: &'static [Op]) -> [&'static [Op]; 3] {
     [QUIET, family, CLEAR]
 }
 
+// The H7 family's plan (ADR-0042 "H7 family"), only where it runs.
+#[cfg(any(test, oxi_family = "stm32h7"))]
+pub mod h7;
+
 // --- the core (ARMv7-M, every Cortex-M4 and Cortex-M7 family) ---------------
 
 /// SysTick control and status (`SYST_CSR`).

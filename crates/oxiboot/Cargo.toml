@@ -32,6 +32,11 @@ default = ["mcu-stm32f405"]
 # One feature per MCU table with a `[boot_layout]` (OB2: the F4 family's
 # F405). Each names the table's `embassy_chip`.
 mcu-stm32f405 = ["embassy-stm32/stm32f405rg"]
+# The H7 family (ADR-0042 "H7 family"): one line per H7 chip with an MCU
+# table and a `[boot_layout]`, naming its embassy chip; each also turns on
+# the held-word image check (`oxi-board/held-word`), which the F4 build
+# leaves out so its bytes do not move.
+mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "oxi-board/held-word"]
 # The ESP32 family (ADR-0042 "ESP32 family"): second-stage bootloader on
 # the classic ESP32, no crate beyond the library's. `xtensa-<table>`, not
 # `mcu-<table>`: it builds with the Espressif toolchain (`cargo +esp esp32`,
