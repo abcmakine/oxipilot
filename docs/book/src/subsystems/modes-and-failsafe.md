@@ -887,10 +887,10 @@ torque), so with a manual throttle:
   minimum-thrust time), with or without a vertical estimate, unless the
   estimate measures a fall of 1 m/s or more (DL351); either way not while
   the roll-pitch rate is above 20 deg/s or the vehicle is in free fall
-  (PX4's maybe-landed conditions, DL-new-takeoff);
+  (PX4's maybe-landed conditions, DL380);
 - **take-off** needs the stick above the bottom and one of: the IMU's
   lift-off cue (roll-pitch rate above 8 deg/s for 0.2 s, which a vehicle on
-  its feet cannot make; DL-new-takeoff, measured on the first flight), thrust at
+  its feet cannot make; DL380, measured on the first flight), thrust at
   90 % of the learned hover, a climb above 0.15 m/s, or a rise of 0.5 m
   over the height the vehicle last idled at on the ground. Without a
   vertical estimate the stick above the bottom is a take-off: losing the

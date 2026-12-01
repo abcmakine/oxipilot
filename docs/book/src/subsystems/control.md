@@ -119,7 +119,7 @@ hover holds below 0.3 rad/s, and a full yaw stick still gives more than half
 of `STAB_YAW_RATE` within 1 s on the 3-inch quad and on the 2 kg one
 (`tests_flight::the_yaw_torque_low_pass_stops_the_small_vehicles_yaw_limit_cycle_and_keeps_the_stick`).
 
-**Landed, the integrator is held at zero (DL-new-igrd, first flight).** While
+**Landed, the integrator is held at zero (DL381, first flight).** While
 `landed` is latched (before the take-off is detected and after the
 landing), in every mode and at any throttle, the rate integrator is
 cleared every step; P and D still act. It runs from the step the
@@ -240,7 +240,7 @@ the small climb a 0.3 m take-off asks). A pilot's take-off in Stabilize and
 a thrust hop need no ramp: the throttle or the hop's own profile is the
 ramp. All three fly the same rate loop with the same maybe-landed rule.
 
-**A pilot's take-off and landing (manual throttle, DL-new-takeoff).** Leaving
+**A pilot's take-off and landing (manual throttle, DL380).** Leaving
 `landed` needs the stick above the bottom and one of:
 
 - **the IMU's lift-off cue** (`multirotor/liftoff.rs`): the roll-pitch
