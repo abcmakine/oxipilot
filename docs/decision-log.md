@@ -429,3 +429,4 @@ marked "not used" was not used on `main` when the log was split
 | DL370 | 2026-12-01 | Worker session | `hotpath` per board: every building board against `tools/hotpath/baseline/<board>.txt` (GEPRC's moved unchanged, three new), `HOTPATH_BOARDS` removed (ADR-0049 G3) |
 | DL371 | 2026-12-01 | Worker session | `nostd` and `oxiboot` take target and toolchain from each MCU table's `[[core]]`; ESP32 core entry with `toolchain = "esp"`, OxiBoot feature `xtensa-esp32` renamed `mcu-esp32`, OB-E3 absorbed (ADR-0049 G4) |
 | DL-new | 2026-12-01 | Worker session | Holybro Kakute H7 board file from PX4's configuration, under OxiBoot (H7-AB), IMU and barometer by probe order; H7 table pins added; bench KH1..KH10 |
+| DL-new-h7probe | 2026-12-01 | Coordinator, worker session | H7 sensor setup tries a sensor's `alternatives` (IMU and barometer) as the F4 does; Kakute H7 v1.5 lists the chips measured first (ICM-42688-P, SPA06); BMI270 driver dropped |

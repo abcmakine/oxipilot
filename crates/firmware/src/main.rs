@@ -141,11 +141,11 @@ type BaroDev = BaroDevice<NoSpi, I2cBus>;
 type BaroDev = BaroDevice<sensors_h7::BaroSpi, I2cBus>;
 /// What the barometer task starts from: on the F4 the bus and the board
 /// file's candidate chips, probed by chip id (ADR-0047 DM2); on the H7 the
-/// driver `sensors_h7` chose.
+/// same for the barometer `sensors_h7` chose, on I2C or SPI.
 #[cfg(oxi_family = "stm32f4")]
 type BaroStart = BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
-type BaroStart = BaroDev;
+type BaroStart = sensors_h7::BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
 use sensors_h7::{setup_baro, setup_imu};
 

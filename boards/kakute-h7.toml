@@ -74,22 +74,23 @@ external = ["mag-common", "baro-common"]
 
 # The IMU place: one chip select, PX4's spi.cpp lists ICM-42688-P, MPU6000
 # and BMI270 there; its start script tries mpu6000, then icm42688p, and
-# says the KakuteH7 v1 came with an ICM-20689 or an MPU6000. Which chip the
-# v1.5 carries is not in PX4's files: the firmware tries each by its
-# identity register. No BMI270 driver here (a v1.5 with one finds no IMU).
+# says the KakuteH7 v1 came with an ICM-20689 or an MPU6000. The v1.5 on
+# the bench carries an ICM-42688-P (measured 2026-12-01: WHO_AM_I 0x47,
+# `imu icm42688p spi4 ... probe ok`); the firmware tries `type`, then each
+# alternative, by its identity register. No BMI270 driver here.
 [sensor.imu0]
-type = "mpu6000"
-alternatives = ["icm42688p", "icm20689"]
+type = "icm42688p"     # measured on the bench, 2026-12-01
+alternatives = ["mpu6000", "icm20689"]
 bus = "spi4"
 cs = "PE4"            # PX4 spi.cpp
 int = "PE1"           # PX4 spi.cpp DRDY
 rotation = "cw270"    # UNVERIFIED (PX4: -R 6, yaw 270, for every chip at this place)
 
 [sensor.baro0]  # PX4 rc.board_sensors: bmp280, then spa06, on internal I2C bus 1
-type = "bmp280"
-alternatives = ["spa06"]
+type = "spa06"        # measured on the bench, 2026-12-01: `baro spa06 101304 Pa 46.5 C err 0`
+alternatives = ["bmp280"]
 bus = "i2c1"
-addr = 0x76           # UNVERIFIED: the PX4 drivers' default address (no -a in the start script)
+addr = 0x76           # measured on the bench, 2026-12-01 (the probe also tries 0x77)
 
 # The compass in a GNSS module on the I2C1 pads: the firmware probes every
 # compass driver it has on this bus; absent is fine (PX4: SYS_HAS_MAG 0 by
