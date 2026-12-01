@@ -3,6 +3,11 @@
 Crates: `oxi-params` (table, groups and `table!`, storage format, two-slot store), `core-autopilot::params`
 (the core's table), firmware `params.rs`, `platform-embassy::param_flash`.
 
+This page describes what the code does today. Two accepted plans change
+it and are described apart, at the end, under
+[Planned: one store on every board, defaults from the board file](#planned-one-store-on-every-board-defaults-from-the-board-file):
+until their stages land, nothing in that section is in the firmware.
+
 ## Table
 
 The core's table is `core_autopilot::params::Params` (ADR-0043, since
@@ -414,3 +419,62 @@ loads the old table or the new one, never anything else; a chip that
 keeps no write fails the save and keeps the old table; foreign data loads
 as nothing stored; the status line tells an empty, a loaded, an older, a
 cut and a foreign slot apart.
+
+## Planned: one store on every board, defaults from the board file
+
+**Plan, not code yet.** ADR-0050 (the store) and ADR-0051 (the
+defaults), both Proposed on 2026-12-01 with their questions answered by
+the owner. Of ADR-0050 only stage PS1 is in the code (the program unit,
+format 3 written, format 2 read, `erase_spare`; described above); every
+other line of this section waits for its stage, named in brackets.
+
+**One store, the medium chosen by data** (ADR-0050).
+
+- The board file's `[storage.params]` names the medium (`fram` today,
+  `nor` later, `internal` for the MCU table's sectors); a board file that
+  names none gets the MCU table's `[param_store]`; neither: no store, the
+  board flies on its defaults and a Save is refused [PS2].
+- The H743 and H757 tables get `[param_store] sectors = [15, 14]` (bank
+  2), so the Kakute H7 saves to its internal flash; the Cube stays on its
+  FRAM because its board file names it [PS3].
+- When a save is written follows from the MCU table: a store in the bank
+  the code runs from (F405, ESP32) is saved across a reset, as above; a
+  store in another bank, an FRAM or a NOR flash is written at once, then
+  the board resets [PS2, PS3]. On those media the slot the next save
+  writes is erased in the background after boot and after each save, so
+  a save only programs [PS3].
+- Nothing but the store erases its sectors: OxiBoot's updates leave them
+  alone and `boardlint` refuses a layout where a boot region overlaps
+  them [PS4]. SPI NOR and the ESP32's flash come when a board needs them
+  [PS5].
+- What is stored today is kept: the GEPRC's sectors 10 and 9 and the
+  Cube's FRAM slots stay where they are; their format-2 tables load, and
+  the next save writes format 3 (in the code since PS1).
+
+**Defaults from the board file** (ADR-0051).
+
+- A board file may carry `[params]`, one `NAME = value` per line with a
+  source comment, compiled into that board's firmware; an unknown name, a
+  wrong type, a value out of range, a read-only parameter or a repeated
+  name refuses the board in the firmware build and in `paramgen` [BD2].
+- Precedence: the firmware's default, then the board's, then the stored
+  value. A Save writes only the values that differ from the board's
+  default (record `OXP3`), so a default improved later reaches every
+  parameter the user never changed [BD1]. A record of today (`OXP2`,
+  every value) loads with its values equal to the firmware default
+  dropped, so those follow the board; the boot says how many [BD1].
+- The record also keeps the defaults it was saved against; when they
+  changed, the boot says `params: N board defaults changed since the last
+  Save` until the next Save [BD1].
+- `MAV_CMD_PREFLIGHT_STORAGE` param1 = 2 resets to the board's defaults
+  (disarmed only); the table before it stays in the other slot until the
+  next Save [BD3]. A learned `THR_HOVER` is a stored value; the board's
+  `THR_HOVER` is its starting point.
+- Safety-related parameters (arming checks, failsafes, geofence, kill
+  switch) may be set by a board file, but their groups carry
+  `Flags::SAFETY` and each such line must be listed with its reason on
+  the board's bench page; the `docs` gate checks it [BD1, BD2].
+- `parameters.json` carries the board's default and OxiDeck shows only
+  that one; `reference/board-defaults.md` lists, per board, the firmware
+  default beside the board's value [BD2, BD5]. The GEPRC F405 HD gets its
+  5-inch values once its second flight confirms them [BD4].

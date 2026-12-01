@@ -3,7 +3,11 @@
 
 **Status:** Proposed (2026-12-01), by a worker session for the
 coordinator; decision-log row DL-new-adr0051. A plan with no code change;
-stages BD1..BD5 below. Builds on ADR-0043 (parameters in groups, the
+stages BD1..BD5 below. The three open questions were answered by the
+owner on 2026-12-01, accepting the recommendations ("let's make sure
+this is done in a planned way and documented well; I accept your
+recommendations"; decision-log row DL-new-owner0051), and are written
+into items 5, 9 and 10. Builds on ADR-0043 (parameters in groups, the
 table composed at compile time, the metadata to the ground station),
 ADR-0049 (the firmware is built per board file) and ADR-0050 (the
 parameter store). Changes what a Save writes (ADR-0034, ADR-0043
@@ -100,6 +104,23 @@ and a board script may set a safety-related parameter.
    or a later board file reaches every parameter the user never changed,
    as in PX4. An empty record is a valid record ("all defaults").
 
+   **The boot says when defaults moved** (owner, 2026-12-01). With the
+   values, the record stores the effective defaults it was saved against,
+   as a hash: a CRC-32 over every parameter's name and default in table
+   order, and, to count, one 32-bit fingerprint per parameter of its name
+   and default (4 B each; about 0.8 KB for 200 parameters, well inside
+   the record's room now that the values are sparse). A boot whose own
+   CRC matches says nothing. When it differs (a later firmware or board
+   file changed a default), the boot reports
+   "params: N board defaults changed since the last Save": N counts the
+   parameters that follow their default (the record does not name them)
+   and whose name-and-default fingerprint is not among the stored ones; a
+   parameter new in this build is counted with the existing "not in this
+   build" and "loaded as" lines of ADR-0043 section 4, not here. The
+   values in effect are the new defaults; the line is information, not an
+   arm refusal. The next Save stores the new CRC and fingerprints and the
+   line goes away. Part of BD1.
+
 6. **Migration of today's full records (nothing the user set is lost).**
    A record of format `OXP2` or older holds every value. Loading it, a
    value **equal to the firmware's own default** for that parameter is
@@ -133,7 +154,9 @@ and a board script may set a safety-related parameter.
    - `parameters.json`, written per board build, carries the **board's**
      effective default in `default`, so OxiDeck shows and resets to the
      value that applies on that board, and marks a parameter whose value
-     differs from it as changed by the user.
+     differs from it as changed by the user. **OxiDeck shows only the
+     board's default** (owner, 2026-12-01); the firmware's default is on
+     the board defaults page, not in the ground station.
    - `paramgen` writes a page `reference/board-defaults.md`: per board,
      each parameter its file sets, the firmware default beside the
      board's value, and whether the parameter is safety-related
@@ -146,7 +169,8 @@ and a board script may set a safety-related parameter.
     their groups carry a new flag `SAFETY`, `paramgen` flags every board
     line that sets one, and the `docs` gate refuses a board whose file
     sets a `SAFETY` parameter not listed with its reason in the board's
-    bench page (`docs/bench/<board>.md`). A board that turns an arming
+    bench page (`docs/bench/<board>.md`). Decided by the owner on
+    2026-12-01: allowed and listed, not refused. A board that turns an arming
     check off is then visible in review and on the defaults page, not
     hidden in a value. Hobby boards keep their freedom; industrial ones
     can see exactly what their maker changed.
@@ -166,7 +190,7 @@ merge (DL303).
 
 | Stage | Area and files | Gates | Bench |
 |---|---|---|---|
-| **BD1** sparse record and the safety flag | Core: `crates/params` (`encode` against a table of effective defaults writes `OXP3` with the differing values; `load` of `OXP2` drops values equal to the firmware default and counts them; `Flags::SAFETY`); the safety groups in their modules get the flag; `crates/firmware/src/params.rs` (the boot line of item 6) | `core`, `quick`, then `firmware` (held) | GEPRC and Cube: the table stored today loads with the same values in effect; change one value, Save, power off and on: kept, and the record holds only the changed ones (boot line count) |
+| **BD1** sparse record and the safety flag | Core: `crates/params` (`encode` against a table of effective defaults writes `OXP3` with the differing values; `load` of `OXP2` drops values equal to the firmware default and counts them; `Flags::SAFETY`; the defaults' CRC and per-parameter fingerprints stored with the record); the safety groups in their modules get the flag; `crates/firmware/src/params.rs` (the boot lines of items 5 and 6) | `core`, `quick`, then `firmware` (held) | GEPRC and Cube: the table stored today loads with the same values in effect; change one value, Save, power off and on: kept, and the record holds only the changed ones (boot line count); a test image with one default changed says "1 board defaults changed since the last Save" until the next Save |
 | **BD2** `[params]` in the board file | Boards: `crates/board` (schema, `deny_unknown_fields` lets `[params]` in); Firmware: `crates/firmware/build.rs` (`board_params.rs`, the `const` checks), the table built with the board's defaults at boot; Core tooling: `tools/paramgen` (checks every board file, writes `reference/board-defaults.md`, `parameters.json` per board with the board's defaults, the `SAFETY` listing check against `docs/bench/<board>.md`) | `firmware`, `boards`, `docs` | No board file has `[params]` yet: GEPRC and Cube boot unchanged, same values in effect. A test board file with a wrong line refuses to build |
 | **BD3** reset to defaults | Firmware: `crates/firmware/src/commands.rs`, `params.rs` (`PREFLIGHT_STORAGE` param1 = 2, disarmed only) | `firmware` | GEPRC: change two values, Save, reset to defaults: after the restart both are at their defaults; the previous table is still in the other slot (boot status) |
 | **BD4** the GEPRC's 5-inch defaults | Boards: `boards/geprc-f405-hd.toml` `[params]` (rates, filters, `THR_HOVER`, battery cells; the numbers from the coordinator after flight 2 confirms them, scaled from the reader's note); `docs/bench/geprc-f405-hd.md` (any `SAFETY` line with its reason) | `boards`, `docs`, `firmware` | GEPRC: reset to defaults, the board's values in effect; one user change survives a Save and a restart; a flight on the board defaults without oscillation |
@@ -216,14 +240,10 @@ with board defaults) and BD3.
   ...): the firmware would carry everyone's tuning; the board file is
   where board facts live (the owner's no board-specific code rule).
 
-## Open questions for the owner
+## Open questions
 
-1. Safety-related parameters in a board file: allowed and listed
-   (recommended, item 10), or refused outright?
-2. When a later firmware or board file changes a default, the parameters
-   the user never changed follow it silently at the update. Should the
-   boot also say "N board defaults changed since the last Save"?
-   Recommended: yes, cheap (a hash of the effective defaults stored with
-   the record), in BD1.
-3. OxiDeck shows the board's default only (recommended), or the firmware
-   default beside it?
+None left. The owner's answers of 2026-12-01 are in the Decision: safety
+parameters in a board file allowed, flagged and listed on the bench page
+(item 10); the boot line "N board defaults changed since the last Save"
+with the defaults' hash stored in the record, in BD1 (item 5); OxiDeck
+shows only the board's default (item 9).
