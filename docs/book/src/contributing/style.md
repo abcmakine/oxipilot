@@ -14,8 +14,10 @@
   does not panic", "an unknown position is not a permission".
 - `cargo fmt` and `clippy -D warnings` (pedantic set in the workspace
   lints) must be clean.
-- **Files stay small, by topic** (DL354): a source file over about 800
-  lines is split by topic, code moved only. `core-autopilot/src/lib.rs`
+- **One topic per file** (DL354, DL365): the topic decides, not the line
+  count. When a file holds two topics they go into two files, however
+  short each one is; a file that is one topic is not split for its
+  length. A split moves code only. `core-autopilot/src/lib.rs`
   (types, constants, `step`) and `firmware/src/main.rs` (statics, the
   loop interrupt, `main`) are thin roots; a new topic gets its own
   module, a new guard goes into `core-autopilot/src/multirotor/guards/` or a
