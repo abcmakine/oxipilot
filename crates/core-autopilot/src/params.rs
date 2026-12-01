@@ -79,6 +79,12 @@ oxi_params::table! {
         pub vtx: VtxParams,
         /// Sensors (platform).
         pub sensors: SensorParams,
+        /// Plane: airframe and trims (ADR-0052).
+        #[cfg(feature = "plane")]
+        pub plane: crate::plane::params::PlaneParams,
+        /// The vehicle class, in a build with more than one (ADR-0052).
+        #[cfg(feature = "plane")]
+        pub class: crate::plane::params::ClassParams,
     }
 }
 
@@ -486,8 +492,11 @@ mod tests {
         // CRASH_GND (DL355), RC_KILL_LO, RC_KILL_HI, RC_RTL_LO and
         // RC_RTL_HI (DL357, switch bands), RC_ARM_LO and RC_ARM_HI
         // (DL358, arm switch band), GYRO_RPM_EN, GYRO_RPM_HMC and
-        // GYRO_RPM_MIN (the gyro's RPM notch), which the image predates.
-        assert_eq!(Params::COUNT, 134);
+        // GYRO_RPM_MIN (the gyro's RPM notch), which the image predates;
+        // with the plane class (ADR-0052) also FW_AIRFRAME, the three
+        // FW_TRIM_* and FRAME_CLASS.
+        let plane = if cfg!(feature = "plane") { 5 } else { 0 };
+        assert_eq!(Params::COUNT, 134 + plane);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();

@@ -90,6 +90,8 @@ mod mag_cal;
 mod mission;
 mod multirotor;
 pub mod params;
+#[cfg(feature = "plane")]
+pub mod plane;
 use multirotor::{blind, ground, liftoff};
 pub use multirotor::{hop, hover};
 mod rc;
@@ -710,7 +712,7 @@ impl Autopilot {
                 config.loop_rate_hz,
             ),
             climb_ctrl: ClimbRateController::multirotor_default(),
-            mixer: Mixer::new(&unit_vehicle(&config.vehicle).effectiveness()),
+            mixer: vehicle_mixer(&config.vehicle),
             unit: unit_vehicle(&config.vehicle),
             authority: authority(&Mixer::new(&unit_vehicle(&config.vehicle).effectiveness())),
             last_unallocated: Vec3::ZERO,
@@ -1138,10 +1140,22 @@ impl Autopilot {
         // 6. Failsafe transitions.
         self.supervise(t, &mut out.events);
 
-        // 7. Control and allocation.
-        self.control(t, &mut out);
-        // 7b. The crash guards read what the control step commanded.
-        self.crash_guards(t, &mut out);
+        // 7. Control and allocation (a plane: its own, ADR-0052).
+        #[cfg(feature = "plane")]
+        let plane = self.config.vehicle.plane();
+        #[cfg(feature = "plane")]
+        if let Some(p) = plane {
+            self.plane_control(t, &p, &mut out);
+        }
+        #[cfg(feature = "plane")]
+        let multirotor = plane.is_none();
+        #[cfg(not(feature = "plane"))]
+        let multirotor = true;
+        if multirotor {
+            self.control(t, &mut out);
+            // 7b. The crash guards read what the control step commanded.
+            self.crash_guards(t, &mut out);
+        }
         out.mode = self.mode;
         out
     }
@@ -1170,13 +1184,24 @@ fn drag_coeff(p: &Params) -> f32 {
     }
 }
 
+/// The mixer of `v`: a multirotor's from its unit vehicle, a plane's from
+/// its airframe table (ADR-0052).
+fn vehicle_mixer(v: &Vehicle) -> Result<Mixer, MixerError> {
+    #[cfg(feature = "plane")]
+    if let Some(p) = v.plane() {
+        return Mixer::new(&p.airframe.effectiveness());
+    }
+    Mixer::new(&unit_vehicle(v).effectiveness())
+}
+
 /// The normalised vehicle the mixer works in (ADR-0030): the frame of
 /// `v`, every motor's full thrust 1, the lever 1, the yaw moment per
 /// thrust 1 with the sign of `v`'s (negative: the rotors turn the other way
 /// from the frame table, ADR-0024 / the board file's spin). Nothing of
 /// `v`'s size or mass reaches the control path.
 fn unit_vehicle(v: &Vehicle) -> MultirotorParams {
-    let Vehicle::Multirotor(p) = *v;
+    // A plane has none; its mixer is its airframe's (`vehicle_mixer`).
+    let p = v.multirotor().unwrap_or_else(MultirotorParams::quad_x_2kg);
     MultirotorParams {
         arm_m: 1.0,
         max_thrust_n: 1.0,

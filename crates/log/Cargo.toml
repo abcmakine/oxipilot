@@ -27,3 +27,5 @@ alloc = []
 
 [dev-dependencies]
 oxi-hal = { workspace = true, features = ["mock"] }
+# A plane's header in the tests (ADR-0052).
+core-vehicle = { workspace = true, features = ["plane"] }

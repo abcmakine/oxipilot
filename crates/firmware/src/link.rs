@@ -785,7 +785,7 @@ pub(crate) type Usb =
 /// and the telemetry pace differ.
 pub(crate) enum Transport {
     /// USB CDC (the bench and ground-station cable).
-    Usb(Usb),
+    Usb(UsbTx),
     /// MAVLink 2 in CRTP over syslink (`syslink::Tunnel`).
     Radio(syslink::Tunnel),
 }
@@ -793,7 +793,7 @@ pub(crate) enum Transport {
 impl Transport {
     async fn wait_connection(&mut self) {
         match self {
-            Self::Usb(c) => c.wait_connection().await,
+            Self::Usb(c) => c.class.wait_connection().await,
             Self::Radio(t) => t.wait_connection().await,
         }
     }

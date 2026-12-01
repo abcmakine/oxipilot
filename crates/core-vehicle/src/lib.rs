@@ -18,6 +18,9 @@
 
 use core_types::{ActuatorSet, DofSpec, Vec3};
 
+pub mod airframe;
+pub use airframe::{Airframe, PlaneParams};
+
 /// Motors a frame can have.
 pub const MAX_FRAME_MOTORS: usize = 8;
 
@@ -510,11 +513,19 @@ impl MultirotorParams {
     }
 }
 
-/// Vehicle types compiled in.
+/// Vehicle types compiled in. The plane is a variant only with the
+/// `plane` feature (DL71, ADR-0052): a build without it carries no plane
+/// arm in any match. Outside this crate, read a class through
+/// [`Vehicle::multirotor`] and [`Vehicle::plane`], which exist in every
+/// build.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[non_exhaustive]
 pub enum Vehicle {
     /// Multirotor of any [`Frame`].
     Multirotor(MultirotorParams),
+    /// Plane (fixed wing) on an [`Airframe`] of the table.
+    #[cfg(feature = "plane")]
+    Plane(PlaneParams),
 }
 
 impl Vehicle {
@@ -523,6 +534,8 @@ impl Vehicle {
     pub const fn dof(&self) -> DofSpec {
         match self {
             Self::Multirotor(_) => DofSpec::multirotor(),
+            #[cfg(feature = "plane")]
+            Self::Plane(_) => DofSpec::fixed_wing(),
         }
     }
 
@@ -531,6 +544,8 @@ impl Vehicle {
     pub const fn mass_kg(&self) -> f32 {
         match self {
             Self::Multirotor(p) => p.mass_kg,
+            #[cfg(feature = "plane")]
+            Self::Plane(p) => p.mass_kg,
         }
     }
 
@@ -539,6 +554,8 @@ impl Vehicle {
     pub const fn inertia_kgm2(&self) -> Vec3 {
         match self {
             Self::Multirotor(p) => p.inertia_kgm2,
+            #[cfg(feature = "plane")]
+            Self::Plane(p) => p.inertia_kgm2,
         }
     }
 
@@ -549,14 +566,19 @@ impl Vehicle {
         match self {
             Self::Multirotor(p) if p.mass_kg > 0.0 => p.drag_ns_per_m / p.mass_kg,
             Self::Multirotor(_) => 0.0,
+            #[cfg(feature = "plane")]
+            Self::Plane(_) => 0.0,
         }
     }
 
-    /// The multirotor frame.
+    /// The multirotor frame (a plane has none: quad X, which nothing of
+    /// the plane reads).
     #[must_use]
     pub const fn frame(&self) -> Frame {
         match self {
             Self::Multirotor(p) => p.frame,
+            #[cfg(feature = "plane")]
+            Self::Plane(_) => Frame::QuadX,
         }
     }
 
@@ -565,6 +587,8 @@ impl Vehicle {
     pub fn effectiveness(&self) -> Effectiveness {
         match self {
             Self::Multirotor(p) => p.effectiveness(),
+            #[cfg(feature = "plane")]
+            Self::Plane(p) => p.airframe.effectiveness(),
         }
     }
 
@@ -573,6 +597,55 @@ impl Vehicle {
     pub const fn motor_count(&self) -> usize {
         match self {
             Self::Multirotor(p) => p.motors(),
+            #[cfg(feature = "plane")]
+            Self::Plane(p) => p.airframe.motors(),
+        }
+    }
+
+    /// The multirotor's parameters; `None` for another class.
+    #[must_use]
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "Some always without the plane feature"
+    )]
+    pub const fn multirotor(&self) -> Option<MultirotorParams> {
+        match self {
+            Self::Multirotor(p) => Some(*p),
+            #[cfg(feature = "plane")]
+            Self::Plane(_) => None,
+        }
+    }
+
+    /// The plane's parameters; `None` for another class and in a build
+    /// without the `plane` feature.
+    #[must_use]
+    #[allow(
+        clippy::unused_self,
+        reason = "no plane variant without the plane feature"
+    )]
+    pub const fn plane(&self) -> Option<PlaneParams> {
+        #[cfg(feature = "plane")]
+        if let Self::Plane(p) = self {
+            return Some(*p);
+        }
+        None
+    }
+
+    /// A plane vehicle; `None` in a build without the `plane` feature.
+    #[must_use]
+    #[allow(
+        clippy::missing_const_for_fn,
+        reason = "const in one of the two builds only"
+    )]
+    pub fn from_plane(p: PlaneParams) -> Option<Self> {
+        #[cfg(feature = "plane")]
+        {
+            Some(Self::Plane(p))
+        }
+        #[cfg(not(feature = "plane"))]
+        {
+            let _ = p;
+            None
         }
     }
 
@@ -587,6 +660,14 @@ impl Vehicle {
         let mut a = ActuatorSet::disarmed();
         for i in 0..self.motor_count() {
             a.set_motor(i, 0.0);
+        }
+        // A plane's surfaces: centred, every one of them written (ADR-0052
+        // section 3 item 6; the trims are the autopilot's).
+        #[cfg(feature = "plane")]
+        if let Self::Plane(p) = self {
+            for k in 0..p.airframe.servos() {
+                a.set_servo(k, 0.0);
+            }
         }
         a
     }

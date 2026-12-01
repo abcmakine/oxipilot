@@ -572,7 +572,7 @@ reads = ["control", "led", "mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::RESET", "main::MOTOR_COUNT", "main::IMU_INIT_DETAIL", "main::LOOP_HZ"]
+statics = ["main::RESET", "main::MOTOR_COUNT", "main::VEHICLE_MAV_TYPE", "main::IMU_INIT_DETAIL", "main::LOOP_HZ"]
 writes = ["boot"]
 reads = ["control", "mavlink_usb", "radio_link"]
 share = "image"

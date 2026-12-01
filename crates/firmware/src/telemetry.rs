@@ -16,7 +16,7 @@ pub(crate) fn heartbeat() -> Heartbeat {
         // The mode's code is the `custom_mode` (`FlightMode::code`, the
         // contract the SITL shares).
         custom_mode: o.map_or(FlightMode::Disarmed.code(), |o| o.mode.code()),
-        mav_type: 2,
+        mav_type: mav_type(),
         autopilot: 0,
         base_mode: mode_flag::CUSTOM_MODE_ENABLED | if armed { mode_flag::SAFETY_ARMED } else { 0 },
         system_status: if !healthy || o.is_some_and(|o| o.mode == FlightMode::SafetyOverride) {
@@ -28,6 +28,19 @@ pub(crate) fn heartbeat() -> Heartbeat {
         },
         mavlink_version: 3,
     }
+}
+
+/// The heartbeat's `MAV_TYPE`: 2 (quadrotor) in a multirotor-only build.
+#[cfg(not(feature = "class-plane"))]
+#[inline(always)]
+const fn mav_type() -> u8 {
+    2
+}
+
+/// The heartbeat's `MAV_TYPE`: the class built at boot (ADR-0052).
+#[cfg(feature = "class-plane")]
+fn mav_type() -> u8 {
+    VEHICLE_MAV_TYPE.load(Ordering::Relaxed)
 }
 
 /// The latest pre-arm answer (B7a), if taken within the last second:

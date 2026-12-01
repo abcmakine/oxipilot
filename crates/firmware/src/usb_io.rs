@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! USB transfers: the timed packet write, aborting stuck IN transfers,
-//! the reset hook, the receive task and its statistics, the OUT endpoint
+//! the re-attach, the reset hook, the receive task and its statistics, the OUT endpoint
 //! check.
 
 use super::*;
@@ -10,6 +10,26 @@ use super::*;
 pub(crate) const USB_WRITE_TIMEOUT: embassy_time::Duration =
     embassy_time::Duration::from_millis(100);
 
+/// The send half of the USB class with the watch on its progress
+/// ([`InWatch`]): the link's USB transport.
+pub(crate) struct UsbTx {
+    pub(crate) class: Usb,
+    watch: InWatch,
+    /// [`USB_RX`]'s packet count when last looked at: a change means the
+    /// host sent something.
+    rx_packets: u32,
+}
+
+impl UsbTx {
+    pub(crate) const fn new(class: Usb) -> Self {
+        Self {
+            class,
+            watch: InWatch::new(),
+            rx_packets: 0,
+        }
+    }
+}
+
 /// Writes one USB packet, giving up after [`USB_WRITE_TIMEOUT`].
 ///
 /// The board does not sense VBUS, so a pulled cable is not reported while a
@@ -17,16 +37,56 @@ pub(crate) const USB_WRITE_TIMEOUT: embassy_time::Duration =
 /// and after the cable comes back the link stays silent until a reboot
 /// (seen on the bench, 2026-11-17). A write that times out counts as a lost
 /// link: the caller drops the frame and waits for the connection again.
-pub(crate) async fn write_packet(class: &mut Usb, chunk: &[u8]) -> Result<(), EndpointError> {
-    match embassy_time::with_timeout(USB_WRITE_TIMEOUT, class.write_packet(chunk)).await {
-        Ok(r) => r,
+/// When the writes keep failing while a host is there ([`InWatch`]), the
+/// board leaves the bus and attaches again ([`usb_reattach`]).
+pub(crate) async fn write_packet(tx: &mut UsbTx, chunk: &[u8]) -> Result<(), EndpointError> {
+    let r = embassy_time::with_timeout(USB_WRITE_TIMEOUT, tx.class.write_packet(chunk)).await;
+    let now_ms = embassy_time::Instant::now().as_millis();
+    let packets = USB_RX.packets.load(Ordering::Relaxed);
+    if packets != tx.rx_packets {
+        tx.rx_packets = packets;
+        tx.watch.host_seen(now_ms);
+    }
+    match r {
+        Ok(r) => {
+            tx.watch.written(r.is_ok(), now_ms);
+            r
+        }
         Err(_) => {
             // The backstop for a host that is there but not reading, and
             // for a pull the reset hook has not seen yet.
             abort_usb_in_transfers();
+            tx.watch.written(false, now_ms);
+            if tx.watch.should_reattach(tx.class.dtr(), now_ms) {
+                usb_reattach().await;
+            }
             Err(EndpointError::Disabled)
         }
     }
+}
+
+/// How long the board stays off the bus on a re-attach. A host notices a
+/// detach within microseconds; ChibiOS-based stacks wait far longer before
+/// attaching again, so a host that is slow to forget the old device does
+/// not see the new one as a glitch.
+pub(crate) const USB_DETACH: embassy_time::Duration = embassy_time::Duration::from_millis(250);
+
+/// Leaves the bus (soft disconnect), cancels the IN transfers while no host
+/// can poll them, and attaches again: the host re-enumerates the device,
+/// which resets its pipe and data toggles as well as the board's endpoints.
+///
+/// The last resort after [`abort_usb_in_transfers`]: on the Cube Orange
+/// (2026-12-01) the IN direction stopped and stayed stopped, with the host
+/// opening the port and writing to it again, until a power cycle. The USB
+/// stack sees an ordinary suspend, then a bus reset and a new
+/// configuration; the link waits for that like for any new connection.
+pub(crate) async fn usb_reattach() {
+    let r = pac::USB_OTG_FS;
+    USB_RX.reattach.fetch_add(1, Ordering::Relaxed);
+    critical_section::with(|_| r.dctl().modify(|w| w.set_sdis(true)));
+    embassy_time::Timer::after(USB_DETACH).await;
+    abort_usb_in_transfers();
+    critical_section::with(|_| r.dctl().modify(|w| w.set_sdis(false)));
 }
 
 /// USB packets given up on since boot (status slot 7 shows it).
@@ -60,7 +120,14 @@ pub(crate) fn abort_usb_in_transfers() {
             continue;
         }
         any = true;
-        critical_section::with(|_| r.diepctl(i).modify(|w| w.set_snak(true)));
+        critical_section::with(|_| {
+            // A NAK-effective flag left from an earlier abort (the driver
+            // clears the flags only on a finished transfer) would end the
+            // wait below before this NAK holds: clear it first (write one
+            // to clear).
+            r.diepint(i).write(|w| w.set_inepne(true));
+            r.diepctl(i).modify(|w| w.set_snak(true));
+        });
         wait(&|| r.diepint(i).read().inepne());
         critical_section::with(|_| {
             r.diepctl(i).modify(|w| {
@@ -69,6 +136,11 @@ pub(crate) fn abort_usb_in_transfers() {
             });
         });
         wait(&|| !r.diepctl(i).read().epena());
+        if r.diepctl(i).read().epena() {
+            // The core did not let go: the next write will time out again,
+            // and the re-attach is what is left.
+            USB_RX.in_stuck.fetch_add(1, Ordering::Relaxed);
+        }
         critical_section::with(|_| {
             // Write one to clear.
             r.diepint(i).write(|w| w.set_epdisd(true));
@@ -112,10 +184,11 @@ pub(crate) const USB_RX_CHECK_MS: u64 = 2;
 pub(crate) static USB_RX_BYTES: Pipe<CriticalSectionRawMutex, 512> = Pipe::new();
 
 /// The USB receive path's counters and register snapshots (bench
-/// 2026-11-21), shown by [`usb_rx_text`].
+/// 2026-11-21), and the IN direction's failures (2026-12-01), shown by
+/// [`usb_rx_text`].
 pub(crate) struct UsbRxStats {
     /// Packets the driver delivered, their bytes, the empty ones.
-    packets: AtomicU32,
+    pub(crate) packets: AtomicU32,
     bytes: AtomicU32,
     zero: AtomicU32,
     /// Reads that returned `Disabled` / `BufferOverflow`.
@@ -139,6 +212,10 @@ pub(crate) struct UsbRxStats {
     /// Registers when a re-arm was decided (before it): DOEPCTL, DOEPTSIZ,
     /// DOEPINT, GINTSTS, GRXSTSR (the FIFO's top entry, not popped).
     snap: [AtomicU32; 5],
+    /// IN aborts whose endpoint stayed enabled, and re-attaches
+    /// ([`usb_reattach`]).
+    in_stuck: AtomicU32,
+    reattach: AtomicU32,
 }
 
 impl UsbRxStats {
@@ -159,6 +236,8 @@ impl UsbRxStats {
             stale_cuts: AtomicU32::new(0),
             frames: AtomicU32::new(0),
             snap: [const { AtomicU32::new(0) }; 5],
+            in_stuck: AtomicU32::new(0),
+            reattach: AtomicU32::new(0),
         }
     }
 
@@ -172,6 +251,7 @@ impl UsbRxStats {
             &self.rearm_full,
             &self.rearm_idle,
             &self.stale_cuts,
+            &self.reattach,
         ]
         .iter()
         .fold(0u32, |s, a| s.wrapping_add(a.load(Ordering::Relaxed)))
@@ -199,13 +279,16 @@ pub(crate) fn usb_rx_text(k: u8) -> StatusText {
     let _ = match k {
         0 => write!(
             t,
-            "usbrx p{} b{} z{} d{} o{} w{}",
+            "usbrx p{} b{} z{} d{} o{} w{} a{} k{} R{}",
             l(&s.packets),
             l(&s.bytes),
             l(&s.zero),
             l(&s.disabled),
             l(&s.overflow),
-            l(&s.pipe_waits)
+            l(&s.pipe_waits),
+            l(&USB_ABORTS),
+            l(&s.in_stuck),
+            l(&s.reattach)
         ),
         1 => write!(
             t,

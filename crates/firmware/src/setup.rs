@@ -11,6 +11,10 @@ const CLASSES_BUILT: u8 = if cfg!(feature = "class-multirotor") {
     oxi_board::classes::MULTIROTOR
 } else {
     0
+} | if cfg!(feature = "class-plane") {
+    oxi_board::classes::PLANE
+} else {
+    0
 };
 
 /// Whether the board image fits this build: the same application offset
@@ -328,6 +332,49 @@ pub(crate) fn start_loop_timer(loop_hz: u16) {
     }
 }
 
+/// The vehicle of a multirotor-only build: the `FRAME_TYPE` frame and the
+/// rotors' spin the board file states.
+#[cfg(not(feature = "class-plane"))]
+#[inline(always)]
+fn vehicle_for(
+    table: &core_autopilot::params::Params,
+    image: Option<&BoardImage>,
+) -> core_vehicle::Vehicle {
+    core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(
+        table,
+        image.is_some_and(|b| b.spin_reversed),
+    ))
+}
+
+/// The vehicle of a build with the plane (ADR-0052 section 2 item 6):
+/// `FRAME_CLASS`, the board image's default class for -1, a plane always
+/// without the multirotor class; a plane on its `FW_AIRFRAME`. Sets the
+/// heartbeat's `MAV_TYPE`.
+#[cfg(feature = "class-plane")]
+fn vehicle_for(
+    table: &core_autopilot::params::Params,
+    image: Option<&BoardImage>,
+) -> core_vehicle::Vehicle {
+    let multirotor = core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(
+        table,
+        image.is_some_and(|b| b.spin_reversed),
+    ));
+    let plane = core_autopilot::plane::params::plane_selected(
+        table.class.frame_class,
+        image.is_some_and(|b| b.default_class == oxi_board::classes::PLANE),
+        cfg!(feature = "class-multirotor"),
+    );
+    let v = if plane {
+        core_vehicle::Vehicle::from_plane(core_vehicle::PlaneParams::from_code(
+            table.plane.airframe,
+        ))
+    } else {
+        None
+    };
+    VEHICLE_MAV_TYPE.store(if v.is_some() { 1 } else { 2 }, Ordering::Relaxed);
+    v.unwrap_or(multirotor)
+}
+
 /// Builds the control state (the output stage, the core with its config,
 /// the log feed) and puts it in [`CTRL`], before the loop timer starts.
 /// Returns the step clock's start and the loop rate. Out of line
@@ -363,10 +410,7 @@ pub(crate) fn install_ctrl(
         // file states (ADR-0030): all the control path takes of a vehicle.
         // The core learns the hover thrust in flight
         // (`Autopilot::hover_thrust`).
-        vehicle: core_vehicle::Vehicle::Multirotor(core_autopilot::params::vehicle(
-            table,
-            image.is_some_and(|b| b.spin_reversed),
-        )),
+        vehicle: vehicle_for(table, image),
         board_outputs: MOTOR_COUNT.load(Ordering::Relaxed),
         board_functions: image.map_or(
             core_autopilot::params::NO_BOARD_FUNCTIONS,
