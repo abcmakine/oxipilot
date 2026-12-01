@@ -3,9 +3,11 @@
 
 **Status:** Proposed (2026-12-01), by a worker session for the
 coordinator; decision-log row DL-new. A plan with no code change; stages
-PS1..PS5 below. Amends ADR-0034 (the store's `Flash` trait gains a
-program unit; a slot format 3 for media that program more than a word at
-a time) and DL306..DL310 (the FRAM stays, as one medium among several).
+PS1..PS5 below. Open questions decided by the coordinator for the
+owner on 2026-12-01 ("change cost is very low now"; the balance between
+hobby ease and industrial rigour) and written into the Decision.
+Amends ADR-0034 (the store's `Flash` trait gains a program unit; slot
+format 3, written on every medium, format 2 read only) and DL306..DL310 (the FRAM stays, as one medium among several).
 Absorbs ADR-0033's stage FC5 ("the parameter store by the board") into
 PS2. Touches ADR-0042 (OxiBoot never erases the store's sectors) and
 ADR-0049 (the gates already loop over every board file).
@@ -109,7 +111,9 @@ ADR-0034 chose two slots for that reason).
 
 2. **The medium is chosen by data, the board file first.** A board
    file's `[storage.params]` names the medium (`kind = "fram"` today,
-   `"nor"` later, `"internal"` to say the default explicitly). A board
+   `"nor"` later, `"internal"` for the MCU table's sectors). A board
+   that has an FRAM may still name `"internal"` (decided 2026-12-01),
+   behind item 8's overlap check; the Cube's board file keeps its FRAM. A board
    file that names none gets the MCU table's `[param_store]` (internal
    flash). Neither: no store; the board flies on its defaults, a Save is
    refused and the second parameter status line says so (DL308's rule,
@@ -144,6 +148,19 @@ ADR-0034 chose two slots for that reason).
    successful save, so a parameter read at boot (`BRD_*`, ADR-0045)
    applies the same way on every board.
 
+   **A save is fast where the medium allows it** (decided 2026-12-01):
+   on a medium whose erase does not stall the loop (the H7 store in the
+   other bank, an FRAM, a NOR flash), the spare slot (the one a save
+   would write) is erased in the background on the I/O executor after
+   boot and after each save, so a save only programs, then resets. The
+   store skips the erase when the target slot reads fully erased; a slot
+   that is not (the background erase not finished or cut) is erased by
+   the save itself, so the result is the same, only slower. Where the
+   erase would stall the loop (the store in the code's bank: F405,
+   ESP32) nothing is erased in the background and the save goes across
+   the reset as today. PS3 measures the H7 erase time and the worst loop
+   step during it.
+
 5. **What the control step may see: nothing.** The step never reads the
    store (the table is in RAM, loaded at boot); the store's code runs at
    boot or on the I/O executor; a run-time save touches only a bank or a
@@ -153,19 +170,49 @@ ADR-0034 chose two slots for that reason).
    with an IMU). No stage of this plan is expected to move a board's
    `hotpath` baseline; a stage that does says why in its PR.
 
-6. **The program unit is the medium's.** `store::Flash` gains the unit
-   (`program_bytes` from the MCU table for internal flash; 4 for FRAM and
-   NOR) and programs one unit at a time. A unit of 4 keeps today's slot
-   format 2 **byte for byte**: what the GEPRC and the Cube write does not
-   change. A unit larger than 4 (the H7's 32-byte flash word) cannot hold
-   the open mark and the commit in one unit, since a unit is programmed
-   once: such a medium writes **format 3**, in which the open mark, the
-   payload, the trailer body with its CRC, and the commit each occupy
-   whole units, and the last unit holds the sequence number, the version
-   and the magic at their format-2 places (-12, -8, -4 from the end, so
+6. **One write format everywhere: format 3, the unit a parameter.**
+   `store::Flash` gains the medium's program unit `U` (`program_bytes`
+   from the MCU table for internal flash: 4 on the F405, 32 on the H7; 4
+   for FRAM and NOR) and programs one unit at a time; a unit is
+   programmed once between erases. Format 2 cannot be written with a
+   32-byte unit (its open mark at -16 and its magic at -4 share one
+   unit), so **format 3 is the only format written, on every medium**,
+   and format 2 is **read only** (decided by the coordinator for the
+   owner, 2026-12-01: one write path, not two). Format 3's trailer:
+
+   - the **commit unit** is the slot's last `U` bytes and holds the magic
+     at -4; the words at -8 (version, 3), -12 (sequence) and -16 (CRC)
+     share it when `U` is 16 or more, and are units of their own,
+     programmed before the magic, when `U` is 4 or 8;
+   - the **body** words, at fixed places from the end: -20 trailer
+     length, -24 slot 0's fingerprint, -28/-32 OSD record room/offset,
+     -36/-40 core record room/offset, -44 payload length, -48 the unit
+     the slot was written with; the body is rounded up to whole units
+     (`round_up(48, U)`, unused bytes left `0xFF`);
+   - the **open mark** in a unit of its own just below the body, at
+     -(trailer length), programmed first; trailer length is
+     `round_up(48, U) + U` (52 B with a 4-byte unit, 96 B with 32);
+   - the CRC-32 covers the payload, the body bytes up to -20 and the
+     sequence and version words.
+
+   The order is the one ADR-0034 tests: open mark, payload units (a unit
+   all `0xFF` left erased), body units, the words before the commit when
+   they have units of their own, the commit unit last. With a 4-byte unit
+   this is format 2's order with the CRC moved from -20 to -16 and the
+   open mark moved below the body; with a 32-byte unit every mark has its
+   own unit. Magic, version and sequence keep their format-2 places, so
    ADR-0034 item 6a still recognises a slot of a version it does not
-   know). Every medium's reader reads formats 2 and 3. The exact byte map
-   is PS1's, with its power-cut tests.
+   know. A reader takes the unit and the record places from the slot,
+   never from the medium.
+
+   **Migration on the same medium:** a slot in format 2 (the GEPRC's
+   internal flash, the Cube's FRAM) or the F15g single-slot layout loads
+   at boot as before; the next save writes the other slot in format 3,
+   and from then on the newest slot is format 3. Nothing stored is lost:
+   until that save the format-2 slot stays current. A downgrade to a
+   firmware that reads only format 2 after such a save meets "newer format
+   in flash, not loaded" (ADR-0034 item 6a) and refuses arming until a
+   Save; that is the cost of one write path.
 
 7. **A torn unit is an invalid slot, never a fault.** A medium whose
    cut program can leave an unreadable unit (`ecc = true` in the MCU
@@ -188,12 +235,12 @@ ADR-0034 chose two slots for that reason).
 
 9. **Migration: nothing stored is lost.**
    - **GEPRC F405** (internal flash, sectors 10 and 9, format 2): its
-     board file names nothing, so the MCU table's sectors stay its store;
-     unit 4, format 2, the same bytes. A stored table loads unchanged
-     after every stage.
+     board file names nothing, so the MCU table's sectors stay its store,
+     unit 4. Its format-2 table loads after every stage; its next save
+     writes format 3 (item 6).
    - **Cube Orange** (FRAM, slots at bytes 0 and 4656, format 2): its
      board file names the FRAM, so it stays there, at the same places,
-     unit 4, format 2. A stored table loads unchanged after every stage.
+     unit 4. As the GEPRC: format 2 loads, the next save writes format 3.
    - **Kakute H7** (nothing of ours stored): sectors 15 and 14 may hold
      another autopilot's data (PX4 keeps its parameters in sector 15).
      It loads as "nothing stored", and only the operator's Save writes
@@ -202,11 +249,12 @@ ADR-0034 chose two slots for that reason).
      autopilot's parameter file before the first Save, as on the Cube.
    - **A board whose medium changes** (a board file that adds an FRAM
      later, or names another kind): the parameters in the old medium are
-     not copied; the boot says "nothing stored" and the status line names
-     the new medium. A one-time import is an open question below.
-   - **Downgrade**: the GEPRC and the Cube keep format 2, so an older
-     firmware reads them as before. Format 3 exists only where no older
-     firmware had a store.
+     not imported (decided 2026-12-01); the boot says "nothing stored"
+     and the status line names the new medium. This is distinct from the
+     format migration of item 6, which happens on the same medium.
+   - **Downgrade**: before the first save of the new firmware an older
+     firmware reads the format-2 table as before; after it, item 6's
+     "newer format" refusal applies.
 
 ## Stages
 
@@ -217,9 +265,9 @@ hundred bytes. The coordinator benches before the merge (DL303).
 
 | Stage | Area and files | Gates | Bench |
 |---|---|---|---|
-| **PS1** the program unit and format 3 (host only) | Core: `crates/params/src/store.rs` and `store/tests.rs` (the unit in `Flash`; format 3's byte map; the reader for 2 and 3; a torn unit read as "unreadable"; DL310's foreign-slot rule moved from the FRAM driver into the store if it is not there); the F4 and FRAM `Flash` implementations pass unit 4 | `core`, then `firmware` (the F405 and Cube builds held) | GEPRC and Cube: a table stored before the update loads after it; change, Save, power off and on, kept |
+| **PS1** the program unit and format 3 (host only) | Core: `crates/params/src/store.rs` and `store/tests.rs` (the unit in `Flash`; format 3 written, format 2 and F15g read; a torn unit read as an unreadable slot; the save skips the erase of a target that reads erased, and `erase_spare` for item 4's background erase); the F4 and FRAM `Flash` implementations pass unit 4 | `core`, `quick`, then `firmware` (the F405 and Cube builds held) | GEPRC and Cube: a format-2 table stored before the update loads after it; change, Save (now format 3), power off and on, kept |
 | **PS2** the medium by the board (absorbs FC5) | Firmware and platform: the FRAM out of `platform-embassy/src/h7/param_flash.rs` into a family-independent `param_fram.rs`; a family-independent `param_store.rs` (the medium, its save timing from `build.rs`'s constants); `firmware/build.rs` (medium from `[storage.params]` or `[param_store]`, `oxi_fram`, the save timing); `store_h7.rs` renamed `store.rs`, `params.rs`, `main.rs`, `tasks.toml`; Boards: `crates/board` `STORAGE_KINDS` gains `"internal"` | `firmware` | As PS1 on GEPRC and Cube (no behaviour change); the Kakute still says "no store", now from the MCU table having none |
-| **PS3** H7 internal flash | Platform: `platform-embassy/src/h7/param_flash.rs` becomes the H7 internal flash medium (bank and `SNB` from the sector, 32-byte program, busy wait with timer awaits, cache invalidate, ECC-guarded boot read); Boards: `mcu/stm32h743.toml`, `mcu/stm32h757.toml` (`[param_store]`, `params` out of `[boot_layout]`) | `firmware`, `boards` | Kakute: change, Save, the board resets, power off and on, kept; the worst step on the link during a Save as before (the erase in bank 2 does not stall the step); USB pulled during a Save's erase and during its program: the next boot loads the old or the new table, no fault; Save refused while armed. Cube: still the FRAM, PS1's check |
+| **PS3** H7 internal flash and the background erase | Platform: `platform-embassy/src/h7/param_flash.rs` becomes the H7 internal flash medium (bank and `SNB` from the sector, 32-byte program, busy wait with timer awaits, cache invalidate, ECC-guarded boot read); the spare slot's background erase after boot and after a save (item 4) on the media that do not stall, the FRAM included; Boards: `mcu/stm32h743.toml`, `mcu/stm32h757.toml` (`[param_store]`, `params` out of `[boot_layout]`) | `firmware`, `boards` | Kakute: change, Save, the board resets, power off and on, kept; the erase time measured, and the worst step on the link during the background erase and a Save as before (the erase in bank 2 does not stall the step); USB pulled during a Save's erase and during its program: the next boot loads the old or the new table, no fault; Save refused while armed. Cube: still the FRAM, PS1's check |
 | **PS4** nobody else erases the store | Bootloader: `crates/oxiboot` (its update writes skip `[param_store]` sectors; a Save and an update never in flight together); Boards: `tools/boardlint` (overlap of a boot region with the store refused) | `boot`, `boards` | Kakute: a stored table survives a firmware update through OxiBoot. GEPRC: the same |
 | **PS5** (when a board needs it) SPI NOR, ESP32 flash | Platform and drivers: a NOR medium (`kind = "nor"`, JEDEC id, 4 KB sectors) beside the FRAM; the ESP32's flash medium (code from the same flash: across a reset, as the F405) | `firmware` | The board that brings it |
 
@@ -240,9 +288,9 @@ updated through OxiBoot with a table stored. PS5 is not scheduled.
   20 000 Saves, automatic hover saves included.
 - A Save on the H7 internal flash takes seconds before the reset
   (the erase); the operator sees the reset later than on the Cube.
-- Format 3 is a second slot format to keep. It is written only by media
-  with a unit larger than a word; format 2 stays the one on every board
-  flying today.
+- One write path (format 3) on every medium; format 2 and F15g are
+  kept as readers only, for the tables on boards today. A downgrade after
+  the first new save meets the "newer format" refusal.
 - An ECC-guarded read is new `unsafe`-adjacent platform code (ADR-0032:
   `SAFETY` notes, the `unsafe` gate).
 
@@ -272,19 +320,17 @@ updated through OxiBoot with a table stored. PS5 is not scheduled.
 - **Format 2 on the H7 with the open mark dropped**: the open mark tells
   a cut save of ours from another program's data (DL310); format 3 keeps
   it in its own unit instead.
+- **Format 2 written where the unit is 4, format 3 only on the H7**: two
+  write paths to test and keep; the owner chose one (2026-12-01).
+- **Importing the old medium's table when a board's medium changes**:
+  a rare event that two drivers in one image would pay for on every
+  board.
+- **Erasing at save time on every medium**: seconds of waiting on the
+  H7 for no reason where the erase can run in the background.
 
-## Open questions for the owner
+## Open questions
 
-1. A board with an FRAM that names `kind = "internal"` (the Cube moved to
-   flash): allowed by the schema, refused by `boardlint` on a board whose
-   bootloader erases the store's bank? Recommended: allowed, with the
-   overlap check of item 8; the Cube's file stays on the FRAM.
-2. When a board's medium changes, import the old medium's table once at
-   boot? Recommended: not now (one medium per board; the boot says
-   "nothing stored"); revisit when a board actually changes.
-3. On the H7 a Save takes the erase's seconds before the reset. Is that
-   acceptable for the operator, or should the slot to be written be
-   erased ahead of time (after each boot, while disarmed), so a Save only
-   programs? Recommended: measure first in PS3; pre-erase is a later
-   refinement that the store's format already allows (an erased target
-   slot is a valid starting state).
+None left: the three questions of the first draft (internal flash on a
+board with an FRAM, importing a table after a medium change, the H7's
+slow save) are decided in items 2, 9 and 4, together with the single
+write format of item 6.
