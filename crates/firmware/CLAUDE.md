@@ -14,17 +14,19 @@ baro set-up, the loop timer, `install_ctrl`), `io.rs` (`io_main`),
 ## Build
 
 ```
-cargo build --release                                            # default board (GEPRC F405)
-OXI_BOARD=../../boards/crazyflie-2-1.toml cargo build --release  # a named board
-OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
-    --no-default-features --features mcu-stm32h743 \
-    --target-dir target/stm32h743-cube-orange                    # the H7
+bash tools/fw-build.sh cube-orange    # from the repo root: any board file
+cargo build --release                  # here: the default board (GEPRC F405)
 ```
+
+`tools/fw-build.sh <board>` (ADR-0049) is the build the gates and the
+bench script use: the feature `mcu-<mcu>` from the board's `mcu`, the
+target from the MCU table, `OXI_BOARD`, and `target/<mcu>-<board>` as
+the target directory; it prints the ELF and the generated `memory.x`.
 
 The drivers an image carries are its board file's (ADR-0047 DM2: the
 `type` and `alternatives` of its sensors, the sets in `[drivers]
-external`; without `OXI_BOARD` the GEPRC F405's), so `hotpath` measures
-the default board's step only. The MCU is a feature, one per
+external`; without `OXI_BOARD` the GEPRC F405's), so every board has a
+step of its own. The MCU is a feature, one per
 `mcu/<name>.toml` (`mcu-stm32f405` by default); the H7's link layout, clock and peripheral numbers come from its
 table (`[link]`, `[clock]`, `[periph.*]`).
 
@@ -54,7 +56,8 @@ up to the main checkout's workspace and refuses the build.
   text and the book are polished.
 - **The control step** (`TIM6_DAC` and what it reaches) is under the
   `hotpath` gate: a change there is accepted with `HOTPATH_WRITE=1` and a
-  reason in the PR. The size budget is the `size` gate.
+  reason in the PR. The size budget is the `size` gate: every board's
+  image against its MCU's FLASH and RAM regions (for the F405, slot A).
 - **Status texts** rotate through numbered slots in `link.rs` (search
   `slots =`); the bench profile and `RID_REQUIRED` 0 take every other
   second. A text is at most 50 bytes.

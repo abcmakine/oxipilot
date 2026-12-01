@@ -44,7 +44,7 @@ Context is the cost: every turn re-reads the whole session. So:
 6. **Gates.** A worker runs its area's tier: `bash tools/ci/gates.sh
    <tier>` with the tier of the Areas table below (`quick` is
    `fmt lint test`; a change touching only `docs/` and `*.md` files runs
-   `docs`, which is `docs fmt`; `--dry-run` lists the gates). All 17
+   `docs`, which is `docs fmt`; `--dry-run` lists the gates). All 16
    (`full`, the default) are run once, by the coordinator, before a merge,
    with `DOCS_FINAL=1` after `tools/ci/dl-assign.sh` (DL302). Read
    an area's traps (below, and the area's own `CLAUDE.md`) before the
@@ -69,7 +69,7 @@ all: `bash tools/ci/gates.sh <tier>`.
 | Area | Paths | Tier: its gates | Read first |
 |---|---|---|---|
 | Core | `crates/core-*`, `crates/params`, `crates/report`, `tools/paramgen`, `tools/magtable` | `core`: `nostd`, `hotpath`, `scenarios`, `forbidden` | the ADR in the brief; book `subsystems/` page of the topic |
-| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe`, `tools/bench` | `firmware`: `size`, `hotpath`, `h7`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
+| Firmware and platform | `crates/firmware`, `crates/platform-embassy`, `crates/hal`, `crates/drivers`, `crates/osd`, `crates/esc`, `crates/platform-host` and `crates/platform-hil` (empty placeholders), `tools/fwstamp`, `tools/hotpath`, `tools/sizecheck`, `tools/blprobe`, `tools/bench` | `firmware`: `size`, `hotpath`, `unsafe`, `boardlint` | `crates/firmware/CLAUDE.md` |
 | Bootloader | `crates/oxiboot` (own workspace; its logic is host-tested) | `boot`: `oxiboot`, `unsafe`, `nostd` | ADR-0042; book `subsystems/oxiboot.md` |
 | Boards | `boards/`, `mcu/`, `crates/board`, `tools/boardlint` | `boards`: `boardlint` | book `guides/add-board.md` |
 | Protocols | `crates/mavlink`, `crates/crtp`, `crates/plain*`, `crates/bus` | `protocols`: `nostd`, `loom` | book `reference/mavlink.md` |
@@ -116,7 +116,8 @@ all: `bash tools/ci/gates.sh <tier>`.
    integer-scaled (`lat_1e7`).
 6. **No panics in the core.** An out-of-range index returns `None`, division
    by zero produces a neutral value, a `NaN` input is pulled to the safe side.
-7. **F405 size budget.** If it is exceeded, the PR is rejected. History:
+7. **Size budget.** Every board's image fits the flash and RAM regions of
+   its MCU table (gate `size`, ADR-0049); if one does not, the PR is rejected. History:
    `docs/work-packages.md` → "Size history" (its last row is of
    2026-11-21; later sizes are in the notes of each package's ADR).
 8. **The control loop is not async** (ADR-0002). Async is for I/O only.
@@ -137,7 +138,7 @@ cd crates/firmware && cargo build --release  # F405 binary
 cargo run --release -p sim-runner -- --alt 10 --duration 3   # SITL
 cargo run --release -p sim-runner -- --scenario scenarios   # TOML scenarios (0 passed / 1 failed / 2 invalid)
 cargo run --release -p replay -- target/u.oxl   # re-run a log in the core
-bash tools/ci/gates.sh [gate|tier...]    # all 17 gates (full), or the named gates and tiers
+bash tools/ci/gates.sh [gate|tier...]    # all 16 gates (full), or the named gates and tiers
 bash tools/ci/gates.sh --dry-run core    # the gates a tier runs, none run
 bash tools/ci/dl-assign.sh                  # coordinator, before a merge: ids for the `DL-new` rows
 bash tools/bench/cube-flash.sh --pack-only  # Cube image built and packed (the load is the coordinator's)
@@ -147,9 +148,10 @@ cd crates/oxiboot && cargo build --release --target thumbv7em-none-eabihf   # Ox
 ```
 
 Gate names: `fmt lint test loom nostd deps licence forbidden unsafe size
-hotpath h7 scenarios boardlint docs jsbsim oxiboot` (`oxiboot` tests OxiBoot on
-the host and builds it for each chip family within its region; `h7` builds the STM32H743
-firmware for `boards/cube-orange.toml` and checks its size). GitHub Actions is off (since
+hotpath scenarios boardlint docs jsbsim oxiboot` (`size` builds every board file
+with `tools/fw-build.sh` and checks it against its MCU's regions; `oxiboot` tests
+OxiBoot on the host and builds it for each chip family within its region; no gate
+names a board or a chip family, ADR-0049). GitHub Actions is off (since
 2026-11-20): the gate is this script, run locally, and a PR says "locally".
 
 In every work package the relevant page of the developer book is updated in
@@ -197,7 +199,7 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   shell tool's parser: write files with Write/Edit, then run them.
 - `.gitignore` has `target/` (not the root `/target`): `crates/firmware/target`
   is a separate directory.
-- All 17 gates run inside `.claude/worktrees/*` (DL246): `crates/firmware`
+- All 16 gates run inside `.claude/worktrees/*` (DL246): `crates/firmware`
   and `crates/platform-embassy` carry their own `[workspace]`, as
   `crates/oxiboot` does. Never remove those tables: without one, cargo
   walks past the worktree's root manifest (which only excludes the crate)

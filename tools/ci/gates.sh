@@ -17,7 +17,8 @@
 # change touching only docs/ and *.md files runs it.
 #
 # Gates: fmt, lint, test, loom, nostd, deps, licence, forbidden, unsafe, size, hotpath,
-# h7, scenarios, boardlint, docs, jsbsim, oxiboot
+# scenarios, boardlint, docs, jsbsim, oxiboot (none names a board or a chip
+# family: they loop over boards/*.toml and mcu/*.toml, ADR-0049)
 # (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
 # so they are kept as they are)
 #
@@ -29,12 +30,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 TARGET="thumbv7em-none-eabihf"
-
-# F405 size budget, bytes. For now the physical limits (1 MB flash, 128 KB
-# SRAM; CCM separate). Narrowing it is a budget decision: the value is changed
-# here or with a CI environment variable, the measurement history is in docs/work-packages.md.
-FLASH_BUDGET_B="${FLASH_BUDGET_B:-1048576}"
-RAM_BUDGET_B="${RAM_BUDGET_B:-131072}"
 
 # The accepted third-party licences (docs/licensing.md §3: MIT, Apache-2.0,
 # BSD-2/3, Unicode, Zlib, ISC), as SPDX identifiers. This is the only list:
@@ -412,84 +407,66 @@ gate_unsafe() {
         END { printf "%d lines in %d files; %d crate roots forbid unsafe\n", n, f, c }'
 }
 
-gate_size() {
-    section "F405 size budget"
-    (cd crates/firmware && cargo build --release) || {
-        fail "firmware did not build"
-        return
-    }
-    local host size elf
-    host="$(rustc -vV | sed -n 's/^host: //p')"
-    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
-    [[ -x "$size" ]] || size="$size.exe"
-    elf="crates/firmware/target/$TARGET/release/firmware"
-    if [[ ! -x "$size" ]]; then
-        fail "llvm-size not found (is the llvm-tools component installed?)"
-        return
-    fi
-
-    local measured flash ram
-    measured="$("$size" -A "$elf")"
-    echo "$measured"
-    # Flash: vector table + code + read-only data + the initial image of
-    # .data. RAM: .data + .bss (stack excluded).
-    flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
-    ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
-
-    printf 'flash: %d / %d B   ram: %d / %d B\n' "$flash" "$FLASH_BUDGET_B" "$ram" "$RAM_BUDGET_B"
-    summary "### F405 size"
-    summary ""
-    summary "| | Measured | Budget |"
-    summary "|---|---|---|"
-    summary "| Flash | $flash B | $FLASH_BUDGET_B B |"
-    summary "| Static RAM | $ram B | $RAM_BUDGET_B B |"
-
-    ((flash <= FLASH_BUDGET_B)) || fail "flash budget exceeded: $flash > $FLASH_BUDGET_B"
-    ((ram <= RAM_BUDGET_B)) || fail "RAM budget exceeded: $ram > $RAM_BUDGET_B"
+# The firmware of every board file, built once per run (ADR-0049): `size`
+# and `hotpath` share the builds. fw_build_all fills FW_STATE[<board>]
+# with ok, nofeature or failed, and FW_ELF / FW_MEMX with the paths.
+declare -A FW_STATE=() FW_ELF=() FW_MEMX=()
+FW_BUILT=0
+fw_build_all() {
+    ((FW_BUILT)) && return 0
+    FW_BUILT=1
+    local f board out rc
+    for f in boards/*.toml; do
+        board="$(basename "$f" .toml)"
+        out="$(bash tools/fw-build.sh "$board")"
+        rc=$?
+        case $rc in
+        0)
+            FW_STATE[$board]=ok
+            FW_ELF[$board]="$(echo "$out" | sed -n 1p)"
+            FW_MEMX[$board]="$(echo "$out" | sed -n 2p)"
+            ;;
+        3) FW_STATE[$board]=nofeature ;;
+        *) FW_STATE[$board]=failed ;;
+        esac
+    done
 }
 
-gate_h7() {
-    # ADR-0033: the second MCU family is built in every gate run (BC7c:
-    # type-check; BC7d: a release build that links). The firmware for the
-    # H7 reference board is built and its flash and static RAM measured
-    # against the regions of the memory.x its build.rs generated from the
-    # MCU table's [link] (the FLASH region after the board's offset, RAM).
-    # Cargo cannot pick a feature from an environment variable, so the MCU
-    # feature is read here from the board file's `mcu`; the firmware's
-    # build.rs checks that feature against the board and the MCU table.
-    # H7_BOARDS="cube-orange ..." builds other H7 boards.
-    section "H7 firmware (build and size)"
-    local board mcu dir elf memx measured flash ram flash_max ram_max host size
-    host="$(rustc -vV | sed -n 's/^host: //p')"
-    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
-    [[ -x "$size" ]] || size="$size.exe"
-    for board in ${H7_BOARDS:-cube-orange}; do
-        mcu="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "boards/$board.toml" | head -1)"
-        if [[ -z "$mcu" ]]; then
-            fail "h7: boards/$board.toml names no mcu"
-            continue
-        fi
-        dir="target/$mcu-$board"
-        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo build --release \
-            --no-default-features --features "mcu-$mcu" --target-dir "$dir") || {
-            fail "h7: the firmware does not build for $board (mcu-$mcu)"
-            continue
-        }
-        elf="crates/firmware/$dir/$TARGET/release/firmware"
-        memx="$(ls -t crates/firmware/"$dir"/$TARGET/release/build/firmware-*/out/memory.x 2>/dev/null | head -1)"
-        if [[ ! -x "$size" || -z "$memx" ]]; then
-            fail "h7: llvm-size or the generated memory.x not found ($board)"
-            continue
-        fi
-        flash_max="$(awk '$1 == "FLASH" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        ram_max="$(awk '$1 == "RAM" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        measured="$("$size" -A "$elf")"
-        flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
-        ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
-        printf '%s (%s): flash %d / %d B   ram %d / %d B (stack in its own region)\n' \
-            "$board" "$mcu" "$flash" "$flash_max" "$ram" "$ram_max"
-        ((flash <= flash_max)) || fail "h7: flash budget exceeded on $board: $flash > $flash_max"
-        ((ram <= ram_max)) || fail "h7: RAM budget exceeded on $board: $ram > $ram_max"
+# A workspace tool's release binary, built once (sizecheck, hotpath).
+host_tool() {
+    cargo build --quiet --release -p "$1" || return 1
+    if [[ -x "target/release/$1.exe" ]]; then
+        echo "target/release/$1.exe"
+    else
+        echo "target/release/$1"
+    fi
+}
+
+gate_size() {
+    # ADR-0049: every board file is built (tools/fw-build.sh: the feature
+    # mcu-<mcu> from the board's `mcu`, the target from the MCU table) and
+    # its flash and static RAM are measured against the FLASH and RAM
+    # regions of the memory.x its build.rs generated from the MCU table
+    # (FLASH is the firmware slot of the [boot_layout], or the board's
+    # app offset; the stack is not counted). There is no budget in this
+    # script: the limit is the region. A board whose MCU has no firmware
+    # feature yet is reported, not failed.
+    section "firmware size (every board, its MCU's regions)"
+    local tool board
+    tool="$(host_tool sizecheck)" || {
+        fail "size: the sizecheck tool did not build"
+        return
+    }
+    fw_build_all
+    for board in $(printf '%s\n' "${!FW_STATE[@]}" | sort); do
+        case "${FW_STATE[$board]}" in
+        nofeature) echo "$board: no firmware feature for its MCU yet (not built)" ;;
+        failed) fail "size: the firmware does not build for $board" ;;
+        ok)
+            "$tool" --elf "${FW_ELF[$board]}" --memory-x "${FW_MEMX[$board]}" --label "$board" ||
+                fail "size: $board does not fit its MCU's regions"
+            ;;
+        esac
     done
 }
 
@@ -676,7 +653,7 @@ gate_oxiboot() {
     done
 }
 
-ALL_GATES=(fmt lint test loom nostd deps licence forbidden unsafe size hotpath h7 scenarios boardlint docs jsbsim oxiboot)
+ALL_GATES=(fmt lint test loom nostd deps licence forbidden unsafe size hotpath scenarios boardlint docs jsbsim oxiboot)
 # Tiers: named sets of gates (decision of 2026-11-27). One per area of
 # CLAUDE.md's Areas table; `docs` is the docs gate with fmt, enough for a
 # change that touches only docs/ and *.md files; `full` is every gate.
@@ -684,7 +661,7 @@ tier_gates() {
     case "$1" in
     quick) echo "fmt lint test" ;;
     core) echo "fmt lint test nostd hotpath scenarios forbidden" ;;
-    firmware) echo "fmt lint test size hotpath h7 unsafe boardlint" ;;
+    firmware) echo "fmt lint test size hotpath unsafe boardlint" ;;
     boot) echo "fmt lint test oxiboot unsafe nostd" ;;
     boards) echo "fmt lint test boardlint" ;;
     protocols) echo "fmt lint test nostd loom" ;;

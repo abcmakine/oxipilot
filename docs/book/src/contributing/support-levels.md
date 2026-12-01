@@ -20,7 +20,7 @@ propellers off; since 2026-11-26 under OxiBoot, ADR-0042 OB4), the
 Crazyflie 2.1+ (`boards/crazyflie-2-1.toml`, ADR-0024; flashed, thrust
 hops, no real flight yet) and the owner's Cube Orange
 (`boards/cube-orange.toml`, STM32H743, ADR-0033). On the Cube the
-firmware is built by the `h7` gate and started for the first time on
+firmware is built by the `size` gate (every board, ADR-0049) and started for the first time on
 2026-11-26 (ADR-0033 "BC7g notes", DL229): USB, the 1 kHz loop, the
 heartbeat and a reboot through the bootloader were seen. Since the SPI
 start-up fix of the same day (ADR-0033 "BC7h notes", DL231) the
