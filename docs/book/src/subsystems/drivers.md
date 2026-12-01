@@ -295,7 +295,7 @@ converted to the expected value, and a bus error.
   when turning are not checked yet, so `cw270_flip` is still unverified.
   **The strength that changed (CO16, 2026-12-01):** turned by hand it read
   353 to 1147 mG, steady at each attitude, against the Earth's 450..480.
-  Checked against the datasheet and PX4's driver (DL-new-akdrv): the
+  Checked against the datasheet and PX4's driver (DL392): the
   scale (1.5 mG per count, gauss into the estimator), the burst reading
   through `ST2` (which releases the AK09916's data lock), `DRDY` and
   `HOFL`, the little-endian words, the axes (`(x, -y, -z)` and
