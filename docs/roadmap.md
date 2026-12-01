@@ -275,7 +275,7 @@ Goal: more vehicle classes on the same core, each a build feature chosen per boa
 | F1b | Motor failure handling | A failed motor's column is removed and the mixer rebuilt (ADR-0019 motor-enable mask); a hexa or octo keeps flying and lands in SITL (a quad is not covered) | code, flight |
 | F2 | Vehicle class by parameter | Rover, plane and VTOL selectable without reflashing; the abstraction holds for a rover first | code |
 | F3 | Rover | Ackermann and differential drive on a real vehicle | code, flight |
-| F4 | Fixed wing | Stabilized flight, then navigation | code, flight |
+| F4 | Fixed wing | Stabilized flight, then navigation. Started 2026-12-01: plan ADR-0052 (Proposed), stages FW1..FW9 | code, flight |
 | F5 | VTOL transition | Transition logic and tests | code, flight |
 | F6 | Surface vehicle | Estimator measurement models for water | code |
 | F7 | H7 port and Tier 1 profile | Full estimator, room for TinyMPC. The port itself is track BC7 (ADR-0033); what is left here is the Tier 1 profile | code, board |
