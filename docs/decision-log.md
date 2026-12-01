@@ -12,8 +12,7 @@ file per hundred ids (DL294):
 [`dl-000-099.md`](decisions/dl-000-099.md),
 [`dl-100-199.md`](decisions/dl-100-199.md),
 [`dl-200-299.md`](decisions/dl-200-299.md),
-[`dl-300-399.md`](decisions/dl-300-399.md),
-[`dl-400-499.md`](decisions/dl-400-499.md). To read one row, search its id
+[`dl-300-399.md`](decisions/dl-300-399.md). To read one row, search its id
 in that folder: `grep -h "^| DL155 " docs/decisions/*.md`.
 
 **Who decides.** Until 2026-11-21 every design question and every merge was
@@ -446,9 +445,4 @@ marked "not used" was not used on `main` when the log was split
 | DL386 | 2026-12-01 | Worker session | USB re-attach (soft disconnect, 250 ms) when the IN direction stays stopped 3 s while a host is there; the IN cancel clears a stale NAK-effective flag first |
 | DL387 | 2026-12-01 | Worker session | ADR-0052 FW2: `Vehicle::Plane` behind the `plane` / `class-plane` features, airframe as a table entry (conventional default, flying wing, V-tail) mixed by the allocation; Manual, glide in other armed modes, kill stops the motor only; `FW_AIRFRAME`, `FW_TRIM_*`, `FRAME_CLASS` -1; `MAV_TYPE` 1; multirotor code still in every build |
 | DL388 | 2026-12-01 | Worker session | A refused compass resets the heading only when believable: a consistency window (innovation, strength, yaw swept), distrust after an inconsistent one until a tested turn, reset to the window's mean only when slow, with GNSS only at rest on the ground; every reset announced with its size (`HeadingReset { delta_deg }`), a compass kept out reported once (`CompassInconsistent`) |
-
-## DL400 to DL499: [`decisions/dl-400-499.md`](decisions/dl-400-499.md)
-
-| Id | Date | Who | Decision (start of the row) |
-|---|---|---|---|
-| DL-new | 2026-12-02 | Owner, through the coordinator | Release files per board: without the bootloader, and with it from address 0 where the board is on an OxiBoot layout (`tools/release.sh`, `target/release/<uid>/`, manifest); local board pages generated into `site/boards/` (`tools/release/site.pl`) |
+| DL389 | 2026-12-02 | Owner, through the coordinator | Release files per board: without the bootloader, and with it from address 0 where the board is on an OxiBoot layout (`tools/release.sh`, `target/release/<uid>/`, manifest); local board pages generated into `site/boards/` (`tools/release/site.pl`) |

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # Release files and board pages
 
-Each board gets two kinds of file (DL-new): one **without the bootloader**,
+Each board gets two kinds of file (DL389): one **without the bootloader**,
 for a board that already has one, and one **with the bootloader**, written
 from flash address 0, for a board that has none yet. Many boards (the
 Cube Orange among them) have no BOOT button, so a first install cannot
