@@ -80,7 +80,7 @@ use oxi_board::image::{BoardImage, NONE};
 use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
 #[cfg(oxi_family = "stm32f4")]
 use oxi_drivers::BusHandle;
-use oxi_drivers::usb::{OutState, OutWatch};
+use oxi_drivers::usb::{InWatch, OutState, OutWatch};
 use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
