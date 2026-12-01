@@ -36,6 +36,7 @@ these checks measure, and another project's file is not opened for it.
 
 | Id | Check | Seen |
 |---|---|---|
+| CO12 | Parameter store PS1 (ADR-0050) with the first-flight fixes (`bf5757f`, merged as PR 146 and PR 147) through `tools/bench/cube-flash.sh`: the old format-2 FRAM table loaded, all 142 visible values the same as before the load (lists compared). Save, reset and reload work; both FRAM slots are now written by the new firmware (sequence numbers 2 and 3). The first boot printed `params: 1 stored values not applied`: one entry of the old table was not applied, not identified; the visible parameters are unchanged. | 2026-12-01, coordinator |
 | CO11 | `main` 9023d64 (after PR 134 to 137) through `tools/bench/cube-flash.sh`: the bootloader CRC matched, `Oxipilot 0.1.0 (9023d642) cube-orange` (the version report of DL360), `firmware crc ok; slot A, interim`, params from FRAM, loop worst 249 us, 0 overruns, 0 IMU errors, `baro ms5611` err 0, 6 motor outputs framed; no RC on this board | 2026-12-01 |
 | - | Bootloader read and first load (ADR-0033 BC7e B1 to B6) | 2026-11-26 (BC7e, BC7g notes) |
 | - | First start: USB 0.5 s after start, loop at 1 kHz, heartbeat and status texts in OxiDeck, reboot through the bootloader | 2026-11-26 (BC7g, DL229) |
