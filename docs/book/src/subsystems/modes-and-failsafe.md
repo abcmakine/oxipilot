@@ -874,7 +874,8 @@ can be checked on the desk ([bench profile](compliance.md#bench-profile)).
 In Stabilize and Manual the pilot's hand is the thrust: no ramp, landed
 after the 300 ms, and landed does not cut the motors. The stick is the
 motor command (ADR-0030); with the stick above idle the rate loop runs on
-the ground too (its integrator only above idle + 0.01, PX4's rule). The
+the ground too (P and D; its integrator is held at zero while landed,
+[control](control.md#rate-pid-adr-0030)). The
 thrust is no guide to "below hover" until the hover thrust is learned (a
 thrust-to-weight 6.5 quad hovers at a 39 % command against the default
 `THR_HOVER` 0.5; a level hover used to latch landed in the air and cut the
@@ -884,12 +885,17 @@ torque), so with a manual throttle:
   (without one "still" means nothing, as in SafetyOverride), as PX4
   effectively requires; or the stick at the bottom for 8 s (PX4's
   minimum-thrust time), with or without a vertical estimate, unless the
-  estimate measures a fall of 1 m/s or more (DL351);
-- **take-off** needs the stick above the bottom and one of: thrust at
+  estimate measures a fall of 1 m/s or more (DL351); either way not while
+  the roll-pitch rate is above 20 deg/s or the vehicle is in free fall
+  (PX4's maybe-landed conditions, DL-new-takeoff);
+- **take-off** needs the stick above the bottom and one of: the IMU's
+  lift-off cue (roll-pitch rate above 8 deg/s for 0.2 s, which a vehicle on
+  its feet cannot make; DL-new-takeoff, measured on the first flight), thrust at
   90 % of the learned hover, a climb above 0.15 m/s, or a rise of 0.5 m
   over the height the vehicle last idled at on the ground. Without a
   vertical estimate the stick above the bottom is a take-off: losing the
-  torque in the air is the worse mistake;
+  torque in the air is the worse mistake. Details and the flight that
+  asked for the cue: [control](control.md#take-off-adr-0030);
 - the idle disarm timer runs only with the stick at the bottom.
 
 The hover thrust estimate keeps learning while a manual-throttle

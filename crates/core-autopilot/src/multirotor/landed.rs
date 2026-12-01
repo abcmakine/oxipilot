@@ -172,16 +172,26 @@ impl Autopilot {
     /// 15 % stick, which a default hover of 0.5 reads as a share of hover, and a
     /// level hover looked like "wants down and still" and latched landed in
     /// the air. So, as PX4 and ArduPilot effectively require:
-    /// - **Landing** needs the stick at the bottom (`at_min`) and a
-    ///   vertical estimate (without it "still" means nothing, as in
-    ///   SafetyOverride).
+    /// - **Landing** needs the stick at the bottom (`at_min`), a vertical
+    ///   estimate (without it "still" means nothing, as in SafetyOverride),
+    ///   and, as PX4's maybe-landed state, no roll-pitch rotation above
+    ///   20 deg/s and no free fall (`liftoff.rs`): a vehicle tumbling or
+    ///   dropping with the stick at the bottom is in the air.
     /// - **Take-off** needs the stick above the bottom and one of: the
-    ///   thrust at 90 % of the (learned) hover, a climb above
-    ///   `STILL_CLIMB_MPS`, or a rise of `TAKEOFF_RISE_M` over the height
-    ///   the vehicle last idled at. Without a vertical estimate nothing
-    ///   can tell the ground from the air; the stick above the bottom is
-    ///   then a take-off, because losing the torque in the air is the worse
-    ///   mistake (on the ground the rate loop may build up some torque).
+    ///   IMU's lift-off cue (roll-pitch rotation a vehicle on its feet
+    ///   cannot make, `liftoff.rs`), the thrust at 90 % of the (learned)
+    ///   hover, a climb above `STILL_CLIMB_MPS`, or a rise of
+    ///   `TAKEOFF_RISE_M` over the height the vehicle last idled at. The
+    ///   lift-off cue is the one that does not depend on `THR_HOVER` or the
+    ///   barometer: on the first flight (GEPRC F405, 2026-12-01) the quad
+    ///   hovered at 0.20..0.22 under the 0.27 that 0.9 x `THR_HOVER` 0.3
+    ///   asked, and rotor wash pulled the height estimate down 1..4 m at
+    ///   spool-up, so neither the thrust nor the climb path fired and the
+    ///   no-take-off guard disarmed it in the air. The climb path reads an
+    ///   upward speed only, so the wash's drop never fakes a take-off.
+    ///   Without a vertical estimate nothing can tell the ground from the
+    ///   air; the stick above the bottom is then a take-off, because losing
+    ///   the torque in the air is the worse mistake.
     pub(crate) fn manual_takeoff_landing(
         &self,
         st: &core_types::State,
@@ -193,8 +203,18 @@ impl Autopilot {
         let vertical = st.flags.vertical_valid;
         let rise = st.altitude_m() - self.landed_alt_m;
         let up = !at_min
-            && (c >= 0.9 * hover || !vertical || climb > STILL_CLIMB_MPS || rise > TAKEOFF_RISE_M);
-        (up, at_min && vertical)
+            && (self.motion.lifting()
+                || c >= 0.9 * hover
+                || !vertical
+                || climb > STILL_CLIMB_MPS
+                || rise > TAKEOFF_RISE_M);
+        (up, at_min && vertical && !self.in_motion())
+    }
+
+    /// Rotating or falling (PX4's land detector): not landed whatever the
+    /// stick and the height estimate say.
+    pub(crate) fn in_motion(&self) -> bool {
+        self.motion.rotating() || self.motion.free_fall()
     }
 
     /// Whether rotor wash on the barometer is to be expected (HL1; the

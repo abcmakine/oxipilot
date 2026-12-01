@@ -90,7 +90,7 @@ mod mag_cal;
 mod mission;
 mod multirotor;
 pub mod params;
-use multirotor::{blind, ground};
+use multirotor::{blind, ground, liftoff};
 pub use multirotor::{hop, hover};
 mod rc;
 mod supervise;
@@ -553,6 +553,9 @@ pub struct Autopilot {
     /// ADR-0036): a way to the touchdown that does not use the height
     /// estimate.
     imu_ground: ground::GroundCue,
+    /// The IMU's rotation and free-fall cues for the manual take-off and
+    /// landing (`liftoff.rs`).
+    motion: liftoff::MotionCue,
     /// The touchdown suspicion under way came from the IMU's cue: its
     /// thrust ramp is the probe, and only the accelerometer calls it off.
     imu_probe: bool,
@@ -736,6 +739,7 @@ impl Autopilot {
             near_ground: false,
             accel_clip_t: None,
             imu_ground: ground::GroundCue::new(),
+            motion: liftoff::MotionCue::new(),
             imu_probe: false,
             landed_by_imu: false,
             low_thrust_s: 0.0,
@@ -1077,12 +1081,24 @@ impl Autopilot {
         }
 
         // 3c. Battery, before commands: arming sees the current level.
-        let ch = self
-            .battery
-            .update(t, input.battery, params::battery(&self.params));
+        let ch = self.battery.update(
+            t,
+            input.battery,
+            params::battery(&self.params),
+            self.mode.allows_armed(),
+        );
         if let Some((cells, voltage_v)) = ch.detected {
             out.events
                 .push(t, Event::BatteryDetected { cells, voltage_v });
+        }
+        if let Some((id, _)) = ch.implausible {
+            out.events.push(
+                t,
+                Event::SensorRejected {
+                    id,
+                    kind: SensorKind::Battery,
+                },
+            );
         }
         if let Some(voltage_v) = ch.warning {
             out.events.push(t, Event::BatteryWarning { voltage_v });
@@ -1302,5 +1318,7 @@ mod tests_fence;
 mod tests_gcs;
 #[cfg(test)]
 mod tests_hop;
+#[cfg(test)]
+mod tests_liftoff;
 #[cfg(test)]
 mod tests_touchdown;

@@ -422,6 +422,8 @@ pub enum SensorKind {
     Airspeed,
     /// Range sensor.
     Range,
+    /// Battery voltage/current sensor.
+    Battery,
 }
 
 /// Why a request was rejected.

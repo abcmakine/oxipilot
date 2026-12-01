@@ -13,6 +13,17 @@
 //!   rounded up (packs of those counts are rare). A pack plugged in deeply
 //!   discharged is counted one cell short (a 4S under 3.19 V a cell reads
 //!   as a full 3S): set `BAT_CELLS` then.
+//! - **The count is decided before the flight** (as PX4, whose cell count
+//!   is a parameter and never changes in flight): it is taken disarmed,
+//!   may still be raised while disarmed before the first arming on this
+//!   pack (a reading that was still climbing as the pack was plugged in),
+//!   and from the first arming on it is fixed until the pack goes away. A
+//!   sensor that goes quiet in the air keeps it. A filtered voltage above
+//!   what the counted cells can hold when charged is then not a new count
+//!   but a sensor (or bus) fault, reported once per pack: the first real
+//!   flight (GEPRC F405, 6S, 2026-12-01) saw the motors' braking pump the
+//!   bus to 28.6 V, which recounted the pack as 8S in the air and put the
+//!   critical level above the pack's real voltage.
 //! - **Levels** use the voltage through a first-order low-pass with
 //!   [`FILTER_TC_S`] and must hold for [`CONFIRM`]: a throttle punch sags
 //!   the pack for a fraction of a second, which neither the filter nor
@@ -21,7 +32,7 @@
 
 pub mod params;
 
-use core_types::{BatterySample, Duration, Timestamp};
+use core_types::{BatterySample, Duration, SensorId, Timestamp};
 
 /// Time constant of the voltage low-pass, s.
 pub const FILTER_TC_S: f32 = 1.0;
@@ -69,6 +80,9 @@ pub struct Change {
     pub warning: Option<f32>,
     /// The critical level was reached (once per pack): filtered voltage.
     pub critical: Option<f32>,
+    /// The filtered voltage is above what the counted cells can hold
+    /// (once per pack): the sensor and the filtered voltage.
+    pub implausible: Option<(SensorId, f32)>,
 }
 
 /// Battery state.
@@ -97,11 +111,27 @@ pub struct Monitor {
     warned: bool,
     critical: bool,
     current_a: Option<f32>,
+    /// Armed at least once on this pack: the count is fixed.
+    armed_once: bool,
+    /// The implausible voltage was reported on this pack.
+    implausible: bool,
+    /// Sensor of the latest sample.
+    id: SensorId,
 }
 
 impl Default for Monitor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The charged-cell voltage used for counting: `detect_cell_v`, or
+/// [`DETECT_CELL_MAX_V`] when it is not finite or not positive.
+fn per_cell_v(detect_cell_v: f32) -> f32 {
+    if detect_cell_v.is_finite() && detect_cell_v > 0.0 {
+        detect_cell_v
+    } else {
+        DETECT_CELL_MAX_V
     }
 }
 
@@ -111,11 +141,7 @@ pub fn count_cells(v: f32, detect_cell_v: f32) -> u8 {
     if !v.is_finite() || v < PRESENT_V {
         return 0;
     }
-    let per_cell = if detect_cell_v.is_finite() && detect_cell_v > 0.0 {
-        detect_cell_v
-    } else {
-        DETECT_CELL_MAX_V
-    };
+    let per_cell = per_cell_v(detect_cell_v);
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -141,11 +167,21 @@ impl Monitor {
             warned: false,
             critical: false,
             current_a: None,
+            armed_once: false,
+            implausible: false,
+            id: SensorId(0),
         }
     }
 
-    /// Takes this step's samples at step time `t`.
-    pub fn update(&mut self, t: Timestamp, samples: &[BatterySample], th: Thresholds) -> Change {
+    /// Takes this step's samples at step time `t`; `armed` is whether the
+    /// vehicle is armed in this step (the count is fixed from then on).
+    pub fn update(
+        &mut self,
+        t: Timestamp,
+        samples: &[BatterySample],
+        th: Thresholds,
+        armed: bool,
+    ) -> Change {
         let mut change = Change::default();
         for s in samples {
             let v = s.voltage_v;
@@ -182,20 +218,29 @@ impl Monitor {
                 self.stable_since = None;
             }
             self.last_t = Some(s.t);
+            self.id = s.id;
             self.current_a = s.current_a.filter(|a| a.is_finite());
         }
         if self
             .last_t
             .is_some_and(|l| t > l && t.duration_since(l) >= TIMEOUT)
         {
-            // The sensor went quiet: unknown, counted again when it is back.
+            // The sensor went quiet: unknown, counted again when it is back
+            // (disarmed: it may be another pack; armed it cannot be, and a
+            // count taken from a loaded pack would be short, so it is kept).
             // The once-per-pack events stay raised.
             self.present_since = None;
             self.stable_since = None;
-            self.cells = 0;
+            if !armed {
+                self.cells = 0;
+                self.armed_once = false;
+            }
             self.v_filt = f32::NAN;
             self.warn_since = None;
             self.crit_since = None;
+        }
+        if armed {
+            self.armed_once = true;
         }
         if self.present_since.is_none() {
             return change;
@@ -204,7 +249,12 @@ impl Monitor {
         let settled = self
             .stable_since
             .is_some_and(|since| t >= since && t.duration_since(since) >= SETTLE);
-        if self.cells == 0 && settled {
+        // Counting from the voltage is a pre-flight act: disarmed, and
+        // raising a count only before the first arming on this pack.
+        // Before then a reading above the count is a count to raise once
+        // it is steady; after, it is a fault.
+        let pre_flight = !armed && !self.armed_once && fixed.is_none();
+        if self.cells == 0 && settled && (fixed.is_some() || !armed) {
             self.cells = fixed.map_or_else(
                 || count_cells(self.v_filt, th.detect_cell_v),
                 |n| n.min(MAX_CELLS),
@@ -213,16 +263,27 @@ impl Monitor {
                 change.detected = Some((self.cells, self.v_filt));
             }
         } else if self.cells > 0
-            && fixed.is_none()
+            && pre_flight
+            && settled
             && count_cells(self.v_filt, th.detect_cell_v) > self.cells
         {
-            // More volts than the counted cells can hold when full: the
-            // count was too low (taken while the reading still climbed).
-            // Counting up is always towards the safe side: the levels rise.
+            // More volts than the counted cells can hold when full, steady,
+            // and not flown yet: the count was too low (taken while the
+            // reading still climbed). Counting up is towards the safe side:
+            // the levels rise.
             self.cells = count_cells(self.v_filt, th.detect_cell_v);
             self.warn_since = None;
             self.crit_since = None;
             change.detected = Some((self.cells, self.v_filt));
+        } else if self.cells > 0
+            && !self.implausible
+            && self.v_filt > f32::from(self.cells) * per_cell_v(th.detect_cell_v)
+            && !pre_flight
+        {
+            // More volts than the fixed count can hold: the reading is
+            // wrong (a spike, bus pumping, a divider fault), not the count.
+            self.implausible = true;
+            change.implausible = Some((self.id, self.v_filt));
         }
         if self.cells == 0 {
             return change;
@@ -342,13 +403,29 @@ mod tests {
         criticals: u32,
         critical_v: Option<f32>,
         together: bool,
+        implausible: u32,
     }
 
-    /// 10 Hz samples of `v(ms)` from `from` to `to` ms.
+    /// 10 Hz samples of `v(ms)` from `from` to `to` ms, disarmed.
     fn feed(m: &mut Monitor, from: u64, to: u64, v: impl Fn(u64) -> f32) -> Seen {
+        feed_as(m, from, to, false, 100, v)
+    }
+
+    /// Samples of `v(ms)` every `step` ms from `from` to `to` ms.
+    fn feed_as(
+        m: &mut Monitor,
+        from: u64,
+        to: u64,
+        armed: bool,
+        step: usize,
+        v: impl Fn(u64) -> f32,
+    ) -> Seen {
         let mut seen = Seen::default();
-        for ms in (from..to).step_by(100) {
-            let c = m.update(at(ms), &[sample(ms, v(ms))], TH);
+        for ms in (from..to).step_by(step) {
+            let c = m.update(at(ms), &[sample(ms, v(ms))], TH, armed);
+            if c.implausible.is_some() {
+                seen.implausible += 1;
+            }
             if let Some((n, _)) = c.detected {
                 seen.detected += 1;
                 seen.cells = n;
@@ -388,7 +465,7 @@ mod tests {
     fn no_sample_is_no_battery_and_never_low() {
         let mut m = Monitor::new();
         for ms in (0..10_000).step_by(100) {
-            assert_eq!(m.update(at(ms), &[], TH), Change::default());
+            assert_eq!(m.update(at(ms), &[], TH, false), Change::default());
         }
         assert_eq!(m.level(), Level::Unknown);
         assert!(!m.below_warning(TH));
@@ -453,7 +530,7 @@ mod tests {
         let th = Thresholds { cells: 6, ..TH };
         let mut found = None;
         for ms in (0..1000).step_by(100) {
-            found = found.or(m.update(at(ms), &[sample(ms, 16.4)], th).detected);
+            found = found.or(m.update(at(ms), &[sample(ms, 16.4)], th, false).detected);
         }
         assert_eq!(found.map(|d| d.0), Some(6));
         // 16.4 V on six cells is 2.7 V a cell: under the warning level.
@@ -509,7 +586,7 @@ mod tests {
         let _ = feed(&mut m, 0, 3000, |_| 16.0);
         assert_eq!(m.level(), Level::Ok);
         for ms in (3000..5000).step_by(100) {
-            let _ = m.update(at(ms), &[], TH);
+            let _ = m.update(at(ms), &[], TH, false);
         }
         assert_eq!(m.level(), Level::Unknown);
         assert!(!m.below_warning(TH));
@@ -539,5 +616,86 @@ mod tests {
         assert_eq!((seen.detected, seen.warnings, seen.criticals), (1, 0, 0));
         assert_eq!(m.level(), Level::Ok);
         assert!(!m.is_critical());
+    }
+
+    /// The first flight's bus: a 6S pack at 24 V pumped by the motors'
+    /// braking at 13.5 Hz up to 29 V (the filtered voltage passed 6 x 4.25 V).
+    fn pumped(ms: u64) -> f32 {
+        #[allow(clippy::cast_precision_loss, reason = "test")]
+        let s = libm::sinf(2.0 * core::f32::consts::PI * 13.5 * ms as f32 / 1000.0);
+        24.0 + 5.0 * s.max(0.0)
+    }
+
+    #[test]
+    fn voltage_spikes_while_armed_never_change_the_count_or_raise_a_critical() {
+        let mut m = Monitor::new();
+        let seen = feed(&mut m, 0, 3000, |_| 24.0);
+        assert_eq!((seen.detected, seen.cells), (1, 6), "{seen:?}");
+        // Armed, five seconds of pumping, sampled at 100 Hz.
+        let seen = feed_as(&mut m, 3000, 8000, true, 10, pumped);
+        assert_eq!(seen.detected, 0, "{seen:?}");
+        assert_eq!(seen.warnings + seen.criticals, 0, "{seen:?}");
+        // Reported once as a sensor fault, not as a count.
+        assert_eq!(seen.implausible, 1, "{seen:?}");
+        assert_eq!(m.cells(), 6);
+        // Landed and disarmed at rest: still 6S, nothing low, arming free.
+        let seen = feed(&mut m, 8000, 40_000, |_| 24.0);
+        assert_eq!(
+            seen.detected + seen.warnings + seen.criticals,
+            0,
+            "{seen:?}"
+        );
+        assert_eq!(m.cells(), 6);
+        assert_eq!(m.level(), Level::Ok);
+        assert!(!m.below_warning(TH));
+    }
+
+    #[test]
+    fn after_the_first_arming_a_steady_high_reading_is_a_fault_not_a_count() {
+        let mut m = Monitor::new();
+        let _ = feed(&mut m, 0, 3000, |_| 24.0);
+        let _ = feed_as(&mut m, 3000, 4000, true, 100, |_| 24.0);
+        // Disarmed, a reading steady above 6 x 4.25 V: no recount.
+        let seen = feed(&mut m, 4000, 15_000, |_| 27.0);
+        assert_eq!((seen.detected, seen.implausible), (0, 1), "{seen:?}");
+        assert_eq!(m.cells(), 6);
+    }
+
+    #[test]
+    fn a_pack_is_not_counted_while_armed() {
+        let mut m = Monitor::new();
+        // Armed before the sensor ever settled (a loaded pack reads low).
+        let seen = feed_as(&mut m, 0, 5000, true, 100, |_| 22.0);
+        assert_eq!(seen.detected, 0, "{seen:?}");
+        assert_eq!(m.level(), Level::Unknown);
+        // Disarmed: it is counted, and as a 6S.
+        let seen = feed(&mut m, 5000, 8000, |_| 24.0);
+        assert_eq!((seen.detected, seen.cells), (1, 6), "{seen:?}");
+    }
+
+    #[test]
+    fn a_sensor_that_goes_quiet_in_the_air_keeps_the_count() {
+        let mut m = Monitor::new();
+        let _ = feed(&mut m, 0, 3000, |_| 24.0);
+        for ms in (3000..5000).step_by(100) {
+            let _ = m.update(at(ms), &[], TH, true);
+        }
+        assert_eq!(m.level(), Level::Unknown);
+        // Back while still armed, sagging under load: no new count, 6S kept.
+        let seen = feed_as(&mut m, 5000, 8000, true, 100, |_| 21.5);
+        assert_eq!(seen.detected, 0, "{seen:?}");
+        assert_eq!(m.cells(), 6);
+        assert_eq!(m.level(), Level::Ok);
+    }
+
+    #[test]
+    fn bat_cells_is_applied_while_armed_too() {
+        let mut m = Monitor::new();
+        let th = Thresholds { cells: 6, ..TH };
+        let mut found = None;
+        for ms in (0..1000).step_by(100) {
+            found = found.or(m.update(at(ms), &[sample(ms, 22.0)], th, true).detected);
+        }
+        assert_eq!(found.map(|d| d.0), Some(6));
     }
 }
