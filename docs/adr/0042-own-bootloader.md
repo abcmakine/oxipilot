@@ -628,7 +628,7 @@ Each package fits one session. Gates always include `fmt`, `lint`,
 | OB3 | Firmware side for L1. `crates/firmware/build.rs` and `link/memory.x` (slot A from the layout), `crates/firmware/src/main.rs` (request word, `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param 1 = 3), `crates/platform-embassy/src/board.rs` (`IMAGE_ADDR` from the layout), `crates/platform-embassy/src/dfu.rs` (the ROM jump only as an explicit second command), `app_offset` removed from `boards/geprc-f405-hd.toml` and `boards/cube-orange.toml` (the Crazyflie's stays until its deferred package); book `getting-started/board.md` and the flashing guide | address source tests; boot text | `size`, `hotpath` (the link address moves: baseline with the reason), `h7`, `boardlint`, `docs` | the firmware builds for L1 and for the H7 layout |
 | OB4 (done 2026-11-26, "OB4 notes") | **Bench, GEPRC (coordinator)**: G1 to G5, then 9.1 steps 1 to 6 | 9.3 on the board | all 16 (coordinator) | the GEPRC updates through OxiBoot; parameters survive |
 | OB5 | OxiBoot's own update on the F4 (9.4): region "oxiboot", the RAM writer, the station's flow; then on the GEPRC (coordinator) | a cut at each step on the host; on the board, an OxiBoot update and a deliberate cut recovered by the button | `oxiboot`, `unsafe` | OxiBoot updates itself on the GEPRC |
-| OB6 | OxiBoot for the H743 (H7 family build) (HSI48 USB, 32-byte word, ECC scrub, two banks) and the installer of 9.2 with its `.apj` | the installer's step order with a cut at each step; the stop rules of step 2 | `oxiboot` (H7), `h7`, `unsafe` | the installer and both OxiBoot builds exist for the H743 |
+| OB6 | OxiBoot for the H743 (H7 family build) (HSI48 USB, 32-byte word, ECC scrub, two banks) and the installer of 9.2 with its `.apj`. **2026-12-01: the H7 build is prepared and host-tested for a BOOT-button H743 board, not run ("H7 family"; an ECC-fault mark in place of the scrub); the installer waits for OB7** | the installer's step order with a cut at each step; the stop rules of step 2 | `oxiboot` (H7), `h7`, `unsafe` | the installer and both OxiBoot builds exist for the H743 |
 | OB7 | **Bench, Cube stage 2 (coordinator)**: only after OB4 and OB5; C2 to C6 first (read-only); if they show route (a) possible, 9.2 with the owner's word at steps 1, 4, 6 and 7; if not, stop: stage 1 continues until a probe is at hand | 9.3 at step 5 and step 8 | all 16 | the Cube runs OxiBoot from sector 0; the bridge and stage 1 are gone, the `[boot] interim` entry deleted |
 | OB8 | Two slots on the H743 (S3, S4) with MCUboot's swap and confirm, the firmware's confirm after a healthy start, a rollback reported as STATUSTEXT; OxiBoot's own update on the H7 (9.4) | a cut at every swap step; a firmware that never confirms is rolled back | `oxiboot`, `hotpath` if the confirm touches the step, `docs` | an update can be undone by the board itself |
 | OB9 | Signature verification (S5), off by default; required by a board-file field or a production setting; build-time signing | a flipped byte or a wrong key refused when required; an unsigned own build accepted when not | `oxiboot`, `deps`, `licence` | a release image is refused when altered where signing is required |
@@ -1383,6 +1383,150 @@ stack (`0x3FFE1320..0x3FFE3F20`, esp-hal's reservation) is the one the
 ROM jumps with. If one fails, OxiBoot says so on UART0 before it jumps,
 or the firmware's report does not come. Recovery is always `espflash`
 through the ROM.
+
+## H7 family (OB6)
+
+**Why (owner, 2026-12-01).** OxiBoot's H7 side is prepared now, tested
+on the host and committed, and benched later on an STM32H743 flight
+controller **with a BOOT button**. There OxiBoot is written through the
+chip's ROM USB DFU loader at `0x08000000`, with no option-byte write,
+and the button is the way back after any failed write, as on the GEPRC
+F405. **The Cube Orange is not the target**: its shipped bootloader and
+its option bytes are never written (9.2 stage 1 stays as it is, OB7 is
+unchanged). More H7 boards may come later (owner, 2026-12-01), so
+nothing here names a board or the H743: a new H7 board is a
+`boards/*.toml`, a new H7 chip of the same flash family is its MCU table
+and one Cargo feature line.
+
+This narrows OB6 of part 11: the H7 build of OxiBoot, without the Cube
+installer of 9.2 (that waits for OB7's preconditions) and with an
+ECC-fault mark instead of an ECC scrub (below).
+
+**Layout.** Part 5's H7-AB, unchanged (`mcu/stm32h743.toml`; the
+geometry in `mcu/family/stm32h7.toml`): bank 1 sector 0 OxiBoot (128 KB,
+the build uses 33132 B), sectors 1-5 slot A, 6 the board image, 7 the
+boot record; bank 2 slot B and the parameters. H7-AB has no spare sector,
+so OxiBoot's own update has no staging region yet: a download to the
+`oxiboot` region is refused as "no region" (OB5 for the H7 decides
+where it is staged, bank 2 being the natural place). **The firmware's
+link follows the layout** (OB3, `oxi_board::layout::firmware_link`):
+under OxiBoot its vector table is at `0x08020400`, after the 1024-byte
+image header (one vector-table alignment); a board file with `[boot.
+interim]` links at `0x08020000` without a header, which is what the Cube
+builds today and keeps building.
+
+**Clocks.** The core stays on the HSI at 64 MHz (no PLL, voltage scale
+3, the reset value). USB takes HSI48, trimmed by the CRS from the host's
+start-of-frame, so OxiBoot measures no crystal and needs none; the board
+image's crystal field is not read on the H7. embassy-stm32 writes the
+supply setting (PWR_CR3: LDO on RM0433 parts), which can be written once
+per power-up; the firmware writes the same value after the jump.
+
+**Flash.** The library names a layout sector as the controller does
+(bank, sector within the bank) from the table's sector list, so any
+sector count or bank count of the same controller needs no code. A
+program is whole 32-byte flash words inside one bank; each word is
+eight aligned writes with PG set, then the bank's status is read. The
+status rule (`h7_flash::outcome`): busy, protection, sequence and operation
+errors fail the write; a corrected single ECC error does not; **a double
+ECC error refuses the download**. The program parallelism is x32, as in
+embassy-stm32.
+
+**The held word.** The write path holds back an image's first program
+unit and writes it last (part 7). On the H7 that unit is a whole flash
+word, which cannot be programmed twice, so the whole first 32 bytes wait
+in RAM, and the check before sealing reads the header and the hash
+through them (`mcuboot::parse_held`, `check::image_held`). The write
+path's buffer is two chunks on the H7 (2048 B, DFU blocks stay 1024 B):
+the vectors after a 1024-byte header must be in the first check.
+
+**The ECC-fault mark.** A power cut while a word is programmed can
+leave a word that does not read back; reading it is a double ECC error,
+which the H7 delivers as a bus fault. OxiBoot's fault handler reads both
+banks' status and fail-address registers, adds the region the address
+falls in (board image, slot A) to a mark in RTC backup register 1 and
+resets. The next start skips that region: the chip's defaults instead of
+the board image, no firmware (so USB DFU with no timeout) instead of
+slot A. A download that rewrites the region clears its bit. Bits add up,
+so two damaged regions cannot make the chip alternate between them. A
+fault anywhere else (OxiBoot's own code) only resets. This replaces the
+"ECC scrub" of part 11's OB6 row: OxiBoot does not erase on its own; the
+user's next download repairs the region, as a cut download does on the
+F405.
+
+**Hand-over.** `handover::h7::PLAN` between the core's steps (`handover::QUIET`,
+`CLEAR`, unchanged): both caches off first (OxiBoot never turns the data
+cache on, so there is no dirty line to clean; the instruction cache is
+invalidated), then only the peripherals OxiBoot used (USB OTG FS, GPIO
+A..K, CRS, SYSCFG) pulsed through their reset lines and unclocked, backup
+access off, the core back on the HSI with HSI48 off and the USB kernel
+clock deselected, flash at its reset latency with both banks locked.
+Kept on purpose: the reset flags, PWR_CR3, the RTC's bus clock.
+`arm.rs` then sets VTOR to the firmware's table and branches, as on the
+F4.
+
+**The F405 does not move.** The F405 OxiBoot is byte-identical before
+and after this package (sha256 of the `objcopy` binary `903a9a66...`,
+30160 B). Two measures keep it so: the H7-only code is behind
+`cfg(oxi_family = "stm32h7")` (and the tests), and `parse_held` is
+behind the `oxi-board` feature `held-word`, which the H7 feature turns on
+and the F4 build leaves off: giving the parser's private helpers a
+second caller changed their inlining and moved the F405 binary by 4 B,
+even with `parse_with` untouched (the same reason as `bringup`). The
+held-word walk is therefore a second copy of the parser's TLV walk, held
+to the first by a test.
+
+**Fitting another H7.**
+
+| Chip family (reference manual) | Flash controller (metapac) | What OxiBoot needs |
+|---|---|---|
+| H742, H743, H750, H753 (RM0433) | `flash_h7` | its MCU table with `[flash]` and `[boot_layout]`, one `mcu-<chip>` line in `crates/oxiboot/Cargo.toml` |
+| H723, H725, H730, H733, H735 (RM0468) | `flash_h7` | the same (one bank: the sector list says so) |
+| H745, H747, H755, H757 (RM0399, two cores) | `flash_h7` | the same, plus the supply: these parts have an SMPS, and embassy-stm32 writes PWR_CR3 from its configuration, which OxiBoot must then take from the table's `[power]` (an LDO write on a board wired for the SMPS is wrong, and the register is written once per power-up); and the M4's boot address (ADR-0033) |
+| H7A3, H7B0, H7B3 (RM0455) | `flash_h7ab` | a second flash variant in `h7`: 8 KB sectors, 128 per bank, a 16-byte word, a wider sector field |
+| H750 with 128 KB | `flash_h7` | no room for OxiBoot and a slot in one sector: a layout in external flash, not planned |
+
+**Not verified** (RM0433, AN2606 and DS12110 not opened in this
+package; the register offsets and bit positions are stm32-metapac
+21.0.0's, everything else as RM0433 describes it from the author's
+reading):
+
+1. The reset values the plan restores: FLASH_ACR `0x37`, FLASH_CRx
+   `0x31`; RCC_CR with only the HSI on; voltage scale 3 at reset.
+2. A double ECC error on a read is a bus fault (taken as HardFault, the
+   BusFault handler being off), with DBECCERR and the fail address set by
+   the read; FARx counts flash words within the bank (bits 14:0).
+3. OPTSR bit 4 set means IWDG1 under software control (metapac names the
+   field `iwdg1_hw`; the sense is to be read on the bench, read-only,
+   before relying on it).
+4. The RTC's bus clock and the backup registers after RTCAPBEN and DBP;
+   the firmware's request word survives embassy-stm32's start-up.
+5. USB OTG FS on HSI48 with the CRS and no crystal, and enumeration at
+   64 MHz on the HSI.
+6. The ROM loader's DfuSe writes sector 0 with BOOT0 held, and the
+   option bytes as shipped (`BOOT_ADD0` at the flash, no write
+   protection, read protection level 0) let OxiBoot start there.
+7. The sector erase time (the IWDG stretch, 32 s, and the DFU poll).
+8. The Cortex-M7's DWT needs its lock access register written.
+
+**Staged plan (bench, a BOOT-button H743 board; none run).** Every step
+is the coordinator's, with the owner's word for each write. The way back
+at every step is the BOOT button: held at power-up, the ROM loader
+starts, whatever the flash holds.
+
+| Step | Action | Pass | Way back |
+|---|---|---|---|
+| H7-B0 | Read only, through the ROM loader (BOOT held): device id `0x450`, the option bytes read out (RDP 0, no write protection, `BOOT_ADD0`, IWDG1 bit), the flash content saved | the values match the "not verified" list (items 3, 6) | nothing written |
+| H7-B1 | Through the ROM loader: OxiBoot to `0x08000000` | dfu-util's read-back matches | BOOT, write again |
+| H7-B2 | Power up without BOOT, no firmware, no board image | OxiBoot enumerates (WinUSB, the identity string), stays in DFU with no timeout (item 5) | BOOT |
+| H7-B3 | Download a board image (alt 1) | read back through the ROM loader; after a reset OxiBoot blinks the board image's LED | BOOT |
+| H7-B4 | Download an H7 firmware packed for H7-AB under OxiBoot (vectors at `0x08020400`, no `[boot.interim]` in its board file) | the firmware starts: VTOR, caches off, PRIMASK clear, the RCC enables as at reset (read from the firmware); its own USB enumerates; PWR_CR3 accepted | BOOT |
+| H7-B5 | Request word: "reboot to bootloader" from the firmware; the trial mark | OxiBoot stays; the trial word cleared by the firmware | BOOT |
+| H7-B6 | Pull USB in the middle of a firmware download, then power up | OxiBoot in DFU; if a torn word was read, RTC backup register 1 holds the mark and the start skipped slot A; a new download clears it (item 2) | BOOT |
+| H7-B7 | Time a sector erase (DFU timestamps) | under the IWDG stretch and the host's poll limit (item 7) | - |
+
+What "working" means here is 9.3's list on this board. Nothing in this
+plan writes option bytes or touches any board's shipped bootloader.
 
 ## Sources
 

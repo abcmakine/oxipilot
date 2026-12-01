@@ -2,7 +2,7 @@
 # ADR-0049: Gates, tools and bench scripts work from every board and MCU file
 
 **Status:** Proposed (2026-12-01), by a worker session for the
-coordinator; decision-log row DL-new. An audit with no code change: the
+coordinator; decision-log row DL367. An audit with no code change: the
 findings and a staged plan. `tools/ci` is the coordinator's; the owner
 decides. Records the owner's remark of 2026-12-01 that a gate named
 `h7` among the gates is absurd, and the request to find and remove every

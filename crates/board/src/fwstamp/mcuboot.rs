@@ -349,6 +349,27 @@ pub fn parse_unsealed(b: &[u8]) -> Result<Image, Error> {
     parse_with(b, false)
 }
 
+/// As [`parse`], for an image whose first `head.len()` bytes are not
+/// written yet and are held in `head` (OxiBoot on the STM32H7 holds back
+/// the whole first 32-byte flash word, which cannot be programmed twice):
+/// the header and the hash's first bytes come from `head`, the rest from
+/// `b`. `head` is at most one header long and holds the magic.
+///
+/// # Errors
+/// See [`Error`]; [`Error::Truncated`] when `head` is shorter than four
+/// bytes or longer than a header, or `b` shorter than a header.
+#[cfg(any(feature = "std", feature = "held-word"))]
+pub fn parse_held(b: &[u8], head: &[u8]) -> Result<Image, Error> {
+    if head.len() < 4 || head.len() > HEADER_LEN {
+        return Err(Error::Truncated);
+    }
+    let mut first = [0u8; HEADER_LEN];
+    first.copy_from_slice(b.get(..HEADER_LEN).ok_or(Error::Truncated)?);
+    first[..head.len()].copy_from_slice(head);
+    let header = header_with(&first, true)?;
+    body(b, header, head)
+}
+
 fn parse_with(b: &[u8], sealed: bool) -> Result<Image, Error> {
     let header = header_with(b, sealed)?;
     let img_end = usize::from(header.hdr_size)
@@ -407,6 +428,87 @@ fn parse_with(b: &[u8], sealed: bool) -> Result<Image, Error> {
     let mut h = crate::sha256::Sha256::new();
     h.update(&IMAGE_MAGIC.to_le_bytes());
     h.update(&b[4..hashed]);
+    if h.finish() != sha256 {
+        return Err(Error::HashMismatch);
+    }
+    let signature = match (key_hash, sig) {
+        (Some(key_hash), Some(ed25519)) => Some(Signature { key_hash, ed25519 }),
+        (None, None) => None,
+        _ => return Err(Error::BadTlv(TLV_ED25519)),
+    };
+    Ok(Image {
+        header,
+        identity,
+        sha256,
+        signature,
+        len: end,
+    })
+}
+
+#[cfg(any(feature = "std", feature = "held-word"))]
+/// The TLV areas and the hash of an image whose header is read; the hash
+/// starts with `head` in place of `b`'s first `head.len()` bytes.
+/// The walk of [`parse_with`], kept as a second copy on purpose: sharing
+/// one function moved the F405 OxiBoot binary (whose bytes are held
+/// constant, ADR-0042 "H7 family"). A change to one is made to both; the
+/// test `parse_held_agrees_with_parse` holds them together.
+fn body(b: &[u8], header: Header, head: &[u8]) -> Result<Image, Error> {
+    let img_end = usize::from(header.hdr_size)
+        .checked_add(header.img_size as usize)
+        .ok_or(Error::Truncated)?;
+    if img_end > b.len() {
+        return Err(Error::Truncated);
+    }
+    let mut identity = Identity::default();
+    let mut at = img_end;
+    if header.protect_tlv_size != 0 {
+        identity = protected(b, at, header.protect_tlv_size)?;
+        at += usize::from(header.protect_tlv_size);
+    }
+    let hashed = at;
+    if u16_at(b, at) != Some(TLV_INFO_MAGIC) {
+        return Err(Error::BadTlvArea);
+    }
+    let tot = usize::from(u16_at(b, at + 2).ok_or(Error::Truncated)?);
+    if tot < 4 {
+        return Err(Error::BadTlvArea);
+    }
+    let end = at + tot;
+    if end > b.len() {
+        return Err(Error::Truncated);
+    }
+    let mut sha = None;
+    let mut key_hash = None;
+    let mut sig = None;
+    tlvs(b, at + 4, end, |t, d| {
+        let fixed = |n: usize| {
+            if d.len() == n {
+                Ok(())
+            } else {
+                Err(Error::BadTlv(t))
+            }
+        };
+        match t {
+            TLV_SHA256 => {
+                fixed(32)?;
+                sha = Some(<[u8; 32]>::try_from(d).map_err(|_| Error::BadTlv(t))?);
+            }
+            TLV_KEYHASH => {
+                fixed(32)?;
+                key_hash = Some(<[u8; 32]>::try_from(d).map_err(|_| Error::BadTlv(t))?);
+            }
+            TLV_ED25519 => {
+                fixed(64)?;
+                sig = Some(<[u8; 64]>::try_from(d).map_err(|_| Error::BadTlv(t))?);
+            }
+            _ => {}
+        }
+        Ok(())
+    })?;
+    let sha256 = sha.ok_or(Error::NoHash)?;
+    let mut h = crate::sha256::Sha256::new();
+    h.update(head);
+    h.update(&b[head.len()..hashed]);
     if h.finish() != sha256 {
         return Err(Error::HashMismatch);
     }
@@ -653,6 +755,22 @@ mod tests {
         assert_eq!(parse_unsealed(&held), parse(&img));
         held[0x200 + 3] ^= 1;
         assert_eq!(parse_unsealed(&held), Err(Error::HashMismatch));
+    }
+
+    #[test]
+    fn parse_held_agrees_with_parse() {
+        let img = pack(&firmware(), &params()).unwrap();
+        let mut erased = img.clone();
+        erased[..32].fill(0xFF);
+        assert!(parse_unsealed(&erased).is_err());
+        assert_eq!(parse_held(&erased, &img[..32]), parse(&img));
+        assert_eq!(parse_held(&erased[..4], &img[..32]), Err(Error::Truncated));
+        assert_eq!(parse_held(&erased, &img[..2]), Err(Error::Truncated));
+        let mut bad = img[..32].to_vec();
+        bad[12] ^= 1; // img_size
+        assert!(parse_held(&erased, &bad).is_err());
+        erased[0x200 + 3] ^= 1;
+        assert_eq!(parse_held(&erased, &img[..32]), Err(Error::HashMismatch));
     }
 
     #[test]

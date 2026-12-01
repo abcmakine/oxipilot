@@ -6,7 +6,9 @@
 //! address, so the host can never write over OxiBoot, the parameters or
 //! another region. The sequence:
 //!
-//! 1. Bytes are gathered into a [`CHUNK`]-byte buffer. Nothing is erased
+//! 1. Bytes are gathered into a buffer ([`CHUNK`] bytes by default; the
+//!    H7's is [`crate::h7_flash`]'s `BUFFER`, two chunks, because its 1024-byte
+//!    image header puts the vectors past the first chunk). Nothing is erased
 //!    or written until the first chunk (or a shorter whole image) is in.
 //! 2. The first chunk is checked ([`check::admit`] for an image,
 //!    [`bootdata::admit`] for a board image). A foreign image (another
@@ -141,15 +143,17 @@ enum State {
     Failed,
 }
 
-/// The write path over a [`Flash`].
-pub struct Writer<F> {
+/// The write path over a [`Flash`], gathering `N` bytes before each
+/// program (a multiple of the program unit, at least the image header and
+/// its vectors).
+pub struct Writer<F, const N: usize = CHUNK> {
     flash: F,
     chip: Chip,
     version: u32,
     target: Target,
     region: Region,
     state: State,
-    buf: [u8; CHUNK],
+    buf: [u8; N],
     fill: usize,
     written: u32,
     erased: usize,
@@ -158,7 +162,7 @@ pub struct Writer<F> {
     admitted: bool,
 }
 
-impl<F: Flash> Writer<F> {
+impl<F: Flash, const N: usize> Writer<F, N> {
     /// A write path for `chip`, OxiBoot `version` (for the images'
     /// minimum OxiBoot).
     pub fn new(flash: F, chip: Chip, version: u32) -> Self {
@@ -169,7 +173,7 @@ impl<F: Flash> Writer<F> {
             target: Target::Firmware,
             region: chip.slot_a,
             state: State::Idle,
-            buf: [0xFF; CHUNK],
+            buf: [0xFF; N],
             fill: 0,
             written: 0,
             erased: 0,
@@ -225,11 +229,11 @@ impl<F: Flash> Writer<F> {
             return Err(Error::Idle);
         }
         while !data.is_empty() {
-            let n = (CHUNK - self.fill).min(data.len());
+            let n = (N - self.fill).min(data.len());
             self.buf[self.fill..self.fill + n].copy_from_slice(&data[..n]);
             self.fill += n;
             data = &data[n..];
-            if self.fill == CHUNK {
+            if self.fill == N {
                 self.guard(|w| w.flush())?;
             }
         }
@@ -350,6 +354,24 @@ impl<F: Flash> Writer<F> {
                 sealed,
             )
         };
+        // A held unit longer than the magic (the H7's flash word) is read
+        // through `held`; the F4 build has only the first arm.
+        #[cfg(any(test, oxi_family = "stm32h7"))]
+        let unsealed = if self.held_len > 4 {
+            check::image_held(
+                self.flash.view(o, n),
+                &self.held[..self.held_len],
+                kind,
+                &self.region,
+                &self.chip,
+                self.version,
+            )
+        } else {
+            check(self, false)
+        };
+        #[cfg(any(test, oxi_family = "stm32h7"))]
+        unsealed.map_err(Error::Verify)?;
+        #[cfg(not(any(test, oxi_family = "stm32h7")))]
         check(self, false).map_err(Error::Verify)?;
         let held = self.held;
         self.flash

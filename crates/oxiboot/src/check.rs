@@ -205,6 +205,35 @@ pub fn image(
     vectors(b, &img.header, kind, chip)
 }
 
+/// [`image`] for an image whose first program unit is not written yet and
+/// is held in `head` (the H7: a whole 32-byte flash word, which cannot be
+/// programmed twice, so the magic alone cannot be held back). The same
+/// rules, read through `head` for the header and the hash. Only in the H7
+/// build (and the tests), so the F4 binary does not move.
+///
+/// # Errors
+/// See [`Refusal`].
+#[cfg(any(test, oxi_family = "stm32h7"))]
+pub fn image_held(
+    b: &[u8],
+    head: &[u8],
+    kind: Kind,
+    region: &Region,
+    chip: &Chip,
+    version: u32,
+) -> Result<Entry, Refusal> {
+    let img = mcuboot::parse_held(b, head).map_err(Refusal::Format)?;
+    identity(&img.identity, chip, version)?;
+    header(&img.header, kind, region, chip)?;
+    if img.len > region.length as usize {
+        return Err(Refusal::TooLarge);
+    }
+    if !mcuboot::preview_matches(b, &img.header) {
+        return Err(Refusal::PreviewMismatch);
+    }
+    vectors(b, &img.header, kind, chip)
+}
+
 /// The rules of [`image`] but the vector table (format, hash, identity,
 /// header, size, preview), returning the header: the ESP32 family checks
 /// its payload's segments instead (`esp::firmware`). A sibling of

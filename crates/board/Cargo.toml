@@ -21,6 +21,9 @@ std = ["dep:serde", "serde/std", "dep:toml", "dep:core-vehicle", "dep:core-types
 # H7 platform. Off for the F4 family, whose firmware stays byte for byte
 # as before (a new module in this crate moved the F405's code generation).
 bringup = []
+# `mcuboot::parse_held` (OxiBoot on the STM32H7, ADR-0042 "H7 family"):
+# off for the F4 family for the same reason; on with `std` (tests, tools).
+held-word = []
 
 [dependencies]
 serde = { workspace = true, optional = true }
