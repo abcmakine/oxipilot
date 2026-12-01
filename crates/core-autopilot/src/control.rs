@@ -56,10 +56,16 @@ impl Autopilot {
         // it while maybe landed: on the floor a held attitude error winds it
         // up against the feet.
         let suspected = self.touchdown_suspected(t);
-        // `LAUNCH_CTL` 1: landed with a manual throttle, the
-        // integrator is held at zero (cleared every step), not frozen, while
-        // P and D act on the sticks (DL351).
-        let ground_hold = self.launch_control();
+        // Landed (before the take-off is detected and after the landing),
+        // in every mode and at any throttle, the integrator is held at zero
+        // (cleared every step), not frozen, while P and D act on the sticks
+        // (DL351 for `LAUNCH_CTL` 1, which implies landed). PX4 freezes it
+        // while landed or maybe landed; here landed lasts through a manual
+        // spool-up on the ground, where a held attitude error (a sloped
+        // floor, a level offset) wound the pitch integrator up and airmode
+        // then delivered it at zero stick (first flight, GEPRC F405,
+        // 2026-12-01): a frozen value is still wound, a cleared one is not.
+        let ground_hold = self.landed;
         if ground_hold {
             self.att_ctrl.clear_integrator();
         }
@@ -80,7 +86,10 @@ impl Autopilot {
                 clipped_now,
                 libm::sqrtf(st.gyro_rps.norm_squared()),
             );
+            self.motion
+                .update(dt, st.gyro_rps, libm::sqrtf(self.accel_mps2.norm_squared()));
         } else {
+            self.motion = liftoff::MotionCue::new();
             self.imu_ground = ground::GroundCue::new();
             self.imu_probe = false;
         }
@@ -181,8 +190,11 @@ impl Autopilot {
                     // estimate (a bench or baro-less vehicle) or with a noisy
                     // one; a measured fall is not.
                     // A NaN vertical speed with an estimate counts as a fall.
-                    let falling = st.flags.vertical_valid
-                        && (climb.is_nan() || climb.abs() >= MANUAL_LOW_LAND_MAX_CLIMB_MPS);
+                    // Rotating or in free fall (PX4's maybe-landed
+                    // conditions, `liftoff.rs`) is in the air too.
+                    let falling = (st.flags.vertical_valid
+                        && (climb.is_nan() || climb.abs() >= MANUAL_LOW_LAND_MAX_CLIMB_MPS))
+                        || self.in_motion();
                     if !falling {
                         self.landed = true;
                         self.landing_since = None;

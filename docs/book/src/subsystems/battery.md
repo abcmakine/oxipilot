@@ -20,13 +20,32 @@ None of these refuses an arm or triggers anything.
 | Step | Rule |
 |---|---|
 | Filter | first-order low-pass, 1 s (`FILTER_TC_S`), restarted at the first sample of a pack |
-| Cells | `BAT_CELLS`, or with 0 counted once the voltage has stood still for 0.5 s (each sample within 3 % of the filtered voltage): one more than the voltage over `BAT_DET_V` (4.25 V), and raised later if the voltage is more than the counted cells can hold, never lowered (a 6S pack counted 0.5 s after it appeared was taken for 2S at 7.86 V on the GEPRC F405, 2026-11-18); 7, 9 and 11 taken for 8, 10 and 12 (INAV's rule). `BatteryDetected` once (`battery 4S, 16.42 V`) |
+| Cells | `BAT_CELLS`, or with 0 counted **disarmed** once the voltage has stood still for 0.5 s (each sample within 3 % of the filtered voltage): one more than the voltage over `BAT_DET_V` (4.25 V); 7, 9 and 11 taken for 8, 10 and 12 (INAV's rule). Raised, never lowered, if the voltage stands still above what the counted cells can hold **before the first arming on this pack** (a 6S pack counted 0.5 s after it appeared was taken for 2S at 7.86 V on the GEPRC F405, 2026-11-18). From the first arming on the count is fixed until the pack goes away (DL379). `BatteryDetected` once (`battery 4S, 16.42 V`) |
+| Implausible | with the count fixed, a filtered voltage above cells x `BAT_DET_V` is a sensor or bus fault, not a new count: `SensorRejected { kind: Battery }` once per pack; the levels keep the fixed count |
 | Warning | filtered voltage under `BAT_WARN_V` x cells for 2 s (`CONFIRM`): `BatteryWarning` once per pack (`battery low: 13.95 V`) |
 | Critical | under `BAT_CRIT_V` x cells (at most the warning level) for 2 s: `BatteryCritical` once per pack (`BATTERY CRITICAL: 13.10 V`), and the action below |
 | Arming | refused while the filtered voltage is under the warning level, without the 2 s (`BatteryLow`, `arm refused: battery low (BAT_WARN_V)`) |
 
 A pack that goes away (under 2.5 V) and comes back starts again: counted,
-levels re-armed. NaN and negative readings are ignored.
+levels re-armed. NaN and negative readings are ignored. A sensor that goes
+quiet for 1 s makes the battery unknown; disarmed it is counted again when
+it is back, armed the count is kept (a count taken from a loaded pack would
+be short).
+
+**Why the count is fixed in flight (first flight, GEPRC F405 HD 5", 6S,
+2026-12-01).** A roll limit cycle at 13.5 Hz made the motors' active
+braking pump the battery bus: raw readings of 26.5..28.6 V on a pack full
+at 25.2 V, the filtered voltage at 25.55 V. The old rule raised the count
+at any time, armed included and without the settle check, so the pack
+became 8S in the air, its critical level 26.4 V, and after the landing
+arming was refused (`BatteryLow`) until a power cycle; only the
+take-off-detection defect of the same flight kept the critical action
+from landing it mid-cycle. PX4 takes the count from a parameter
+(`BAT1_N_CELLS`) and never changes it in flight; here the automatic count
+is a pre-flight act with the same result. Test:
+`voltage_spikes_while_armed_never_change_the_count_or_raise_a_critical`
+(a 6S at 24 V pumped to 29 V at 13.5 Hz for 5 s armed: no count, no level,
+one implausible report, 6S and arming free after the landing).
 
 **Counting cells has a known limit:** a pack plugged in deeply discharged
 is counted one cell short (a 4S under about 3.19 V a cell reads as a full

@@ -634,6 +634,7 @@ wire_enum!(SensorKind {
     Gnss = 3,
     Airspeed = 4,
     Range = 5,
+    Battery = 6,
 });
 wire_enum!(RejectReason {
     EstimatorNotReady = 0,

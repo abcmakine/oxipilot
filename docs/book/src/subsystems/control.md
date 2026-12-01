@@ -119,32 +119,32 @@ hover holds below 0.3 rad/s, and a full yaw stick still gives more than half
 of `STAB_YAW_RATE` within 1 s on the 3-inch quad and on the 2 kg one
 (`tests_flight::the_yaw_torque_low_pass_stops_the_small_vehicles_yaw_limit_cycle_and_keeps_the_stick`).
 
-So, as in PX4, the integrator runs on the ground once the thrust is above
-those thresholds with a pilot's throttle: held on the ground at 90 % of
-hover on a tilted floor it winds to its 0.3 limit (simulated motor spread
-0.44 → 0.92 in 4 s). This is known behaviour of the base values (ADR-0030),
-not mitigated in Stabilize; the hop no longer does it.
-
-The same holds on the bench and is kept as PX4 has it (DL343): PX4's
-rate loop only freezes the integrator while maybe landed or landed and
-clears it only at disarm, and its land detector leaves landed as soon as
-a manual throttle is above idle + 0.01. So, armed on the ground with the
-throttle raised above that and a stick held, the integrator winds up, and
-when the throttle comes back to idle it is frozen with its value: the
-motors keep a raised, uneven idle until disarm clears it. Seen on the
-GEPRC bench on 2026-11-28 (props off, Manual): 1055 us at armed idle on
-all four outputs, after the stick test about 1136..1257 us on some of
-them at idle. Holding the integrator at zero until take-off and clearing
-it at landing is PX4's position controller rule for its velocity
-integrator, not its rate loop, and was not taken.
+**Landed, the integrator is held at zero (DL381, first flight).** While
+`landed` is latched (before the take-off is detected and after the
+landing), in every mode and at any throttle, the rate integrator is
+cleared every step; P and D still act. It runs from the step the
+take-off is detected. PX4's rate loop freezes it while landed or maybe
+landed and clears it only at disarm, and PX4's land detector leaves landed
+as soon as a manual throttle is above idle + 0.01, so in PX4 a ground run
+winds it up (DL343 had kept that). Here `landed` lasts through a manual
+spool-up until the vehicle has left its feet ([take-off](#take-off-adr-0030)),
+and the first real flight (GEPRC F405 HD 5", 2026-12-01) showed what a
+ground run does then: four seconds at 0.1..0.2 collective on a floor that
+read 1 degree of pitch built up the pitch integrator (rear motors
+0.22..0.27 against 0.06..0.15), and with the stick back at the bottom
+airmode kept delivering it (rear motors at 0.22..0.25 for 3 s, cut with
+the kill switch). A frozen value is still wound; a cleared one is not.
+The GP6 bench case (raised, uneven idle after a stick test on the ground,
+2026-11-28) is gone for the same reason. In the air at the bottom of the
+stick the frozen-not-reset rule of DL343 stands (maybe landed).
 
 **Launch control (DL351).** On the ground the vehicle can yaw,
 hop or tilt to take off, with airmode in the mixer. Since 2026-11-28 the
 ground rule depends on `LAUNCH_CTL` (launch control), read only with a
 manual throttle (Stabilize, Manual) while `landed` is latched:
 
-- **1 (the default)**: the integrator is **held at zero** (cleared every
-  step), P and D act on the sticks and airmode stays on in the mixer, also
+- **1 (the default)**: P and D act on the sticks and airmode stays on in
+  the mixer, also
   at the bottom of the stick (`idle_on_ground` then sends the P and D
   torque, not none). A stick leans the vehicle on its feet at zero
   throttle; centred, with no rotation, nothing is asked and every motor is
@@ -152,14 +152,13 @@ manual throttle (Stabilize, Manual) while `landed` is latched:
   feet, so the GP6 raised idle cannot happen. A stick moved on the ground
   spins motors up: keep clear of the propellers.
 - **0**: airmode is off while landed, so at the bottom of the stick the
-  motors stay at idle whatever the sticks do; the integrator is frozen
-  as above.
+  motors stay at idle whatever the sticks do.
 
-With both values the integrator is cleared when `landed` latches again;
-in the air the frozen-not-reset rule of DL343 stands. With a manual
-throttle the stick at the bottom for 8 s (PX4's minimum-thrust time)
-latches landed also without a vertical estimate, unless the estimate
-measures a fall of 1 m/s or more: a bench or baro-less vehicle cannot stay
+With both values the integrator is held at zero while landed (above).
+With a manual throttle the stick at the bottom for 8 s (PX4's
+minimum-thrust time) latches landed also without a vertical estimate,
+unless the estimate measures a fall of 1 m/s or more, or the vehicle
+rotates or falls freely (below): a bench or baro-less vehicle cannot stay
 unlatched at idle. In Stabilize on a slope a centred stick asks for level,
 so with 1 the motors on the low side rise a little at zero throttle; Manual
 (rate) asks for nothing then.
@@ -240,6 +239,44 @@ climb integrator is held at zero meanwhile (a deviation: our ramp ends at
 the small climb a 0.3 m take-off asks). A pilot's take-off in Stabilize and
 a thrust hop need no ramp: the throttle or the hop's own profile is the
 ramp. All three fly the same rate loop with the same maybe-landed rule.
+
+**A pilot's take-off and landing (manual throttle, DL380).** Leaving
+`landed` needs the stick above the bottom and one of:
+
+- **the IMU's lift-off cue** (`multirotor/liftoff.rs`): the roll-pitch
+  rate, low-passed at 0.1 s, above 8 deg/s for 0.2 s. A vehicle on its feet
+  cannot turn about roll or pitch; one that has left them wobbles at once.
+  Measured on the first flight (GEPRC F405 HD 5", 2026-12-01): 2..3.8 deg/s
+  through four ground runs with propellers up to a quarter throttle,
+  7..12 deg/s within half a second of both lift-offs. The logged rates are
+  the test (`liftoff/tests.rs`, flight 35 seen at 20.2 s for a lift-off at
+  about 19.5 s, flight 37 at 12.7 s for 12.45 s);
+- the collective at 90 % of the (learned) hover thrust;
+- a climb above 0.15 m/s, or a rise of 0.5 m over the height it last idled
+  at (upward only: rotor wash pulls the baro down at spool-up, which never
+  fakes a take-off);
+- no vertical estimate at all (the stick above the bottom is then a
+  take-off: losing the torque in the air is the worse mistake).
+
+The cue is what does not depend on `THR_HOVER` or the barometer. On that
+flight the quad hovered at 0.20..0.22 under the 0.27 that 0.9 x
+`THR_HOVER` 0.3 asked for, and the wash pulled the height estimate down
+1..4 m at every spool-up, so neither the thrust nor the climb path fired:
+the vehicle stayed "landed" for its whole flight and `CRASH_GND`'s
+no-take-off guard disarmed it 10 s after arming, in the air. PX4 takes
+the same decision from the thrust alone (its land detector leaves landed
+once a manual throttle is above idle + 0.01) and keeps a vehicle landed
+only while its roll-pitch rate stays under 50 deg/s (`LNDMC_ROT_MAX`
+20 deg/s, 2.5 times once landed). Here landed is kept until the vehicle has
+left its feet, so the integrator does not wind up on the ground (above),
+and the rotation threshold is lower, held for a time instead of widened.
+
+Landing with the stick at the bottom (0.3 s still with a vertical
+estimate, or 8 s without one) also needs, as PX4's maybe-landed state, the
+roll-pitch rate under 20 deg/s and no free fall (specific force under
+2 m/s² for 0.3 s): a vehicle rocking in a limit cycle or dropping with the
+stick at the bottom is in the air, and latching landed there would clear
+its integrator and arm the ground guards (the pre-flight review's S4).
 
 ### How a thrust hop ends (HL1)
 
