@@ -86,7 +86,7 @@ layer over the common ones.
    the `size` gate's (ADR-0049), which builds every board file with its
    classes.
 
-   *Owner, 2026-12-01 (decision-log row DL-new-ownerfw1):* a class is not
+   *Owner, 2026-12-01 (decision-log row DL385):* a class is not
    refused, nor warned about, because of the board's output count ("limiting
    by outputs can block experimental work"). The first text here had
    boardlint refuse a plane without one output beyond its motor and a

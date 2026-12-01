@@ -47,7 +47,7 @@ that the one firmware binary reads at boot. Background:
      image carries the list only when it is not multirotor alone, so a
      multirotor board's image keeps its bytes. boardlint refuses an
      unknown or repeated name and an empty list; it does not check the
-     output count against the classes (owner, DL-new-ownerfw1: limiting by
+     output count against the classes (owner, DL385: limiting by
      outputs can block experimental work). A board that carries several
      classes switches between them by parameter, a board built with one
      needs a new build for another;
