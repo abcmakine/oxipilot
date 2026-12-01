@@ -38,6 +38,7 @@ battery, GNSS, compass and its calibration) is the book's
 
 | Id | Check | Seen |
 |---|---|---|
+| GP23 | `main` 9023d64 (after PR 134 to 137), USB only, no battery, loaded through OxiBoot (`dfu-util -a firmware`, exit 74 as expected): `Oxipilot 0.1.0 (9023d642) geprc-f405-hd` (the version report of DL360), `firmware crc ok; L1 slot A`, params from flash, loop worst 450 us, 0 overruns, 0 IMU errors, `step max us baro 419 plain 455`, `baro dps310` err 0, DShot frames out on 4 outputs (ESCs unpowered); `prearm: no RC` (receiver unpowered) | 2026-12-01 |
 | GP22 | Arm switch band (`RC_ARM_LO`/`RC_ARM_HI`, c2621c3), USB only: written once with dfu-util and twice from OxiDeck's new Firmware page (PR 58, PR 59: load, flash, link back); 139 then 142 parameters, `RC_KILL_CH` 8, `RC_ARM_CH` 5 and the outputs kept; also booted on the Cube Orange. The band itself with the transmitter is not yet seen | 2026-11-29 |
 | GP19 | Crash guards (DL355): the owner ran (a) to (d) on the bench, propellers off, and reported them working; the events were not read back here | 2026-11-29 (owner) |
 | GP17 | Airmode and launch control (PR 125): the owner ran (a) to (d), propellers off, and reported them working | 2026-11-29 (owner) |
