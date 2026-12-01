@@ -8,7 +8,7 @@ rustflags = ["-C", "link-arg=-Tlink.x"]
 # PATH, `~/.rustup/toolchains/esp/xtensa-esp-elf/bin`):
 #   cargo +esp esp32
 [alias]
-esp32 = "build --release --target xtensa-esp32-none-elf -Zbuild-std=core --no-default-features --features xtensa-esp32"
+esp32 = "build --release --target xtensa-esp32-none-elf -Zbuild-std=core --no-default-features --features mcu-esp32"
 
 [target.xtensa-esp32-none-elf]
 rustflags = ["-C", "link-arg=-nostartfiles", "-C", "link-arg=-Wl,-Toxiboot-esp32.x"]

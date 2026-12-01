@@ -17,7 +17,8 @@
 # change touching only docs/ and *.md files runs it.
 #
 # Gates: fmt, lint, test, loom, nostd, deps, licence, forbidden, unsafe, size, hotpath,
-# h7, scenarios, boardlint, docs, jsbsim, oxiboot
+# scenarios, boardlint, docs, jsbsim, oxiboot (none names a board or a chip
+# family: they loop over boards/*.toml and mcu/*.toml, ADR-0049)
 # (the gate names are referenced by CLAUDE.md, the docs and the CI workflow,
 # so they are kept as they are)
 #
@@ -27,14 +28,6 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
-
-TARGET="thumbv7em-none-eabihf"
-
-# F405 size budget, bytes. For now the physical limits (1 MB flash, 128 KB
-# SRAM; CCM separate). Narrowing it is a budget decision: the value is changed
-# here or with a CI environment variable, the measurement history is in docs/work-packages.md.
-FLASH_BUDGET_B="${FLASH_BUDGET_B:-1048576}"
-RAM_BUDGET_B="${RAM_BUDGET_B:-131072}"
 
 # The accepted third-party licences (docs/licensing.md §3: MIT, Apache-2.0,
 # BSD-2/3, Unicode, Zlib, ISC), as SPDX identifiers. This is the only list:
@@ -124,6 +117,59 @@ core_source_dirs() {
     done
 }
 
+# What a gate needs of an MCU table's cores (ADR-0049): every `[[core]]`
+# as "target toolchain" lines ("-" when the pinned toolchain builds it).
+core_targets() {
+    awk 'function out() { if (t != "") print t, (tc == "" ? "-" : tc); t = ""; tc = "" }
+        /^\[\[core\]\]/ { out(); c = 1; next }
+        /^\[/ { out(); c = 0; next }
+        c && $1 == "target" { t = $3; gsub(/"/, "", t) }
+        c && $1 == "toolchain" { tc = $3; gsub(/"/, "", tc) }
+        END { out() }' "$1"
+}
+
+# The cargo arguments that pick a core's toolchain and, for a target the
+# toolchain carries no prebuilt core library for, build it from source.
+# Prints nothing and returns 1 when the toolchain is not installed. A
+# named toolchain's own tool directories (the Xtensa linker of `esp`)
+# are put on PATH by toolchain_path.
+toolchain_args() {
+    local target="$1" tc="$2" sysroot
+    if [[ "$tc" == - ]]; then
+        sysroot="$(rustc --print sysroot)"
+    else
+        rustup toolchain list | grep -q "^$tc\b" || return 1
+        sysroot="$(rustc "+$tc" --print sysroot)" || return 1
+        printf '%s\n' "+$tc"
+    fi
+    sysroot="$(cygpath -u "$sysroot" 2>/dev/null || echo "$sysroot")"
+    [[ -d "$sysroot/lib/rustlib/$target" ]] || printf '%s\n' "-Zbuild-std=core"
+}
+# toolchain_args' words in two arrays: TC_PLUS (`+<toolchain>`, before the
+# cargo subcommand) and TC_Z (`-Z` flags, after it: `cargo clippy` runs
+# `cargo check` again and drops the flags given before the subcommand).
+TC_PLUS=() TC_Z=()
+split_toolchain_args() {
+    local w
+    TC_PLUS=() TC_Z=()
+    for w in $1; do
+        case "$w" in
+        +*) TC_PLUS+=("$w") ;;
+        *) TC_Z+=("$w") ;;
+        esac
+    done
+}
+toolchain_path() {
+    local tc="$1" sysroot d p=""
+    [[ "$tc" == - ]] && return 0
+    sysroot="$(rustc "+$tc" --print sysroot)" || return 0
+    sysroot="$(cygpath -u "$sysroot" 2>/dev/null || echo "$sysroot")"
+    for d in "$sysroot"/*/bin; do
+        [[ -d "$d" && "$d" != "$sysroot/bin" ]] && p="$d:$p"
+    done
+    printf '%s' "$p"
+}
+
 gate_fmt() {
     section "format (cargo fmt)"
     cargo fmt --all --check || fail "format: run 'cargo fmt --all'"
@@ -176,18 +222,31 @@ gate_scenarios() {
 }
 
 gate_nostd() {
-    # The core, bus, HAL, drivers and physics (for SIH) must build for the MCU target.
-    # Access to std and alloc becomes a build error here.
-    section "no_std ($TARGET)"
-    local args=() cores
+    # The core, bus, HAL, drivers and physics (for SIH) must build for every
+    # MCU target: each distinct `[[core]] target` of mcu/*.toml (ADR-0049),
+    # with the toolchain the table names. Access to std and alloc becomes a
+    # build error here. A target whose toolchain is not installed is
+    # reported "skipped", not failed.
+    local args=() cores pair target tc tca path
     cores="$(core_crates)" || {
+        section "no_std"
         fail "no_std: the workspace's core crates could not be listed"
         return
     }
     for c in $cores oxi-bus oxi-plain oxi-hal oxi-drivers oxi-board oxi-mavlink oxi-report oxi-osd oxi-esc oxi-crtp oxi-simlink sim-physics sim-sensors sim-vehicles; do
         args+=(-p "$c")
     done
-    cargo check --target "$TARGET" "${args[@]}" || fail "no_std build"
+    while read -r target tc; do
+        section "no_std ($target)"
+        if ! tca="$(toolchain_args "$target" "$tc")"; then
+            echo "$target: skipped: toolchain $tc not installed"
+            continue
+        fi
+        path="$(toolchain_path "$tc")"
+        split_toolchain_args "$tca"
+        PATH="$path$PATH" cargo "${TC_PLUS[@]}" check "${TC_Z[@]}" --target "$target" "${args[@]}" ||
+            fail "no_std build ($target)"
+    done < <(for t in mcu/*.toml; do core_targets "$t"; done | sort -u)
 }
 
 gate_deps() {
@@ -412,122 +471,112 @@ gate_unsafe() {
         END { printf "%d lines in %d files; %d crate roots forbid unsafe\n", n, f, c }'
 }
 
-gate_size() {
-    section "F405 size budget"
-    (cd crates/firmware && cargo build --release) || {
-        fail "firmware did not build"
-        return
-    }
-    local host size elf
-    host="$(rustc -vV | sed -n 's/^host: //p')"
-    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
-    [[ -x "$size" ]] || size="$size.exe"
-    elf="crates/firmware/target/$TARGET/release/firmware"
-    if [[ ! -x "$size" ]]; then
-        fail "llvm-size not found (is the llvm-tools component installed?)"
-        return
-    fi
-
-    local measured flash ram
-    measured="$("$size" -A "$elf")"
-    echo "$measured"
-    # Flash: vector table + code + read-only data + the initial image of
-    # .data. RAM: .data + .bss (stack excluded).
-    flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
-    ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
-
-    printf 'flash: %d / %d B   ram: %d / %d B\n' "$flash" "$FLASH_BUDGET_B" "$ram" "$RAM_BUDGET_B"
-    summary "### F405 size"
-    summary ""
-    summary "| | Measured | Budget |"
-    summary "|---|---|---|"
-    summary "| Flash | $flash B | $FLASH_BUDGET_B B |"
-    summary "| Static RAM | $ram B | $RAM_BUDGET_B B |"
-
-    ((flash <= FLASH_BUDGET_B)) || fail "flash budget exceeded: $flash > $FLASH_BUDGET_B"
-    ((ram <= RAM_BUDGET_B)) || fail "RAM budget exceeded: $ram > $RAM_BUDGET_B"
+# The firmware of every board file, built once per run (ADR-0049): `size`
+# and `hotpath` share the builds. fw_build_all fills FW_STATE[<board>]
+# with ok, nofeature or failed, and FW_ELF / FW_MEMX with the paths.
+declare -A FW_STATE=() FW_ELF=() FW_MEMX=()
+FW_BUILT=0
+fw_build_all() {
+    ((FW_BUILT)) && return 0
+    FW_BUILT=1
+    local f board out rc
+    for f in boards/*.toml; do
+        board="$(basename "$f" .toml)"
+        out="$(bash tools/fw-build.sh "$board")"
+        rc=$?
+        case $rc in
+        0)
+            FW_STATE[$board]=ok
+            FW_ELF[$board]="$(echo "$out" | sed -n 1p)"
+            FW_MEMX[$board]="$(echo "$out" | sed -n 2p)"
+            ;;
+        3) FW_STATE[$board]=nofeature ;;
+        *) FW_STATE[$board]=failed ;;
+        esac
+    done
 }
 
-gate_h7() {
-    # ADR-0033: the second MCU family is built in every gate run (BC7c:
-    # type-check; BC7d: a release build that links). The firmware for the
-    # H7 reference board is built and its flash and static RAM measured
-    # against the regions of the memory.x its build.rs generated from the
-    # MCU table's [link] (the FLASH region after the board's offset, RAM).
-    # Cargo cannot pick a feature from an environment variable, so the MCU
-    # feature is read here from the board file's `mcu`; the firmware's
-    # build.rs checks that feature against the board and the MCU table.
-    # H7_BOARDS="cube-orange ..." builds other H7 boards.
-    section "H7 firmware (build and size)"
-    local board mcu dir elf memx measured flash ram flash_max ram_max host size
-    host="$(rustc -vV | sed -n 's/^host: //p')"
-    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
-    [[ -x "$size" ]] || size="$size.exe"
-    for board in ${H7_BOARDS:-cube-orange}; do
-        mcu="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "boards/$board.toml" | head -1)"
-        if [[ -z "$mcu" ]]; then
-            fail "h7: boards/$board.toml names no mcu"
-            continue
-        fi
-        dir="target/$mcu-$board"
-        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo build --release \
-            --no-default-features --features "mcu-$mcu" --target-dir "$dir") || {
-            fail "h7: the firmware does not build for $board (mcu-$mcu)"
-            continue
-        }
-        elf="crates/firmware/$dir/$TARGET/release/firmware"
-        memx="$(ls -t crates/firmware/"$dir"/$TARGET/release/build/firmware-*/out/memory.x 2>/dev/null | head -1)"
-        if [[ ! -x "$size" || -z "$memx" ]]; then
-            fail "h7: llvm-size or the generated memory.x not found ($board)"
-            continue
-        fi
-        flash_max="$(awk '$1 == "FLASH" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        ram_max="$(awk '$1 == "RAM" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        measured="$("$size" -A "$elf")"
-        flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
-        ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
-        printf '%s (%s): flash %d / %d B   ram %d / %d B (stack in its own region)\n' \
-            "$board" "$mcu" "$flash" "$flash_max" "$ram" "$ram_max"
-        ((flash <= flash_max)) || fail "h7: flash budget exceeded on $board: $flash > $flash_max"
-        ((ram <= ram_max)) || fail "h7: RAM budget exceeded on $board: $ram > $ram_max"
+# A workspace tool's release binary, built once (sizecheck, hotpath).
+host_tool() {
+    cargo build --quiet --release -p "$1" || return 1
+    if [[ -x "target/release/$1.exe" ]]; then
+        echo "target/release/$1.exe"
+    else
+        echo "target/release/$1"
+    fi
+}
+
+gate_size() {
+    # ADR-0049: every board file is built (tools/fw-build.sh: the feature
+    # mcu-<mcu> from the board's `mcu`, the target from the MCU table) and
+    # its flash and static RAM are measured against the FLASH and RAM
+    # regions of the memory.x its build.rs generated from the MCU table
+    # (FLASH is the firmware slot of the [boot_layout], or the board's
+    # app offset; the stack is not counted). There is no budget in this
+    # script: the limit is the region. A board whose MCU has no firmware
+    # feature yet is reported, not failed.
+    section "firmware size (every board, its MCU's regions)"
+    local tool board
+    tool="$(host_tool sizecheck)" || {
+        fail "size: the sizecheck tool did not build"
+        return
+    }
+    fw_build_all
+    for board in $(printf '%s\n' "${!FW_STATE[@]}" | sort); do
+        case "${FW_STATE[$board]}" in
+        nofeature) echo "$board: no firmware feature for its MCU yet (not built)" ;;
+        failed) fail "size: the firmware does not build for $board" ;;
+        ok)
+            "$tool" --elf "${FW_ELF[$board]}" --memory-x "${FW_MEMX[$board]}" --label "$board" ||
+                fail "size: $board does not fit its MCU's regions"
+            ;;
+        esac
     done
 }
 
 gate_hotpath() {
     # ADR-0026: the control step's machine code must not depend on what else
-    # is in the binary. The code reachable from the control interrupt in the
-    # default board's release firmware is compared, per function, with the
-    # committed baseline: instruction count (2 % or 8 instructions per
-    # function, 1 % in total) and out-of-line call sites (exact).
+    # is in the binary. For every board file that builds (the builds of
+    # `size`, tools/fw-build.sh), the code reachable from the control
+    # interrupt is compared, per function, with that board's own baseline
+    # tools/hotpath/baseline/<board>.txt (ADR-0049 G3; since DM2 each image
+    # carries only its board's drivers, so each board has its own step):
+    # instruction count (2 % or 8 instructions per function, 1 % in total)
+    # and out-of-line call sites (exact). A board that builds and has no
+    # baseline fails until one is written.
     # Accept a deliberate change: HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
-    # (commit tools/hotpath/baseline.txt, say why in the PR).
-    # HOTPATH_BOARDS="crazyflie-2-1 ..." also builds those boards and checks
-    # them against the same baseline. Since DM2 an image compiles only the
-    # drivers its board file names, so a board with other sensors (the
-    # Crazyflie's IMU) has a different step and does not match the default
-    # board's baseline.
-    section "control-step machine code (hotpath)"
-    local baseline=tools/hotpath/baseline.txt write=() tool board
-    [[ "${HOTPATH_WRITE:-0}" == 1 ]] && write=(--write)
-    (cd crates/firmware && cargo build --release) || {
-        fail "hotpath: firmware did not build"
-        return
-    }
-    cargo build --quiet --release -p hotpath || {
+    # rewrites every board's baseline; HOTPATH_WRITE="<board> ..." only
+    # those boards' (commit the files, say why in the PR).
+    section "control-step machine code (hotpath, every board)"
+    local tool board baseline write w
+    tool="$(host_tool hotpath)" || {
         fail "hotpath: the tool did not build"
         return
     }
-    tool=target/release/hotpath
-    [[ -x "$tool.exe" ]] && tool="$tool.exe"
-    "$tool" --elf "crates/firmware/target/$TARGET/release/firmware" --baseline "$baseline" "${write[@]}" ||
-        fail "hotpath: the control step's machine code changed (default board)"
-    for board in ${HOTPATH_BOARDS:-}; do
-        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo build --release --target-dir "target/$board") || {
-            fail "hotpath: firmware did not build for $board"
+    w="${HOTPATH_WRITE:-0}"
+    fw_build_all
+    for board in $(printf '%s\n' "${!FW_STATE[@]}" | sort); do
+        case "${FW_STATE[$board]}" in
+        nofeature)
+            echo "$board: no firmware feature for its MCU yet (not built)"
             continue
-        }
-        "$tool" --elf "crates/firmware/target/$board/$TARGET/release/firmware" --baseline "$baseline" ||
-            fail "hotpath: the control step's machine code differs on $board"
+            ;;
+        failed)
+            fail "hotpath: the firmware does not build for $board"
+            continue
+            ;;
+        esac
+        baseline="tools/hotpath/baseline/$board.txt"
+        write=()
+        if [[ "$w" == 1 || " $w " == *" $board "* ]]; then
+            write=(--write)
+        elif [[ ! -f "$baseline" ]]; then
+            fail "hotpath: no baseline $baseline (write it with HOTPATH_WRITE=$board)"
+            continue
+        fi
+        printf '%s: ' "$board"
+        "$tool" --elf "${FW_ELF[$board]}" --baseline "$baseline" "${write[@]}" ||
+            fail "hotpath: the control step's machine code changed on $board"
     done
 }
 
@@ -630,19 +679,23 @@ gate_oxiboot() {
     # workspace (crates/oxiboot). Its library (decision, request word,
     # board-image reader, write path) is formatted, linted and tested on
     # the host; the binary is built for every MCU table that has a
-    # [boot_layout] and an `mcu-<name>` feature in crates/oxiboot, linted
-    # for the MCU, and its flash and static RAM measured against the
-    # memory.x its build.rs generated (FLASH = the layout's OxiBoot region).
-    # A table with a layout and no feature yet is reported, not failed
-    # (the H7 build is OB6).
+    # [boot_layout] and an `mcu-<name>` feature in crates/oxiboot, with the
+    # target and toolchain of the table's first [[core]] (ADR-0049), linted
+    # for it, and its flash measured by sizecheck against the layout's
+    # OxiBoot region; its static RAM against the RAM of the memory.x its
+    # build.rs generated, where the family links with one (the ESP32 links
+    # with its own oxiboot-esp32.x, whose RAM regions the linker checks).
+    # A table with a layout and no feature yet is reported, not failed, and
+    # so is one whose toolchain is not installed.
     section "OxiBoot (host tests, build and size per chip family)"
-    local host size mcu memx elf measured flash ram flash_max ram_max
+    local t mcu target tc tca path elf memx tool memargs
     (cd crates/oxiboot && cargo fmt --check) || fail "oxiboot: run 'cargo fmt' in crates/oxiboot"
     (cd crates/oxiboot && cargo clippy --all-targets -- -D warnings) || fail "oxiboot: clippy (host)"
     (cd crates/oxiboot && cargo test) || fail "oxiboot: host tests failed"
-    host="$(rustc -vV | sed -n 's/^host: //p')"
-    size="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-size"
-    [[ -x "$size" ]] || size="$size.exe"
+    tool="$(host_tool sizecheck)" || {
+        fail "oxiboot: the sizecheck tool did not build"
+        return
+    }
     for t in mcu/*.toml; do
         grep -q '^\[boot_layout\]' "$t" || continue
         mcu="$(basename "$t" .toml)"
@@ -650,33 +703,35 @@ gate_oxiboot() {
             echo "$mcu: has a [boot_layout], no OxiBoot build yet"
             continue
         fi
-        (cd crates/oxiboot && cargo clippy --release --target "$TARGET" --no-default-features \
-            --features "mcu-$mcu" --target-dir "target/$mcu" -- -D warnings) ||
+        read -r target tc < <(core_targets "$t")
+        if [[ -z "${target:-}" ]]; then
+            fail "oxiboot: $t has no [[core]] target"
+            continue
+        fi
+        if ! tca="$(toolchain_args "$target" "$tc")"; then
+            echo "$mcu: skipped: toolchain $tc not installed"
+            continue
+        fi
+        path="$(toolchain_path "$tc")"
+        split_toolchain_args "$tca"
+        (cd crates/oxiboot && PATH="$path$PATH" cargo "${TC_PLUS[@]}" clippy "${TC_Z[@]}" --release --target "$target" \
+            --no-default-features --features "mcu-$mcu" --target-dir "target/$mcu" -- -D warnings) ||
             fail "oxiboot: clippy ($mcu)"
-        (cd crates/oxiboot && cargo build --release --target "$TARGET" --no-default-features \
-            --features "mcu-$mcu" --target-dir "target/$mcu") || {
+        (cd crates/oxiboot && PATH="$path$PATH" cargo "${TC_PLUS[@]}" build "${TC_Z[@]}" --release --target "$target" \
+            --no-default-features --features "mcu-$mcu" --target-dir "target/$mcu") || {
             fail "oxiboot: does not build for $mcu"
             continue
         }
-        elf="crates/oxiboot/target/$mcu/$TARGET/release/oxiboot"
-        memx="$(ls -t crates/oxiboot/target/"$mcu"/$TARGET/release/build/oxiboot-*/out/memory.x 2>/dev/null | head -1)"
-        if [[ ! -x "$size" || -z "$memx" ]]; then
-            fail "oxiboot: llvm-size or the generated memory.x not found ($mcu)"
-            continue
-        fi
-        flash_max="$(awk '$1 == "FLASH" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        ram_max="$(awk '$1 == "RAM" { for (i = 1; i <= NF; i++) if ($i == "LENGTH") { v = $(i + 2); sub(/,$/, "", v); print strtonum(v) } }' "$memx")"
-        measured="$("$size" -A "$elf")"
-        flash="$(echo "$measured" | awk '$1 ~ /^\.(vector_table|text|rodata|data)$/ { s += $2 } END { print s + 0 }')"
-        ram="$(echo "$measured" | awk '$1 ~ /^\.(data|bss|uninit)$/ { s += $2 } END { print s + 0 }')"
-        printf 'oxiboot %s: flash %d / %d B   ram %d / %d B (stack excluded)\n' \
-            "$mcu" "$flash" "$flash_max" "$ram" "$ram_max"
-        ((flash <= flash_max)) || fail "oxiboot: does not fit its region on $mcu: $flash > $flash_max"
-        ((ram <= ram_max)) || fail "oxiboot: RAM exceeded on $mcu: $ram > $ram_max"
+        elf="crates/oxiboot/target/$mcu/$target/release/oxiboot"
+        memx="$(ls -t crates/oxiboot/target/"$mcu"/"$target"/release/build/oxiboot-*/out/memory.x 2>/dev/null | head -1)"
+        memargs=()
+        [[ -n "$memx" ]] && memargs=(--memory-x "$memx")
+        "$tool" --elf "$elf" --mcu "$t" --region oxiboot "${memargs[@]}" --label "oxiboot $mcu" ||
+            fail "oxiboot: does not fit its region on $mcu"
     done
 }
 
-ALL_GATES=(fmt lint test loom nostd deps licence forbidden unsafe size hotpath h7 scenarios boardlint docs jsbsim oxiboot)
+ALL_GATES=(fmt lint test loom nostd deps licence forbidden unsafe size hotpath scenarios boardlint docs jsbsim oxiboot)
 # Tiers: named sets of gates (decision of 2026-11-27). One per area of
 # CLAUDE.md's Areas table; `docs` is the docs gate with fmt, enough for a
 # change that touches only docs/ and *.md files; `full` is every gate.
@@ -684,7 +739,7 @@ tier_gates() {
     case "$1" in
     quick) echo "fmt lint test" ;;
     core) echo "fmt lint test nostd hotpath scenarios forbidden" ;;
-    firmware) echo "fmt lint test size hotpath h7 unsafe boardlint" ;;
+    firmware) echo "fmt lint test size hotpath unsafe boardlint" ;;
     boot) echo "fmt lint test oxiboot unsafe nostd" ;;
     boards) echo "fmt lint test boardlint" ;;
     protocols) echo "fmt lint test nostd loom" ;;

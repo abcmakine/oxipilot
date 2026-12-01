@@ -116,7 +116,15 @@ called `Enumerate::next`, but the inlined off-by-default path still grew
 - The second board (`crazyflie-2-1`) builds the same step code at another
   link address (checked: identical counts and calls against the same
   baseline). The gate checks the default board; `HOTPATH_BOARDS` adds
-  others.
+  others. **Note 2026-12-01 (ADR-0049 G3, DL370):** since ADR-0047 DM2
+  each image carries only its board's drivers, so the boards no longer
+  share a step. The gate now checks every board file that builds against
+  its own baseline, `tools/hotpath/baseline/<board>.txt` (`baseline.txt`
+  moved unchanged to `geprc-f405-hd.txt`); `HOTPATH_BOARDS` is gone and
+  `HOTPATH_WRITE="<board> ..."` rewrites only the boards named. Baselines
+  written then: crazyflie-2-1 183 functions, 43186 instructions;
+  cube-orange 179, 43053; example-f405 175, 42802 (geprc-f405-hd 175,
+  42790).
 - A core change that grows `Autopilot::step` by more than 2 % also trips
   the gate: accepted with the command above, the reason stated.
 - What only the board shows: the step's time. The gate sees instructions

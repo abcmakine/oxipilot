@@ -582,6 +582,11 @@ pub struct CoreDef {
     /// ([`crate::placement::PERIPHERAL_CLASSES`]); absent: all of them.
     #[serde(default)]
     pub peripherals: Option<Vec<String>>,
+    /// The rustup toolchain the target needs when the pinned one cannot
+    /// build it (`esp` for an Xtensa core, ADR-0049); absent: the pinned
+    /// toolchain. A gate skips a table whose toolchain is not installed.
+    #[serde(default)]
+    pub toolchain: Option<String>,
 }
 
 /// The `[mcu]` section.

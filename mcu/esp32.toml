@@ -2,8 +2,9 @@
 #
 # ESP32 (classic, Xtensa LX6) on the ESP-WROOM-32 module: 4 MB SPI flash,
 # no native USB. Only what OxiBoot needs (ADR-0042 "ESP32 family"): no pins,
-# no DMA, no cores; there is no ESP32 board file and no firmware for it yet
-# (`extras/esp32-sih` is a portability check).
+# no DMA, one `[[core]]` for the target and toolchain; there is no ESP32
+# board file and no firmware for it yet (`extras/esp32-sih` is a
+# portability check).
 #
 # SOURCE: Espressif's ESP32 Technical Reference Manual (memory map, flash
 # cache MMU) as esp-hal 1.2.3 (`ld/esp32/memory.x`) and esp-rom-sys 0.1.5
@@ -29,6 +30,17 @@ address = 0x40000000
 protocol = "esp-serial"
 entry = ["boot0"]
 verified = false
+
+# The PRO CPU, the core OxiBoot runs on (the APP CPU is held in reset).
+# Its target is not in the pinned toolchain: it builds with Espressif's
+# `esp` toolchain (from `espup`) and `-Zbuild-std=core`; a gate skips the
+# table where that toolchain is not installed (ADR-0049).
+[[core]]
+id = "pro"
+target = "xtensa-esp32-none-elf"
+image = 0
+control = true
+toolchain = "esp"
 
 # Erase units from 0x1000, where the ROM loads the second-stage
 # bootloader; 0x0000..0x1000 is in no unit and is never written. Unit 0

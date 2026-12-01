@@ -81,8 +81,8 @@ OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
     --no-default-features --features mcu-stm32h743 --target-dir target/stm32h743-cube-orange
 ```
 
-The `h7` gate runs exactly that and measures the result against the
-table's regions. `build.rs` takes the one `mcu-*` feature enabled (none
+`tools/fw-build.sh cube-orange` runs exactly that, and the `size` gate
+measures the result against the table's regions. `build.rs` takes the one `mcu-*` feature enabled (none
 or two stop it), reads that table (with its `extends` family file) and
 stops when the feature's chip is not the table's `embassy_chip`, its
 family is not the table's `family`, the image's core is not built for the

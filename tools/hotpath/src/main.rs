@@ -17,7 +17,8 @@ use std::process::{Command, ExitCode};
 use hotpath::{Program, Summary, Tolerance, compare};
 
 const HEADER: &str = "hotpath baseline (ADR-0026): machine code reachable from the control
-interrupt in the default board's release firmware, by normalised name.
+interrupt in one board's release firmware (the file's name), by
+normalised name.
 Do not edit by hand. Accept a deliberate change with
     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 and give the reason (what grew, what it costs per step) in the PR.";

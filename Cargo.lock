@@ -613,6 +613,9 @@ dependencies = [
 [[package]]
 name = "sizecheck"
 version = "0.0.1"
+dependencies = [
+ "oxi-board",
+]
 
 [[package]]
 name = "smallvec"

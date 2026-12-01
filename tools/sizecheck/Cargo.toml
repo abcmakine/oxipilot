@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "sizecheck"
-description = "Flash/RAM size-budget gate and no-alloc verification."
+description = "An image's flash and static RAM against the regions its board, MCU table or memory.x give."
 license = "BSD-3-Clause"
 version.workspace = true
 edition.workspace = true
@@ -13,3 +13,4 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+oxi-board = { workspace = true, features = ["std"] }

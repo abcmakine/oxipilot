@@ -131,7 +131,9 @@ that the one firmware binary reads at boot. Background:
    capture is placed from them (ADR-0025; [Board image](../subsystems/board-image.md#bidirectional-dshot-capture)).
    Without them a DShot board passes with a warning and plain DShot only.
    A new MCU table also lists its cores (`[[core]]`: `id`, `target`,
-   `image`, `control`, `swi`, optionally `peripherals`) and the
+   `image`, `control`, `swi`, optionally `peripherals`, and `toolchain`
+   when the pinned toolchain cannot build the target, e.g. `"esp"` for an
+   Xtensa core; the gates read target and toolchain from here, ADR-0049) and the
    `[placement_default]` a board without `[placement]` gets (ADR-0031;
    [Task placement](../subsystems/board-image.md#task-placement-placement)).
    A single-core board leaves `[placement]` out. An MCU with more than

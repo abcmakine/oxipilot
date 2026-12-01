@@ -361,7 +361,7 @@ cycles, then runs as the release image does. It is for a new board or
 flash chip whose 80 MHz switch is refused; it is never released.
 
 `OXIBOOT_ESP_IMAGE=../../target/esp32/sih.img cargo test
---no-default-features --features xtensa-esp32 -- --ignored` runs the
+--no-default-features --features mcu-esp32 -- --ignored` runs the
 board's check on that file on the host.
 
 ## H7 family (OB6)
@@ -410,8 +410,9 @@ the way back. The Cube Orange keeps its shipped bootloader (stage 1).
   (OB8), signatures (OB9). The H7 build (OB6) is prepared, not run; its
   own-update staging region and the Cube installer are not done.
 - ESP32: not yet on the board (OB-E1 waits for the bench); the UART
-  update path (OB-E2); the `oxiboot` gate does not build the ESP32 family
-  yet (OB-E3, a gate proposal).
+  update path (OB-E2); the `oxiboot` gate builds the ESP32 family where
+  the `esp` toolchain is installed and reports it skipped elsewhere
+  (OB-E3, absorbed by ADR-0049 G4).
 - Nothing has run on a board. Unverified against ST's documents (RM0090,
   AN2606, DS8626 not opened): reading the backup register without
   enabling the PWR clock, TIM11's `HSE_RTC` input, PA9 as the OTG VBUS

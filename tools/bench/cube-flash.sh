@@ -27,7 +27,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 BOARD=cube-orange
-MCU=stm32h743
+MCU="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "boards/$BOARD.toml" | head -1)"
 PORT=COM7
 OXIDECK=""
 LOAD=1
@@ -63,16 +63,21 @@ FW_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/firmware/Cargo.toml | h
 
 OUT=target/flash
 NAME="$OUT/oxipilot-$BOARD"
-ELF="crates/firmware/target/$MCU-$BOARD/thumbv7em-none-eabihf/release/firmware"
 mkdir -p "$OUT" target/boards
 
 echo "== board image"
 cargo run -q --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "boards/$BOARD.toml" 2>&1 | tail -1
 
 echo "== firmware ($MCU)"
-(cd crates/firmware && OXI_BOARD="../../boards/$BOARD.toml" cargo build --release \
-    --no-default-features --features "mcu-$MCU" --target-dir "target/$MCU-$BOARD" 2>&1 |
-    grep -E "^(error|warning: unused)|Finished" | head -20)
+# The one build path (ADR-0049 G1): feature, target and target directory
+# come from the board file and its MCU table.
+if ! bash tools/fw-build.sh "$BOARD" >"$OUT/build.paths" 2>"$OUT/build.log"; then
+    grep -E "^(error|warning)|^fw-build" "$OUT/build.log" | head -20 >&2
+    echo "cube-flash: the firmware did not build (log: $OUT/build.log)" >&2
+    exit 1
+fi
+grep -E "^warning: unused|Finished" "$OUT/build.log" | head -20
+ELF="$(head -1 "$OUT/build.paths")"
 [[ -f "$ELF" ]] || { echo "cube-flash: no firmware ELF at $ELF" >&2; exit 1; }
 
 echo "== pack"

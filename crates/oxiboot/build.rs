@@ -158,25 +158,20 @@ fn main() {
     println!("cargo:rustc-link-search={}", out.display());
 }
 
-/// The chip feature that is on (exactly one): `mcu-<table>` for an Arm
-/// chip, `xtensa-<table>` for an Xtensa one (built with the Espressif
-/// toolchain, so the `oxiboot` gate's Arm loop does not take it).
+/// The chip feature that is on (exactly one): `mcu-<table>`, for every
+/// family (the target and toolchain come from the table's `[[core]]`).
 fn mcu_feature(dir: &Path) -> String {
     println!(
         "cargo:rerun-if-changed={}",
         dir.join("Cargo.toml").display()
     );
     let on: Vec<String> = env::vars()
-        .filter_map(|(k, _)| {
-            k.strip_prefix("CARGO_FEATURE_MCU_")
-                .or_else(|| k.strip_prefix("CARGO_FEATURE_XTENSA_"))
-                .map(str::to_owned)
-        })
+        .filter_map(|(k, _)| k.strip_prefix("CARGO_FEATURE_MCU_").map(str::to_owned))
         .map(|k| k.to_ascii_lowercase().replace('_', "-"))
         .collect();
     match on.as_slice() {
         [one] => one.clone(),
-        [] => panic!("no mcu-* or xtensa-* feature: build with one (default mcu-stm32f405)"),
+        [] => panic!("no mcu-* feature: build with one (default mcu-stm32f405)"),
         _ => panic!("more than one chip feature: {}", on.join(", ")),
     }
 }

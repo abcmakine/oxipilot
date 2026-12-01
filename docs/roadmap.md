@@ -254,7 +254,7 @@ Goal: other people can use it. Runs partly in parallel with C and D.
 | E9 | Driver set | SBUS, BMP280 on hardware, an I2C IMU and an SPI barometer (firmware types allow both buses) | code, board |
 | E10 | In-air restart policy | Decision and ADR: what happens after a watchdog reset in flight | owner, code |
 | E11 | HIL bench | `platform-hil` runs the firmware against the simulator | code, owner |
-| E12 | Firmware build in CI | The F405 image is built and size-checked on every PR. State 2026-11-26: built and size-checked by the local gates `size` (F405) and `h7` (H743), run by the coordinator before a merge; not on every PR by a machine, since GitHub Actions is off (2026-11-20) | code |
+| E12 | Firmware build in CI | The F405 image is built and size-checked on every PR. State 2026-11-26: built and size-checked by the local gates `size` (F405) and `h7` (H743); since 2026-12-01 (ADR-0049) by `size` alone, every board file against its MCU's regions; run by the coordinator before a merge; not on every PR by a machine, since GitHub Actions is off (2026-11-20) | code |
 | E13 | Translate the project plan | `docs/plan/project-plan.md` in English. Done: the file is in English (seen 2026-11-26) | code |
 | E14 | ESC identification (ADR-0018) | On a ground-station command each ESC is asked over its motor wire (bootloader, read-only) and reported: firmware family, version, layout, MCU, one line per ESC; arming blocked during it and 5 s after; checked with a battery (bench procedure in the ESC link page) | code, board |
 | E15 | Stock ESC tools over USB (ADR-0018) | esc-configurator and the AM32 configurator read and write ESC settings through our USB port (MSP 4-way passthrough); interlocks reviewed for writes | code, board |
