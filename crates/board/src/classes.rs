@@ -14,6 +14,20 @@
 pub const MULTIROTOR: u8 = 1 << 0;
 /// Bit of the plane class (fixed wing, ADR-0052).
 pub const PLANE: u8 = 1 << 1;
+/// Bit reserved for the rover class (ground; a boat is a rover frame,
+/// ADR-0053). Not in [`NAMES`]: boardlint refuses `"rover"` until stage
+/// R1 adds it there.
+pub const ROVER: u8 = 1 << 2;
+/// Bit reserved for the sub class (underwater, ROV, ADR-0053). Not in
+/// [`NAMES`] until stage S1.
+pub const SUB: u8 = 1 << 3;
+/// Bit reserved for the VTOL class (ADR-0053). Not in [`NAMES`] until
+/// stage V1.
+pub const VTOL: u8 = 1 << 4;
+/// The classes whose bit is reserved but which no board file may name
+/// yet, with the name each will take (ADR-0053). A class moves from here
+/// to [`NAMES`] in its stage 1.
+pub const RESERVED: [(&str, u8); 3] = [("rover", ROVER), ("sub", SUB), ("vtol", VTOL)];
 /// Every class name a board file may write, with its bit, in bit order.
 pub const NAMES: [(&str, u8); 2] = [("multirotor", MULTIROTOR), ("plane", PLANE)];
 /// The classes of a board file that lists none, and of an image without
@@ -90,6 +104,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reserved_class_is_not_a_class_yet() {
+        for (n, b) in RESERVED {
+            assert_eq!(bit(n), None, "{n} is reserved, not a class");
+            assert_eq!(name(b), None);
+            assert!(NAMES.iter().all(|&(_, k)| k & b == 0), "{n} bit taken");
+        }
+    }
+
+    #[test]
     fn a_class_not_built_is_found_and_a_built_one_is_not() {
         assert_eq!(first_missing(MULTIROTOR, MULTIROTOR), None);
         assert_eq!(first_missing(MULTIROTOR, MULTIROTOR | PLANE), None);
@@ -116,6 +139,7 @@ mod tests {
         assert!(errors_with("[\"multirotor\"]").is_empty());
         assert!(errors_with("[\"multirotor\", \"plane\"]").is_empty());
         assert!(errors_with("[\"rover\"]")[0].contains("unknown class \"rover\""));
+        assert!(errors_with("[\"vtol\"]")[0].contains("unknown class \"vtol\""));
         assert!(errors_with("[\"plane\", \"plane\"]")[0].contains("listed twice"));
         assert!(errors_with("[]")[0].contains("empty"));
     }

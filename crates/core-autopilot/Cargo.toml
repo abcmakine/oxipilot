@@ -17,6 +17,12 @@ workspace = true
 # and `FRAME_CLASS`. Off (the firmware of a multirotor board), the step's
 # code is the multirotor's alone.
 plane = ["core-vehicle/plane"]
+# Later classes (ADR-0053): reserved names, each gating only its skeleton
+# folder (`src/rover/`, `src/sub/`, `src/vtol/`), a doc comment and no
+# code until the class's stage 1 (R1, S1, V1) gives it its plumbing.
+rover = []
+sub = []
+vtol = []
 
 [dependencies]
 core-types.workspace = true

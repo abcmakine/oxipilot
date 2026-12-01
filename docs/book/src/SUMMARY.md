@@ -23,6 +23,7 @@
 - [Control and allocation](subsystems/control.md)
 - [Modes, arming and failsafe](subsystems/modes-and-failsafe.md)
 - [The plane (fixed wing)](subsystems/plane.md)
+- [Vehicle classes: today and later](subsystems/vehicle-classes.md)
 - [Battery monitoring](subsystems/battery.md)
 - [Compliance: geofence, Remote ID, bench profile](subsystems/compliance.md)
 - [Missions](subsystems/missions.md)
