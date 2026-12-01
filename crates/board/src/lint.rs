@@ -97,7 +97,7 @@ impl Report {
             message,
         });
     }
-    fn schema(&mut self, m: String) {
+    pub(crate) fn schema(&mut self, m: String) {
         self.push(Severity::Error, Level::Schema, m);
     }
     fn resource(&mut self, m: String) {
@@ -653,6 +653,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
         r.schema(format!("mcu/{}.toml: {m}", mcu.mcu.name));
     }
     check_board_values(board, mcu, &mut r);
+    crate::classes::lint(board, &mut r);
     check_s1(board, mcu, drivers, &mut r);
     let usages = collect_usages(board, mcu, drivers, &mut r);
     check_conflicts(&usages, mcu, &mut r);

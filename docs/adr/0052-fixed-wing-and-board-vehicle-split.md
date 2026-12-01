@@ -82,10 +82,19 @@ layer over the common ones.
    `["multirotor"]`, so no existing board file changes. The names are
    DL71's: `multirotor`, `plane`, later `rover`. The first name is the
    board's default class. `boardlint` refuses an unknown name, a
-   repeated name, and a class the outputs cannot serve (a plane needs at
-   least one output beyond its motor, a multirotor at least four motor
-   outputs); whether the image fits the flash is the `size` gate's
-   (ADR-0049), which builds every board file with its classes.
+   repeated name and an empty list; whether the image fits the flash is
+   the `size` gate's (ADR-0049), which builds every board file with its
+   classes.
+
+   *Owner, 2026-12-01 (decision-log row DL-new-ownerfw1):* a class is not
+   refused, nor warned about, because of the board's output count ("limiting
+   by outputs can block experimental work"). The first text here had
+   boardlint refuse a plane without one output beyond its motor and a
+   multirotor with fewer than four motor outputs; that check was dropped
+   in FW1. A board that can carry several classes (the Cube) switches
+   between them by parameter without reflashing; a small board carries
+   fewer and needs a new build to switch (confirmed by the owner the same
+   day).
 
 3. **How the build picks the classes.** `tools/fw-build.sh` reads
    `classes` the way it reads `mcu` and passes one cargo feature per
@@ -329,7 +338,7 @@ benched by the coordinator before the merge (DL303).
 
 | Stage | Area and files | Gates | Bench |
 |---|---|---|---|
-| **FW1** class plumbing | Boards: `crates/board` (`[board] classes`, absent = multirotor), `tools/boardlint` (names, repeats, outputs per class); Firmware: `tools/fw-build.sh` (class features), `crates/firmware/Cargo.toml` features, the boot check; Core: `crates/params` (`group!` class tag), the multirotor groups tagged, `tools/paramgen` (class column) | `boards`, `firmware`, `core`, `docs` | GEPRC and Cube: boot unchanged, same parameters, `hotpath` and `size` equal |
+| **FW1** class plumbing | Boards: `crates/board` (`[board] classes`, absent = multirotor), `tools/boardlint` (names, repeats; no output-count check, owner 2026-12-01); Firmware: `tools/fw-build.sh` (class features), `crates/firmware/Cargo.toml` features, the boot check; Core: `crates/params` (`group!` class tag), the multirotor groups tagged, `tools/paramgen` (class column) | `boards`, `firmware`, `core`, `docs` | GEPRC and Cube: boot unchanged, same parameters, `hotpath` and `size` equal |
 | **FW2** plane vehicle, airframe table and Manual (host only) | Core: `core-vehicle` (`Vehicle::Plane`; the `Airframe` table format and its generic path to the effectiveness matrix; the entries conventional (default), flying wing and V-tail, each with the sign, saturation and output-check tests of section 3 item 2), `core-autopilot/src/plane/` (Manual, safe state, output check), the multirotor code behind its feature, `FRAME_CLASS`, `FW_AIRFRAME`, `FW_TRIM_*`, `MAV_TYPE` by class; size measurement (section 8) | `core`, `quick`, then `firmware` | none (host); multirotor boards' `hotpath` unchanged |
 | **FW3** SpeedyBee F4 Wing board file | Boards: `boards/speedybee-f4-wing.toml` from the maker's documents and the board (DL290), `classes = ["plane"]`, `[params]` when BD2 is merged (output functions; `FW_AIRFRAME` stays at the conventional default unless the maker's documents show the board is sold for one layout; the owner's plane, if another layout, is a parameter, not a board-file line); `docs/bench/speedybee-f4-wing.md` | `boards`, `firmware`, `docs` | SpeedyBee: SW1, SW2 (boot, USB, loop line, sensors), outputs in Manual with servos and no propeller: each surface moves the right way |
 | **FW4** plane plant in SITL | Simulation: `sim/physics`, `sim/vehicles`, `sim/runner` (`--vehicle plane`), the plant's airframe table with the conventional set first and the flying wing second, `scenarios/` (glide in Manual) | `quick`, `scenarios` | none |

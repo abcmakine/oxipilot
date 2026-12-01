@@ -88,6 +88,12 @@ pub const TAG_LOG_DEST: u8 = 7;
 /// motor output in image order. Only for a board file with
 /// `[out.motor] positions` or `spin`.
 pub const TAG_MOTOR_LAYOUT: u8 = 8;
+/// Record: the vehicle classes the board is for (DL71, ADR-0052): the
+/// class bit mask (`u8`, [`crate::classes`]) and the default class's bit
+/// (`u8`, one bit of the mask). Only for a board file whose `classes` is
+/// not multirotor alone, so the images of multirotor boards keep their
+/// bytes.
+pub const TAG_CLASSES: u8 = 9;
 /// Most log destinations a board declares.
 pub const MAX_LOG_DESTS: usize = 4;
 /// Most GPIO ports a bidirectional DShot capture covers.
@@ -347,6 +353,11 @@ pub struct BoardImage {
     /// The rotors turn the other way from the frame table (the board
     /// file's `spin = "reversed"`).
     pub spin_reversed: bool,
+    /// The vehicle classes the board asks for, a bit mask of
+    /// [`crate::classes`] ([`crate::classes::DEFAULT`] without the record).
+    pub classes: u8,
+    /// The board's default class, one bit of [`Self::classes`].
+    pub default_class: u8,
 }
 
 /// An analog input: pin and ADC channel (`NONE` both: not on the board).
@@ -671,6 +682,8 @@ impl BoardImage {
             osd: None,
             log_dests: [None; MAX_LOG_DESTS],
             spin_reversed: false,
+            classes: crate::classes::DEFAULT,
+            default_class: crate::classes::DEFAULT,
         };
         for slot in out.buses.iter_mut().take(r.count(MAX_BUSES)?) {
             let kind = match r.u8()? {
@@ -817,6 +830,19 @@ impl BoardImage {
                     }
                     o.position = p;
                 }
+            }
+            TAG_CLASSES if len == 2 => {
+                let (mask, default) = (r.u8()?, r.u8()?);
+                let known = crate::classes::NAMES.iter().fold(0, |m, &(_, b)| m | b);
+                if mask == 0
+                    || mask & !known != 0
+                    || default.count_ones() != 1
+                    || mask & default == 0
+                {
+                    return Err(ImageError::BadData);
+                }
+                self.classes = mask;
+                self.default_class = default;
             }
             TAG_UART_EXTRA if len == 7 => {
                 let i = usize::from(r.u8()?);
@@ -1153,8 +1179,8 @@ mod build {
     use super::{
         MAGIC, NONE, OSD_MAX7456, S1_ALTERNATIVES, S1_HEATER, S1_IDLE_CS, S1_MAGIC, S1_POWER,
         S1_STORAGE, S1_SUPPLY, S1_UART_RX_DMA, S1_VERSION, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE,
-        TAG_LOG_DEST, TAG_LOOP_HZ, TAG_MOTOR_LAYOUT, TAG_OSD, TAG_OUTPUT_HZ, TAG_UART_EXTRA,
-        VERSION, crc32, pin_code, protocol_code, rotation_code,
+        TAG_CLASSES, TAG_LOG_DEST, TAG_LOOP_HZ, TAG_MOTOR_LAYOUT, TAG_OSD, TAG_OUTPUT_HZ,
+        TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code, rotation_code,
     };
     use crate::Pin;
     use crate::board::BoardDef;
@@ -1351,6 +1377,14 @@ mod build {
         }
         if let Some(hz) = board.board.loop_hz {
             record(TAG_LOOP_HZ, &hz.to_le_bytes())?;
+        }
+        // The classes (ADR-0052), only when not multirotor alone.
+        let (classes, default) = (board.board.class_mask(), board.board.default_class());
+        if (classes, default) != (crate::classes::DEFAULT, crate::classes::DEFAULT) {
+            if classes == 0 || default == 0 {
+                return Err("board.classes: no known class".to_string());
+            }
+            record(TAG_CLASSES, &[classes, default])?;
         }
         if out_hz.iter().any(|&hz| hz != 0) {
             let data: Vec<u8> = out_hz.iter().flat_map(|hz| hz.to_le_bytes()).collect();
@@ -2112,6 +2146,38 @@ mod tests {
             [1, 4, 2, 3]
         );
         assert!(!b.spin_reversed);
+    }
+
+    #[test]
+    fn classes_reach_the_image_only_when_not_multirotor_alone() {
+        use crate::classes::{MULTIROTOR, PLANE};
+        let mcu = crate::mcu::parse(include_str!("../../../mcu/stm32f405.toml")).unwrap();
+        let d = crate::drivers::DriverCatalog::parse(MANIFEST).unwrap();
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../boards/geprc-f405-hd.toml"
+        ))
+        .unwrap();
+        let image = |t: &str| {
+            let b = crate::board::parse(t).unwrap();
+            let r = crate::lint::lint(&b, &mcu, &d);
+            assert!(!r.has_errors(), "{t}");
+            build(&b, &mcu, &r).unwrap()
+        };
+        let plain = image(&text);
+        let img = BoardImage::decode(&plain).unwrap();
+        assert_eq!((img.classes, img.default_class), (MULTIROTOR, MULTIROTOR));
+        let with =
+            |list: &str| text.replace("[board]\n", &std::format!("[board]\nclasses = {list}\n"));
+        // Multirotor written out: the same bytes as without the field.
+        assert_eq!(image(&with("[\"multirotor\"]")), plain);
+        let both = image(&with("[\"plane\", \"multirotor\"]"));
+        assert_ne!(both, plain);
+        let img = BoardImage::decode(&both).unwrap();
+        assert_eq!(
+            (img.classes, img.default_class),
+            (MULTIROTOR | PLANE, PLANE)
+        );
     }
 
     #[test]

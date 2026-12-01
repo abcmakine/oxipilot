@@ -19,13 +19,28 @@
 ///             flags [DISARMED_ONLY, MULTIROTOR];
 ///     }
 /// }
+/// oxi_params::group! {
+///     /// A group only multirotors read: every field is tagged.
+///     pub struct HoverParams in "Hover", class MULTIROTOR {
+///         /// Hover thrust.
+///         pub thr: f32 = 0.5 as "THR_HOVER", range 0.1..=0.9;
+///     }
+/// }
 /// use oxi_params::Group;
 /// let mut g = RateParams::DEFAULT;
 /// assert_eq!(g.rp_p, 0.15);
 /// assert!(g.put(0, oxi_params::ParamValue::F32(0.2)));
 /// assert_eq!(g.rp_p, 0.2);
 /// assert_eq!(RateParams::DEFS[3].param.unit, "m");
+/// assert_eq!(HoverParams::DEFS[0].flags.class_name(), "multirotor");
+/// assert_eq!(RateParams::DEFS[0].flags.class_name(), "common");
 /// ```
+///
+/// The header is `struct NAME in "GROUP NAME" [, class CLASS]`: `CLASS`
+/// names one vehicle class [`Flags`](crate::Flags) constant
+/// (`MULTIROTOR`, `PLANE`, ...) that tags every field of the group
+/// (DL71, ADR-0052); without it the group is common to every class. A
+/// field of a common group may still carry a class in its own flags.
 ///
 /// One line per field, in this order (the parts in brackets are optional):
 ///
@@ -76,7 +91,7 @@
 macro_rules! group {
     (
         $(#[$sattr:meta])*
-        $svis:vis struct $name:ident in $gname:literal {
+        $svis:vis struct $name:ident in $gname:literal $(, class $class:ident)? {
             $(
                 $(#[doc = $doc:literal])*
                 $fvis:vis $field:ident : $ty:ident = $default:literal as $pname:literal
@@ -99,6 +114,7 @@ macro_rules! group {
 
         impl $crate::Group for $name {
             const NAME: &'static str = $gname;
+            const CLASS: $crate::Flags = $crate::Flags::NONE $(.with($crate::Flags::$class))?;
             const DEFS: &'static [$crate::Def] = &[
                 $(
                     $crate::__def(
@@ -107,7 +123,7 @@ macro_rules! group {
                         $crate::__value!($ty, $default),
                         $crate::__range!($ty $(, $min, $max)?),
                         $crate::__or!($($unit)? ; ""),
-                        $crate::Flags::NONE $($(.with($crate::Flags::$flag))*)?,
+                        <$name as $crate::Group>::CLASS $($(.with($crate::Flags::$flag))*)?,
                         $crate::__doc!($($doc),*),
                         $crate::__or!($($convert)? ; $crate::Convert::Same),
                     ),
@@ -155,6 +171,10 @@ macro_rules! group {
         }
 
         const _: () = $crate::__check_group(<$name as $crate::Group>::DEFS);
+        const _: () = ::core::assert!(
+            $crate::Flags::CLASSES.contains(<$name as $crate::Group>::CLASS),
+            "a group's class must be a vehicle class flag"
+        );
     };
 }
 

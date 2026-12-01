@@ -46,7 +46,9 @@ fn render() -> String {
          change them with the MAVLink parameter protocol (see [MAVLink contract](mavlink.md));\n\
          the board stores them across resets, by name (see\n\
          [Parameter storage](../subsystems/parameters.md)).\n\n\
-         *Disarmed only*: the change is refused while armed.\n",
+         *Disarmed only*: the change is refused while armed. *Class*: the vehicle class\n\
+         that reads the parameter (DL71, ADR-0052): `common` for every class, otherwise\n\
+         the class's name.\n",
     );
     let mut group = "";
     for d in Params::DEFS {
@@ -54,10 +56,11 @@ fn render() -> String {
             group = d.group;
             s.push_str(&format!(
                 "\n## {group}\n\n\
-                 | Name | Type | Default | Range | Unit | Disarmed only | Description |\n\
-                 |---|---|---|---|---|---|---|\n"
+                 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |\n\
+                 |---|---|---|---|---|---|---|---|\n"
             ));
         }
+        let class = d.flags.class_name();
         let d = &d.param;
         let range = match d.default {
             ParamValue::Bool(_) => "-".to_string(),
@@ -65,7 +68,7 @@ fn render() -> String {
         };
         let unit = if d.unit.is_empty() { "-" } else { d.unit };
         s.push_str(&format!(
-            "| `{}` | {} | {} | {} | {} | {} | {} |
+            "| `{}` | {} | {} | {} | {} | {} | {} | {} |
 ",
             d.name,
             type_name(d.default),
@@ -73,6 +76,7 @@ fn render() -> String {
             range,
             unit,
             if d.disarmed_only { "yes" } else { "no" },
+            class,
             d.doc
         ));
     }

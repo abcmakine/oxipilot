@@ -5,7 +5,7 @@
 
 oxi_params::group! {
     /// Crash protection.
-    pub struct CrashParams in "Crash protection" {
+    pub struct CrashParams in "Crash protection", class MULTIROTOR {
         /// The tilt cut-off in the air (a tilt beyond 60 degrees, or STAB_TILT_MAX + 20, for 0.3 s
         /// disarms). 0 (default, as Betaflight): off. 1: from arming until 4 s after the take-off,
         /// in the self-levelling modes (PX4's attitude failure disarm in its first seconds). 2: the

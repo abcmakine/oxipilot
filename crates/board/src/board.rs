@@ -315,6 +315,33 @@ pub struct BoardInfo {
     /// a fact of the wiring, written once per power-up on an STM32H7.
     #[serde(default)]
     pub supply: Option<String>,
+    /// The vehicle classes the board is for (DL71, ADR-0052), names of
+    /// [`crate::classes::NAMES`]; the first is the board's default class.
+    /// Absent: multirotor only. Each class is a firmware build feature.
+    #[serde(default)]
+    pub classes: Option<Vec<String>>,
+}
+
+impl BoardInfo {
+    /// The classes as a bit mask ([`crate::classes`]); a name that is not
+    /// a class adds nothing (boardlint refuses it).
+    #[must_use]
+    pub fn class_mask(&self) -> u8 {
+        self.classes.as_ref().map_or(crate::classes::DEFAULT, |l| {
+            l.iter()
+                .filter_map(|n| crate::classes::bit(n))
+                .fold(0, |m, b| m | b)
+        })
+    }
+
+    /// The board's default class: the first listed (multirotor without a
+    /// list; 0 when the first name is not a class).
+    #[must_use]
+    pub fn default_class(&self) -> u8 {
+        self.classes.as_ref().map_or(crate::classes::DEFAULT, |l| {
+            l.first().and_then(|n| crate::classes::bit(n)).unwrap_or(0)
+        })
+    }
 }
 
 const fn yes() -> bool {

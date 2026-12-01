@@ -46,8 +46,8 @@ impl Flags {
     pub const REBOOT_REQUIRED: Self = Self(1 << 2);
     /// Vehicle class tag (DL71): a multirotor parameter.
     pub const MULTIROTOR: Self = Self(1 << 8);
-    /// Vehicle class tag (DL71): a fixed-wing parameter.
-    pub const FIXED_WING: Self = Self(1 << 9);
+    /// Vehicle class tag (DL71): a plane (fixed-wing) parameter.
+    pub const PLANE: Self = Self(1 << 9);
     /// Vehicle class tag (DL71): a rover parameter.
     pub const ROVER: Self = Self(1 << 10);
     /// Vehicle class tag (DL71): a boat parameter.
@@ -71,6 +71,33 @@ impl Flags {
     #[must_use]
     pub const fn bits(self) -> u16 {
         self.0
+    }
+
+    /// Only the vehicle class bits ([`Self::CLASSES`]).
+    #[must_use]
+    pub const fn class(self) -> Self {
+        Self(self.0 & Self::CLASSES.0)
+    }
+
+    /// The vehicle class as a word, for the parameter page and the ground
+    /// station: `common` without a class bit (every class), the class's
+    /// name with one, `several` with more than one.
+    #[must_use]
+    pub const fn class_name(self) -> &'static str {
+        let c = self.class();
+        if c.0 == 0 {
+            "common"
+        } else if c.0 == Self::MULTIROTOR.0 {
+            "multirotor"
+        } else if c.0 == Self::PLANE.0 {
+            "plane"
+        } else if c.0 == Self::ROVER.0 {
+            "rover"
+        } else if c.0 == Self::BOAT.0 {
+            "boat"
+        } else {
+            "several"
+        }
     }
 }
 
@@ -139,6 +166,10 @@ impl Field for bool {
 pub trait Group: Copy {
     /// Human name of the group (the station's section).
     const NAME: &'static str;
+    /// The group's vehicle class tag (DL71, ADR-0052): one class bit of
+    /// [`Flags`], or [`Flags::NONE`] for a group every class reads. Every
+    /// field's flags carry it.
+    const CLASS: Flags;
     /// Definitions in field order.
     const DEFS: &'static [Def];
     /// Every field at its default.

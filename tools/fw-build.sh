@@ -10,7 +10,8 @@
 # from the repository root.
 # Everything comes from the files: the MCU from the board file's `mcu`, the
 # feature `mcu-<mcu>` (Cargo cannot pick a feature from an environment
-# variable), the target from the MCU table's first `[[core]] target`,
+# variable), one feature `class-<name>` per vehicle class of the board
+# file's `[board] classes` (absent: multirotor; DL71, ADR-0052), the target from the MCU table's first `[[core]] target`,
 # `OXI_BOARD` for the firmware's build.rs, and one target directory per
 # board (`crates/firmware/target/<mcu>-<board>`), so boards do not rebuild
 # each other.
@@ -20,8 +21,9 @@
 # own output goes to stderr.
 #
 # Exit status: 0 built; 1 the build failed or a file is missing; 3 the
-# board's MCU has no `mcu-<mcu>` feature in crates/firmware/Cargo.toml yet
-# (a gate reports that, it does not fail on it).
+# board's MCU has no `mcu-<mcu>` feature, or one of its classes no
+# `class-<name>` feature, in crates/firmware/Cargo.toml yet (a gate reports
+# that, it does not fail on it).
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,6 +51,19 @@ if ! grep -q "^mcu-$mcu *=" crates/firmware/Cargo.toml; then
     echo "fw-build: $board: no firmware feature mcu-$mcu yet" >&2
     exit 3
 fi
+# The vehicle classes: `classes = [...]` of the [board] section, one line.
+classes="$(awk '/^\[board\]/ { b = 1; next } /^\[/ { b = 0 }
+    b && $1 == "classes" { sub(/^[^=]*=/, ""); sub(/#.*/, ""); gsub(/[][", ]+/, " "); print; exit }' "$file")"
+classes="$(echo $classes)"
+[[ -n "$classes" ]] || classes="multirotor"
+features="mcu-$mcu"
+for c in $classes; do
+    if ! grep -q "^class-$c *=" crates/firmware/Cargo.toml; then
+        echo "fw-build: $board: no firmware feature class-$c yet" >&2
+        exit 3
+    fi
+    features="$features,class-$c"
+done
 # The first [[core]]'s target: the image the control loop runs in.
 target="$(awk '/^\[\[core\]\]/ { c = 1; next } /^\[/ { c = 0 }
     c && $1 == "target" { gsub(/"/, "", $3); print $3; exit }' "$table")"
@@ -62,8 +77,8 @@ case "$file" in
 *) rel="../../$file" ;;
 esac
 (cd crates/firmware && OXI_BOARD="$rel" cargo build --release --target "$target" \
-    --no-default-features --features "mcu-$mcu" --target-dir "$dir" "$@") >&2 || {
-    echo "fw-build: the firmware does not build for $board (mcu-$mcu)" >&2
+    --no-default-features --features "$features" --target-dir "$dir" "$@") >&2 || {
+    echo "fw-build: the firmware does not build for $board ($features)" >&2
     exit 1
 }
 

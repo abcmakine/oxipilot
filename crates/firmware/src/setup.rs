@@ -5,13 +5,28 @@
 
 use super::*;
 
+/// The vehicle classes this firmware was built with, one `class-*`
+/// feature each (DL71, ADR-0052 section 2).
+const CLASSES_BUILT: u8 = if cfg!(feature = "class-multirotor") {
+    oxi_board::classes::MULTIROTOR
+} else {
+    0
+};
+
 /// Whether the board image fits this build: the same application offset
-/// as the link address (`board.app_offset`, `OXI_BOARD` at build time) and
-/// a loop rate this firmware runs (`oxi_board::load::loop_rate`); gives
-/// that rate.
+/// as the link address (`board.app_offset`, `OXI_BOARD` at build time),
+/// every vehicle class the image asks for built in (ADR-0052), and a loop
+/// rate this firmware runs (`oxi_board::load::loop_rate`); gives that
+/// rate.
 pub(crate) fn fits_this_firmware(b: &BoardImage) -> Result<u16, u8> {
     if usize::try_from(b.app_offset).ok() != Some(layout::APP_OFFSET) {
         Err(BOOT_APP_OFFSET)
+    } else if let Some(c) = oxi_board::classes::first_missing(b.classes, CLASSES_BUILT) {
+        Err(if c == oxi_board::classes::PLANE {
+            BOOT_CLASS_PLANE
+        } else {
+            BOOT_CLASS_MULTIROTOR
+        })
     } else {
         oxi_board::load::loop_rate(b.loop_hz).ok_or(BOOT_LOOP_RATE)
     }

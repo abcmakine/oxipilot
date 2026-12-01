@@ -46,8 +46,8 @@ mod sensors_h7;
 #[cfg(oxi_family = "stm32h7")]
 mod store_h7;
 mod syslink;
-mod vtx;
 mod version;
+mod vtx;
 
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
@@ -574,6 +574,8 @@ const BOOT_IMU_INIT: u8 = 5;
 const BOOT_NO_HSE: u8 = 6;
 const BOOT_APP_OFFSET: u8 = 7;
 const BOOT_LOOP_RATE: u8 = 8;
+const BOOT_CLASS_MULTIROTOR: u8 = 9;
+const BOOT_CLASS_PLANE: u8 = 10;
 
 /// The boot line before its reset cause: at most 33 characters, so
 /// "; reset: BROWNOUT" still fits the 50 of a STATUSTEXT; each starts with
@@ -589,6 +591,8 @@ fn boot_text(code: u8) -> &'static str {
         BOOT_NO_HSE => "board image has no crystal",
         BOOT_APP_OFFSET => "board image app_offset mismatch",
         BOOT_LOOP_RATE => "board image loop_hz unsupported",
+        BOOT_CLASS_MULTIROTOR => "board image needs multirotor",
+        BOOT_CLASS_PLANE => "board image needs plane",
         _ => "Oxipilot ready",
     }
 }

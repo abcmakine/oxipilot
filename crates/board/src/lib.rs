@@ -27,6 +27,7 @@ pub mod board;
 pub mod boot_request;
 #[cfg(any(feature = "bringup", feature = "std"))]
 pub mod bringup;
+pub mod classes;
 #[cfg(feature = "std")]
 pub mod drivers;
 pub mod fwstamp;

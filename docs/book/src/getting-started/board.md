@@ -119,7 +119,7 @@ sector (6, `0x080C0000`), the board image, under the board id of
 
 ```sh
 cd crates/firmware && OXI_BOARD=../../boards/cube-orange.toml cargo build --release \
-    --no-default-features --features mcu-stm32h743 --target-dir target/stm32h743-cube-orange && cd ../..
+    --no-default-features --features mcu-stm32h743,class-multirotor --target-dir target/stm32h743-cube-orange && cd ../..
 llvm-objcopy -O binary crates/firmware/target/stm32h743-cube-orange/thumbv7em-none-eabihf/release/firmware target/flash/oxipilot-cube-orange.bin
 cargo run --release -p boardlint -- --mcu-dir mcu --image-dir target/boards boards/cube-orange.toml
 cargo run --release -p fwstamp -- apj --board boards/cube-orange.toml --mcu mcu/stm32h743.toml \

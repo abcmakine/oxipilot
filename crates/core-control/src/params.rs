@@ -4,7 +4,7 @@
 
 oxi_params::group! {
     /// Rate controller.
-    pub struct RateParams in "Rate controller" {
+    pub struct RateParams in "Rate controller", class MULTIROTOR {
         /// Roll and pitch rate P: normalised torque per rad/s of rate error (PX4 MC_ROLLRATE_P and
         /// MC_PITCHRATE_P, one value for both; PX4's default). Depends on the vehicle class: PX4's
         /// Crazyflie airframe flies 0.07
@@ -43,7 +43,7 @@ oxi_params::group! {
 
 oxi_params::group! {
     /// Manual (rate) mode.
-    pub struct ManualParams in "Manual (rate) mode" {
+    pub struct ManualParams in "Manual (rate) mode", class MULTIROTOR {
         /// Manual (rate) mode: roll and pitch rate at full stick; nothing levels the vehicle (PX4
         /// MC_ACRO_R_MAX)
         pub rate_dps: f32 = 100.0 as "ACRO_RATE", range 30.0..=1000.0, unit "deg/s";
@@ -59,7 +59,7 @@ oxi_params::group! {
 
 oxi_params::group! {
     /// Stabilize.
-    pub struct StabilizeParams in "Stabilize" {
+    pub struct StabilizeParams in "Stabilize", class MULTIROTOR {
         /// Stabilize: tilt at full roll/pitch stick
         pub tilt_max_deg: f32 = 35.0 as "STAB_TILT_MAX", range 5.0..=60.0, unit "deg";
         /// Yaw rate at full yaw stick
@@ -69,7 +69,7 @@ oxi_params::group! {
 
 oxi_params::group! {
     /// AltHold.
-    pub struct AltitudeParams in "AltHold" {
+    pub struct AltitudeParams in "AltHold", class MULTIROTOR {
         /// AltHold: climb rate at full stick (PX4 MPC_Z_VEL_MAX_UP)
         pub vel_up_mps: f32 = 3.0 as "ALT_VEL_UP", range 0.5..=8.0, unit "m/s";
         /// AltHold: descent rate at full stick; also an automatic landing's descent above LAND_SLOW_ALT
@@ -80,7 +80,7 @@ oxi_params::group! {
 
 oxi_params::group! {
     /// PositionHold.
-    pub struct PositionParams in "PositionHold" {
+    pub struct PositionParams in "PositionHold", class MULTIROTOR {
         /// PositionHold: speed at full stick
         pub vel_max_mps: f32 = 10.0 as "POS_VEL_MAX", range 0.5..=15.0, unit "m/s";
         /// PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR)
