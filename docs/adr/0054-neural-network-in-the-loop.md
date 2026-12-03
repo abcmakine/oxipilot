@@ -775,4 +775,22 @@ built. Decision-log rows DL-new-nnb and DL-new-nnc.
     with the client back it was taken again at once (`NN_STRICT` 0).
   - The battery and vibration inputs are unknown on a USB-powered
     bench board and enter the network as 0.
-  - Not measured: the step's time with the runner on, and active mode.
+  - **Active mode on the bench** (hover port, on-board runner): the arm
+    was refused by the Remote ID check (`RID_REQUIRED`, not NN), and the
+    port refused every result as out of distribution (`ok 0`, `ood`
+    growing), because the unknown battery and vibration inputs count as
+    out of range and the hover port refuses those. Both are the
+    intended behaviour; an armed board on the ground keeps an active
+    port in `standby` anyway.
+  - Not measured: the step's time with the runner on.
+- **Active mode in the SITL** (2026-12-03, `sim-runner --mavlink`, a
+  synthetic Python companion over UDP answering every snapshot with a
+  constant +0.05 on the hover-thrust port, `NN_HOVER_MODE` 2, gain 1):
+  - armed and took off to 5 m through `COMMAND_LONG` (`RC_NEED` 0, a
+    ground-station heartbeat), hovering at 5.18..5.25 m;
+  - the companion started answering: the height rose by about 0.1 m
+    (5.23 to 5.34 m) and the altitude loop took it back within 3 s;
+  - the companion went silent: the term decayed and the height fell by
+    about 0.12 m (5.22 to 5.10 m), back within 6 s;
+  - the same flight with the port in shadow (`NN_HOVER_MODE` 1): the
+    height stayed within 5.20..5.24 m throughout.
