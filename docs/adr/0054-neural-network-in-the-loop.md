@@ -400,6 +400,37 @@ a developer connects a Python network to the simulator **without
 touching firmware or Rust**. This is the first path the guide
 recommends.
 
+**A companion over USB** (a computer on the vehicle, such as a Pi or a
+Jetson, or a PC on the bench). The owner agreed this on 2026-12-03.
+
+- **Same door.** The USB link task carries the same MAVLink messages
+  and publishes the result as the companion instance of `NN_RESULT`.
+  For the step nothing changes. The model store and the bindings
+  (section 6a) are uploaded over the same USB link.
+- **Bandwidth.** USB full speed carries far more than a serial link at
+  921600 baud (about 90 KB/s), so a less decimated or full-rate
+  snapshot can go out. Telemetry and the USB log stream share the link,
+  and what the F405 sustains is measured in NNc, not assumed.
+- **Latency.** USB adds about 1 ms. The host is the larger part: a
+  desktop OS is not real-time, so the round trip is a few ms with
+  occasional spikes above 10 ms. The port's maximum age decides what
+  this means:
+  - The monitor and the hover-thrust correction accept it.
+  - The acceleration residual (20 steps) is marginal; a real-time host
+    kernel helps.
+  - The rate feedforward refuses it at boot (`NN off: latency`).
+- **Arming.** On the GEPRC and the Cube a connected USB cable does not
+  hold arming. Only the Crazyflie's power co-processor does that.
+- **A lost link.** When the cable is pulled or the host stalls:
+  - The result goes stale and the term fades out over 0.1 s. The
+    classical controller carries on, and the ground station is told
+    once. This is not a failsafe.
+  - What happens when the link comes back is set by `NN_STRICT`. Under
+    the strict profile the port stays off until disarm. Under the hobby
+    profile it ramps back in over `NN_RAMP_S` after the first fresh,
+    valid result.
+  - The same rule holds for every companion link, serial or USB.
+
 **The reference runner** (NN1, built): `crates/core-nn` (`no_std`,
 `forbid(unsafe_code)`, no dependency; a const-array MLP of dense layers
 with ReLU, hard-tanh or identity, only IEEE `+` and `*`, so host and

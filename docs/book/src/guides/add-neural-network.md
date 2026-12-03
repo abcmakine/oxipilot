@@ -120,6 +120,26 @@ The same client then talks to a real board over USB or a radio link
 (companion computer); only ports with a maximum age of 20 steps and more
 accept it.
 
+### Over USB *(planned, NNc)*
+
+Connect the companion (a Pi or a Jetson on the vehicle, or a PC on the
+bench) to the board's USB port. The client is the same as on the
+simulator. USB carries much more data than a serial link, but a
+desktop OS adds a few ms of delay, sometimes over 10 ms.
+
+Which ports a USB companion can feed:
+
+- monitor and hover-thrust correction: yes;
+- acceleration residual: only marginally;
+- rate feedforward: no, refused at boot with `NN off: latency`.
+
+If the cable is pulled, the network's term fades out within 0.1 s and
+the vehicle flies on the classical controller. When the cable comes
+back, `NN_STRICT` decides what happens:
+
+- strict: the port stays off until disarm;
+- hobby: the port ramps back in.
+
 ## Path 2: in the firmware with the reference runner
 
 `core-nn` runs a small dense MLP (ReLU, hard-tanh, identity) in plain
