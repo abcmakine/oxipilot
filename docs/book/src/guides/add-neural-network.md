@@ -239,6 +239,23 @@ cargo test -p core-nn --test models      # model_tests!(example_mlp)
 - **Ports:** window models fit the monitor, acceleration-residual and
   hover-thrust ports, not rate feedforward.
 
+## When the door does not fit: extending it *(planned, NNa and NNb)*
+
+Only the safety envelope is fixed (ports, bounds, ages, fallback, the
+logged result). Everything else is extended by a declaration
+([ADR-0054](../../../adr/0054-neural-network-in-the-loop.md) section 11):
+
+| You need | Do this |
+|---|---|
+| A signal the vector does not have | read its OxiBus topic directly from your task (declared in `tasks.toml`), or append one line to the vector's declaration |
+| Raw data at full rate (IMU, ESC rpm) | read the sensor's topic in your task; the step is not involved |
+| Your network to estimate a quantity (airspeed, wind, thrust) | publish it as a virtual sensor on that sensor's topic; the estimator's own gates decide whether to use it |
+| Your network to act where no port exists | add a port: one declaration in the loop's file with its bound, slew limit, maximum age and `port_tests!` |
+| A result for the ground station or the log only | publish it on a topic of your own; the link task sends it over MAVLink |
+| More inputs or outputs than 64 / 8 | set `NN_OBS_MAX` / `NN_OUT_MAX` in the board's `[nn]` table |
+| Several networks | one result instance per source; each may feed several ports |
+| Another runtime, an NPU, another computer | publish the result contract from it; the reference runner is optional |
+
 ## Testing and replay
 
 - `model_tests!` (exists): golden outputs match the trainer, non-finite

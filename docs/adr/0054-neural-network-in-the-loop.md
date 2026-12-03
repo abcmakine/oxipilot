@@ -3,7 +3,7 @@
 
 **Status:** Proposed (2026-12-02, rewritten 2026-12-03), by a worker
 session for the coordinator; decision-log row DL-new. Stages in section
-12; NN1 (the reference runner `core-nn` and `tools/nngen`) is built as
+13; NN1 (the reference runner `core-nn` and `tools/nngen`) is built as
 a prototype for review, the rest is plan. Holds ADR-0002 (the step is
 not async), ADR-0003 (the core cannot see the HAL), ADR-0006 (bit-exact
 replay), ADR-0026 (`hotpath`), ADR-0031 (bus lanes, placement, zero
@@ -198,7 +198,7 @@ each, never raise it.
   allocator and the output check, so saturation, desaturation, airmode
   and the output check see the sum and stay in charge.
 - A new port is an amendment of this table (bound, slew, age) with its
-  tests from the template (section 11).
+  tests from the template (section 12).
 
 ### 5.3 Order and fallback
 
@@ -418,7 +418,64 @@ any history.
   with a large maximum age (monitor, acceleration residual, hover-thrust
   correction), not the rate feedforward.
 
-## 11. Gates
+## 11. Decision: what is fixed and what is open
+
+The owner (2026-12-03): the structure must be as flexible and as
+adaptable as possible. So only the safety envelope is fixed; every
+other part of the door is open, and each is extended by a declaration,
+not by a change of the door.
+
+**Fixed, the same for every network:** a result acts in the loop only
+through a port; every port has its constant bound, slew limit and
+maximum age; a stale, foreign or non-finite result is `None`; the
+classical path is always computed; every result that enters the core is
+a logged input.
+
+**Open:**
+
+- **Inputs, three ways.**
+  1. The standard observation vector (section 4).
+  2. **Any OxiBus topic.** An NN task is an ordinary task: it may read
+     any topic the placement gives it (IMU samples at full rate, baro,
+     GNSS, RC, ESC rpm, a sensor of its own), declared in `tasks.toml`
+     like any reader. No change to the core.
+  3. **A new signal in the vector** is one appended line in the
+     vector's declaration (append-only; the schema number and the guide's
+     index table follow from it, as a parameter follows from its
+     `group!` line, ADR-0043).
+- **Outputs, four ways.**
+  1. An existing port (section 5.2).
+  2. **A new port** is one declaration in the core, in the file of the
+     loop it acts on, with its constants and `port_tests!`; the review
+     of that PR is the review of its bound. The door, the topics and the
+     contract do not change.
+  3. **A virtual sensor.** A network that estimates a quantity (airspeed,
+     wind, thrust, a position fix) publishes it on that sensor's topic as
+     its own instance; it enters `Inputs` like any sensor sample and
+     passes the estimator's own checks and innovation gates. No port is
+     needed, and the estimator, not the network, decides whether to
+     trust it.
+  4. **Out of the loop:** monitor scores, events, and any result for the
+     log or the ground station (a detection, a classification) on a
+     topic of its own, sent over MAVLink by the link task.
+- **Sizes.** `NN_OBS_MAX` and `NN_OUT_MAX` default to 64 and 8 and are
+  build-time values from the `[nn]` table, which a board file may set;
+  the generated topic types follow.
+- **Several networks at once.** Each source is its own result instance;
+  one network may feed several ports, and several networks may run on
+  different cores, executors or computers.
+- **Any runtime, any hardware.** The reference runner, CMSIS-NN, an NPU
+  driver, a companion in any language, SITL: anything that publishes the
+  result contract is a source.
+- **A model changes without its consumer.** The indices it reads and its
+  normalisation live in the model's metadata, so a retrained or replaced
+  model needs no code change in the core.
+- **Every vehicle class.** The door (topics, vector, result contract) is
+  class-independent; ports belong to a class's own folder
+  (`multirotor/` today; `rover/`, `sub/`, `vtol/` add their own,
+  ADR-0053).
+
+## 12. Gates
 
 - `hotpath`, `size`: byte-identical for every board without an NN task
   (section 6). A board with one accepts a baseline once, with the
@@ -435,7 +492,7 @@ any history.
 - `nostd`, `forbidden`, `loom`: the messages are `Plain`, the core side
   has no `f64`, allocation or panic path.
 
-## 12. Stages
+## 13. Stages
 
 One worker session per stage, one PR each; each stage updates the guide
 and adds its decision-log row. A stage that runs on a board is benched
@@ -451,7 +508,7 @@ by the coordinator before the merge (DL303).
 
 NNa first; NNb and NNc can run side by side after it; NNd at any time.
 
-## 13. Consequences
+## 14. Consequences
 
 - Anyone can connect a network without asking the project for a use
   case: through the simulator and MAVLink without firmware, in firmware
@@ -467,7 +524,7 @@ NNa first; NNb and NNc can run side by side after it; NNd at any time.
   is a schema bump with its decision-log row.
 - New log fields and tags in NNa; OxiDeck follows.
 
-## 14. Alternatives and why they were rejected
+## 15. Alternatives and why they were rejected
 
 - **We pick the use cases** (the first draft: rate feedforward first, a
   motor-health pilot, an NN flight mode stage, training in the
@@ -496,7 +553,7 @@ NNa first; NNb and NNc can run side by side after it; NNd at any time.
 - **NN budget in the board file only:** every board of one MCU would
   repeat it; the MCU table holds it, the board lowers it.
 
-## 15. Open questions for the owner
+## 16. Open questions for the owner
 
 1. **Proprietary NPU runtimes:** an NPU reachable only through a vendor
    toolchain (ST Edge AI on the N6) conflicts with `docs/licensing.md`.
