@@ -20,6 +20,15 @@
 //! An input is clamped to `min..max`, then `(x - mean) * scale`; an
 //! output is `y * scale + offset`. `golden.json` is
 //! `{ "inputs": [[..]], "outputs": [[..]] }`, raw units both.
+//!
+//! **With an ONNX file** (stage NNd): when `models/<name>/model.onnx`
+//! exists, the layers come from it ([`crate::onnx`] reads the subset the
+//! runner executes) and `model.json` is written without `"layers"`. ONNX
+//! carries no input names, units, normalisation, training range, output
+//! scale and offset, origin or licence, so `model.json` still holds all
+//! of those, in the order of the network's input and output vectors. A
+//! folder with both an ONNX file and `"layers"` is refused: one source of
+//! weights, never two that may disagree.
 
 use std::path::Path;
 
@@ -41,7 +50,8 @@ struct RawModel {
     licence: String,
     inputs: Vec<Input>,
     outputs: Vec<Output>,
-    layers: Vec<RawLayer>,
+    /// Absent when the layers come from `model.onnx`.
+    layers: Option<Vec<RawLayer>>,
 }
 
 /// One input as the model was trained on it.
@@ -82,6 +92,16 @@ struct RawLayer {
     activation: String,
     weights: Vec<Vec<f32>>,
     bias: Vec<f32>,
+}
+
+/// A layer as a source gives it, before the shapes are checked.
+pub struct Rows {
+    /// Between this layer and the next.
+    pub activation: Activation,
+    /// One row per output, each with one weight per input.
+    pub weights: Vec<Vec<f32>>,
+    /// One per output.
+    pub bias: Vec<f32>,
 }
 
 /// A layer, checked.
@@ -175,8 +195,9 @@ fn size(what: &str, n: usize) -> Result<u16, String> {
     }
 }
 
-/// Reads and checks `model.json`.
-pub fn model(path: &Path) -> Result<Model, String> {
+/// Reads and checks `model.json`, with the layers from `onnx` when it
+/// is given (the folder's `model.onnx`).
+pub fn model(path: &Path, onnx: Option<&Path>) -> Result<Model, String> {
     let raw: RawModel = load(path)?;
     let at = |e: String| format!("{}: {e}", path.display());
     if raw.format != FORMAT {
@@ -199,53 +220,26 @@ pub fn model(path: &Path) -> Result<Model, String> {
     for (i, y) in raw.outputs.iter().enumerate() {
         finite(&format!("outputs[{i}]"), &[y.scale, y.offset]).map_err(at)?;
     }
-    let mut width = size("inputs", raw.inputs.len()).map_err(at)?;
-    let mut layers = Vec::new();
-    for (k, l) in raw.layers.into_iter().enumerate() {
-        let activation = Activation::from_name(&l.activation).ok_or_else(|| {
-            at(format!(
-                "layers[{k}]: activation {:?} unknown",
-                l.activation
-            ))
-        })?;
-        let outputs = size(&format!("layers[{k}].weights"), l.weights.len()).map_err(at)?;
-        if l.bias.len() != usize::from(outputs) {
+    let width = size("inputs", raw.inputs.len()).map_err(at)?;
+    let layers = match (raw.layers, onnx) {
+        (Some(_), Some(o)) => {
             return Err(at(format!(
-                "layers[{k}]: {} weight rows, {} biases",
-                outputs,
-                l.bias.len()
+                "has \"layers\" and {} exists: the weights come from one of them; remove \"layers\" to read the ONNX file",
+                o.display()
             )));
         }
-        let mut weights = Vec::with_capacity(usize::from(outputs) * usize::from(width));
-        for (j, row) in l.weights.iter().enumerate() {
-            if row.len() != usize::from(width) {
-                return Err(at(format!(
-                    "layers[{k}].weights[{j}]: {} entries, the layer before gives {width}",
-                    row.len()
-                )));
-            }
-            weights.extend_from_slice(row);
+        (None, None) => return Err(at("no \"layers\" and no model.onnx beside it".into())),
+        (Some(l), None) => {
+            let rows = json_rows(l).map_err(at)?;
+            chain(rows, width, raw.outputs.len()).map_err(at)?
         }
-        finite(&format!("layers[{k}].weights"), &weights).map_err(at)?;
-        finite(&format!("layers[{k}].bias"), &l.bias).map_err(at)?;
-        layers.push(Layer {
-            inputs: width,
-            outputs,
-            weights,
-            bias: l.bias,
-            activation,
-        });
-        width = outputs;
-    }
-    if layers.is_empty() {
-        return Err(at("no layers".into()));
-    }
-    if usize::from(width) != raw.outputs.len() {
-        return Err(at(format!(
-            "the last layer gives {width} values, \"outputs\" lists {}",
-            raw.outputs.len()
-        )));
-    }
+        (None, Some(o)) => {
+            let at_onnx = |e: String| format!("{}: {e}", o.display());
+            let bytes = std::fs::read(o).map_err(|e| at_onnx(e.to_string()))?;
+            let rows = crate::onnx::layers(&bytes).map_err(at_onnx)?;
+            chain(rows, width, raw.outputs.len()).map_err(at_onnx)?
+        }
+    };
     Ok(Model {
         name: raw.name,
         origin: raw.origin,
@@ -254,6 +248,67 @@ pub fn model(path: &Path) -> Result<Model, String> {
         outputs: raw.outputs,
         layers,
     })
+}
+
+/// The JSON layers with their activations named.
+fn json_rows(raw: Vec<RawLayer>) -> Result<Vec<Rows>, String> {
+    raw.into_iter()
+        .enumerate()
+        .map(|(k, l)| {
+            let activation = Activation::from_name(&l.activation)
+                .ok_or_else(|| format!("layers[{k}]: activation {:?} unknown", l.activation))?;
+            Ok(Rows {
+                activation,
+                weights: l.weights,
+                bias: l.bias,
+            })
+        })
+        .collect()
+}
+
+/// Checks that the layers chain from `width` inputs to `n_out` outputs
+/// with finite values, and flattens their rows.
+fn chain(rows: Vec<Rows>, mut width: u16, n_out: usize) -> Result<Vec<Layer>, String> {
+    let mut layers = Vec::new();
+    for (k, l) in rows.into_iter().enumerate() {
+        let outputs = size(&format!("layers[{k}].weights"), l.weights.len())?;
+        if l.bias.len() != usize::from(outputs) {
+            return Err(format!(
+                "layers[{k}]: {} weight rows, {} biases",
+                outputs,
+                l.bias.len()
+            ));
+        }
+        let mut weights = Vec::with_capacity(usize::from(outputs) * usize::from(width));
+        for (j, row) in l.weights.iter().enumerate() {
+            if row.len() != usize::from(width) {
+                return Err(format!(
+                    "layers[{k}].weights[{j}]: {} entries, the layer before gives {width}",
+                    row.len()
+                ));
+            }
+            weights.extend_from_slice(row);
+        }
+        finite(&format!("layers[{k}].weights"), &weights)?;
+        finite(&format!("layers[{k}].bias"), &l.bias)?;
+        layers.push(Layer {
+            inputs: width,
+            outputs,
+            weights,
+            bias: l.bias,
+            activation: l.activation,
+        });
+        width = outputs;
+    }
+    if layers.is_empty() {
+        return Err("no layers".into());
+    }
+    if usize::from(width) != n_out {
+        return Err(format!(
+            "the last layer gives {width} values, \"outputs\" lists {n_out}"
+        ));
+    }
+    Ok(layers)
 }
 
 /// Reads and checks `golden.json` against the model's sizes.
@@ -301,15 +356,20 @@ pub mod tests {
         p
     }
 
+    /// `model.json` alone, no ONNX file.
+    pub fn model_json(p: &Path) -> Result<Model, String> {
+        model(p, None)
+    }
+
     #[test]
     fn a_good_model_is_read() {
-        let m = model(&file("good", |s| s)).unwrap();
+        let m = model_json(&file("good", |s| s)).unwrap();
         assert_eq!((m.macs(), m.parameters(), m.width()), (2, 3, 2));
     }
 
     #[test]
     fn a_row_of_the_wrong_length_is_refused() {
-        let e = model(&file("row", |s| s.replace("[[1, 2]]", "[[1, 2, 3]]")))
+        let e = model_json(&file("row", |s| s.replace("[[1, 2]]", "[[1, 2, 3]]")))
             .err()
             .unwrap();
         assert!(e.contains("3 entries"), "{e}");
@@ -317,7 +377,7 @@ pub mod tests {
 
     #[test]
     fn an_activation_core_nn_cannot_run_is_refused() {
-        let e = model(&file("act", |s| s.replace("identity", "sigmoid")))
+        let e = model_json(&file("act", |s| s.replace("identity", "sigmoid")))
             .err()
             .unwrap();
         assert!(e.contains("sigmoid"), "{e}");
@@ -325,7 +385,7 @@ pub mod tests {
 
     #[test]
     fn a_model_without_origin_is_refused() {
-        let e = model(&file("origin", |s| s.replace("\"test\"", "\"\"")))
+        let e = model_json(&file("origin", |s| s.replace("\"test\"", "\"\"")))
             .err()
             .unwrap();
         assert!(e.contains("origin"), "{e}");
@@ -333,7 +393,7 @@ pub mod tests {
 
     #[test]
     fn last_layer_and_outputs_must_agree() {
-        let e = model(&file("outs", |s| {
+        let e = model_json(&file("outs", |s| {
             s.replace("[[1, 2]]", "[[1, 2], [3, 4]]")
                 .replace("[0.5]", "[0.5, 0.5]")
         }))

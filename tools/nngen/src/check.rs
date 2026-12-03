@@ -102,7 +102,7 @@ mod tests {
     use crate::read;
 
     fn pair(tag: &str, out: f32) -> Result<f32, String> {
-        let m = read::model(&read::tests::file(tag, |s| s)).unwrap();
+        let m = read::tests::model_json(&read::tests::file(tag, |s| s)).unwrap();
         let g = Golden {
             inputs: vec![vec![1.0, 1.0]],
             outputs: vec![vec![out]],

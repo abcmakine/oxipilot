@@ -3,7 +3,9 @@
 //!
 //! Every folder `models/<name>/` holds a `model.json` (the trained
 //! network in the format of [`read`]) and a `golden.json` (inputs and
-//! the trainer's outputs for them). For each, `nngen`:
+//! the trainer's outputs for them); with a `model.onnx` beside them, the
+//! layers come from the ONNX file ([`onnx`], stage NNd) and the rest
+//! from `model.json`. For each, `nngen`:
 //!
 //! 1. reads and checks the model: shapes chain, values finite, origin
 //!    and licence given;
@@ -23,6 +25,7 @@
 
 mod check;
 mod emit;
+mod onnx;
 mod read;
 
 use std::path::{Path, PathBuf};
@@ -54,7 +57,9 @@ fn model_dirs(root: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// The files of one model folder.
 fn generate(dir: &Path, root: &Path) -> Result<(String, Out), String> {
-    let model = read::model(&dir.join("model.json"))?;
+    let onnx = dir.join("model.onnx");
+    let onnx = onnx.is_file().then_some(onnx.as_path());
+    let model = read::model(&dir.join("model.json"), onnx)?;
     let name = dir
         .file_name()
         .and_then(|n| n.to_str())
