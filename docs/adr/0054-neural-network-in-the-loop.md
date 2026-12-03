@@ -782,7 +782,12 @@ built. Decision-log rows DL-new-nnb and DL-new-nnc.
     out of range and the hover port refuses those. Both are the
     intended behaviour; an armed board on the ground keeps an active
     port in `standby` anyway.
-  - Not measured: the step's time with the runner on.
+  - **The step with the runner on** (status lines, 20 s each): the
+    loop's last step 133 us with `NN_ENABLE` 0, 151 us with the runner
+    at 50 Hz and 156 us at 1000 Hz (single samples; the worst since
+    boot stayed 413 us, no overrun, load 15..17 %). At 1000 Hz the
+    runner takes 1.15 % of the core, every result is accepted (about
+    960 a second) and the age is 1 step.
 - **Active mode in the SITL** (2026-12-03, `sim-runner --mavlink`, a
   synthetic Python companion over UDP answering every snapshot with a
   constant +0.05 on the hover-thrust port, `NN_HOVER_MODE` 2, gain 1):
