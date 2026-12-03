@@ -2,10 +2,10 @@
 # ADR-0056: Navigation: a vehicle-independent navigator
 
 **Status:** Accepted (2026-12-04). Written by a worker session for the
-coordinator (decision-log row DL-new); the owner accepted the
+coordinator (decision-log row DL402); the owner accepted the
 recommendations of section 10 on 2026-12-04 with two conditions, written
 as sections 7a and 7b: every stage is tested strictly in simulation, and
-every choice is documented and can be changed later (row DL-new-navown). Starts what the owner asked
+every choice is documented and can be changed later (row DL403). Starts what the owner asked
 for on 2026-12-04 ("lay the foundations of navigation") while the plane
 class (ADR-0052) is being built. ADR-0052 section 10 leaves the plane's
 navigation (Position, Return, Mission, Land, geofence) to "its own ADR
