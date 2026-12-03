@@ -189,6 +189,25 @@ cargo test -p core-nn --test models      # model_tests!(example_mlp)
    step if its MACs fit the board's per-step budget, split across steps,
    or as a task on the NN executor (below).
 
+## For a pilot: trying a network *(planned, NNe)*
+
+A pilot who flies the ordinary firmware can try a network one day
+without building anything, on any board whose release image is
+NN-capable:
+
+1. Get a model file (a `.oxnn` file: weights, layer table, the signals
+   it reads, the port it feeds, its hash) from whoever published it.
+2. In OxiDeck, disarmed: *Neural networks* → *Load model*. OxiDeck shows
+   what the model reads, which port it feeds, how much of the board's
+   budget it uses, and refuses a file the board cannot run, in words.
+3. Set `NN_ENABLE` to 1 and the port to **shadow**; reboot. The network
+   runs and is logged, but does not touch the vehicle. Fly and look at
+   what it would have done.
+4. Set the port to **active** at a small gain. The port's hard bound
+   stays whatever the gain; a stale or wrong result fades out in 0.1 s
+   and the classical controller carries on.
+5. To stop: `NN_ENABLE` 0. The vehicle is the ordinary vehicle again.
+
 ## Placing it on a board *(planned, NNb)*
 
 - **Budget.** `[nn]` in the MCU table: `step_macs_per_ms`,

@@ -223,21 +223,70 @@ For every additive port, in this order, each held by a test:
 The port's state (off, shadow, engaged, latched), `b`, the term and the
 age are in `Outputs`, so the log shows what the network did every step.
 
-## 6. Decision: zero cost is decided at build time and is a gate
+## 6. Decision: two switches, a build-time capability and a parameter
 
-- `build.rs` already joins `tasks.toml`, the MCU table and the board's
-  placement. **If no placed task reads `NN_SNAPSHOT`, the generated
-  `topics.rs` does not emit the NN topics**, the firmware does not call
-  the accessor, and the step publishes nothing; `Inputs::nn_result` is
-  `None` every step.
-- The proof is the one of ADR-0031 "How zero cost is proven": for every
-  board file without an NN task, `hotpath` and `size` are **byte
-  identical** to the build before the NN stages, without accepting a new
-  baseline. Stage NNb adds this as a gate check (a board without NN
-  builds the same image with the NN code present in the tree).
-- A board that places an NN task pays the snapshot copy and publish
-  (a few us), one `latest()`, and the port code; `hotpath` asks for its
-  baseline once, with the reason in the PR.
+The owner (2026-12-03): a network must be switched on and off by a
+parameter, and its weights and its connections must be addable later,
+without a new build. So there are two switches.
+
+**1. The image is NN-capable (build time).**
+
+- The cargo feature `nn` of the core crates, set by the build when the
+  board's `[nn]` budget is above zero and the board does not turn it
+  off. An NN-capable image always carries the NN topics, the NN
+  executor, the ports and the runtime model store (section 6a); the
+  user switches it on later with a parameter, with no rebuild.
+- A board whose MCU has no budget (`backend = "none"`) or whose file
+  turns NN off builds **without** the feature. That image is
+  **byte-identical** to the build before the NN stages: `hotpath` and
+  `size` pass without a new baseline, proved as in ADR-0031 "How zero
+  cost is proven". Stage NNb adds this as a gate check.
+
+**2. NN is on (parameter, run time).**
+
+- `NN_ENABLE` (0 by default). At 0 the step takes one branch and does
+  nothing else for NN: no snapshot is filled or published, no port runs,
+  every port reports off, the NN task idles. Its cost is measured in
+  NNa (instruction count) and NNb (step time on the boards), and
+  stated in the release notes of every NN-capable board.
+- At 1, each port follows its own mode parameter (off, shadow, active)
+  and its binding (section 6a). Switching `NN_ENABLE` is refused while
+  armed, like every parameter that changes the loop's structure.
+
+### 6a. Models and connections loaded at run time
+
+- **Model store.** A flash region of the image's layout (beside the
+  parameters) holds one or more models: weights, layer table, the
+  normalisation, the observation indices the model reads, its hash and
+  the schema it expects. It is written over MAVLink (OxiDeck uploads
+  it as it uploads parameters) while disarmed, and read at boot.
+- **Bindings, the connection definitions.** A small stored table says,
+  per port: which source feeds it (a stored model run on board, by its
+  hash; or a result instance from a companion), which observation
+  indices or topics feed that model, its rate, its window
+  (`window_bytes`), its expected hash. Bindings are data, not code: a
+  port has no compile-time knowledge of any model.
+- **Checked at boot, refused safely.** Hash, schema, the layer table
+  against the runner's supported layers, MACs and window against the
+  board's budget, signal indices against the image's vector. A model or
+  binding that fails is not loaded, the port stays off, and a status
+  text says why ("NN off: model 3f2a schema 2 > 1"). The vehicle is the
+  classical vehicle.
+- **The runner for stored models** is the reference runner reading the
+  layer table (an interpreter over its own layer set: dense, the
+  activations, later recurrent and 1-D convolution layers). A layer type
+  the image does not implement needs a firmware update; everything else
+  (weights, sizes, connections) does not. A model compiled in with
+  `nngen` stays possible for the last few per cent of speed; both run
+  behind the same ports.
+- **The pilot's path.** The aim is that a pilot flying the ordinary
+  release image can try a network one day with no build: load a model
+  file from OxiDeck while disarmed, set `NN_ENABLE` 1 and the port to
+  shadow, then active at a small gain; `NN_ENABLE` 0 makes it the
+  ordinary vehicle again (guide, "For a pilot").
+- **What still needs a build:** a new signal in the vector, a new port,
+  a new layer type, reading a topic the image does not expose to the NN
+  task. These are the door's own extensions (section 11), not a model's.
 
 ## 7. Decision: execution models and the board budget
 
@@ -477,9 +526,9 @@ a logged input.
 
 ## 12. Gates
 
-- `hotpath`, `size`: byte-identical for every board without an NN task
-  (section 6). A board with one accepts a baseline once, with the
-  reason.
+- `hotpath`, `size`: byte-identical for every board built without the
+  `nn` feature (section 6). An NN-capable board accepts a baseline once,
+  with the reason and the measured cost at `NN_ENABLE` 0.
 - `boardlint`: the `[nn]` budget not above the MCU's, at most one writer
   per result instance per core, a free `swi` for an NN executor on the
   control core, the NN task's `needs` reachable from its core.
@@ -502,11 +551,12 @@ by the coordinator before the merge (DL303).
 |---|---|---|---|
 | **NN1** reference runner (built in this PR as a prototype) | Core and tools: `crates/core-nn`, `tools/nngen`, `tools/nn-train/golden.py`, `models/example-mlp/` | - | none |
 | **NNa** core contract | Core: observation vector schema 1 built by one shared host-and-target function, `nn_snapshot()`, `NnResult`, `Inputs::nn_result`, the ports with bound, slew, blend, latch and `port_tests!`, the `NN` parameter group, events; Log: header and `STEP` fields (schema bump); Replay: feed the logged result, `--nn-recompute`, feature extraction from `.oxl` with the shared function | - | none (SITL) |
-| **NNb** firmware door | Firmware and boards: `NN_SNAPSHOT`/`NN_RESULT` generated only when placed, the NN executor and its priority, duty-cycle limit, `[nn]` (`step_macs_per_ms`, `window_bytes`, `backend`) in MCU tables and board files, a free `swi` in `mcu/stm32f405.toml`, boardlint rules, the zero-cost check, the reference runner's resumable pass | NNa | GEPRC F405 and Cube H743: step time unchanged with NN absent; with a test model on the NN executor, RC and MAVLink latency unchanged and step time within budget |
+| **NNb** firmware door | Firmware and boards: `NN_SNAPSHOT`/`NN_RESULT` and the NN task in every NN-capable image (feature `nn` from the `[nn]` budget), the NN executor and its priority, duty-cycle limit, `[nn]` (`step_macs_per_ms`, `window_bytes`, `backend`) in MCU tables and board files, a free `swi` in `mcu/stm32f405.toml`, boardlint rules, the zero-cost check, the reference runner's resumable pass | NNa | GEPRC F405 and Cube H743: step time unchanged without the feature, measured cost at `NN_ENABLE` 0; with a test model on the NN executor, RC and MAVLink latency unchanged and step time within budget |
 | **NNc** MAVLink and SITL door | Protocols and simulation: decimated snapshot and result messages, the full-rate USB log stream as a companion input, the link task as a result source, `sim-runner --mavlink` carrying them, a Python example client in the guide (not built by the repository) | NNa | Cube over USB: round-trip age logged (a companion computer if the owner has one) |
 | **NNd** ONNX reader for `nngen` | Tools: `tools/nngen/src/onnx.rs`, the subset the runner executes | NN1 | none |
+| **NNe** model store and bindings | Core: binding table and its boot checks, ports fed from bindings; reference runner: interpreter over a stored layer table (dense and activations first); Firmware: model-store flash region, MAVLink upload while disarmed (a protocol message pair), `NN off:` status texts; OxiDeck (its repo): upload and binding page | NNa, NNb | GEPRC and Cube: upload a model, reboot, shadow mode, a refused model gives its status text |
 
-NNa first; NNb and NNc can run side by side after it; NNd at any time.
+NNa first; NNb and NNc can run side by side after it; NNe after NNb; NNd at any time.
 
 ## 14. Consequences
 
