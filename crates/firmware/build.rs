@@ -652,9 +652,9 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str,
     // The neural-network executor (ADR-0054 section 8): only in an image
     // that places a task on it (an NN-capable one), on the next `swi`.
     let nn_swi = (!core.nn.is_empty()).then(|| {
-        core.swi
-            .get(1)
-            .unwrap_or_else(|| panic!("core {id}: an NN task is placed but the MCU file lists no second swi"))
+        core.swi.get(1).unwrap_or_else(|| {
+            panic!("core {id}: an NN task is placed but the MCU file lists no second swi")
+        })
     });
     if let Some(nn_swi) = nn_swi {
         let _ = writeln!(p);
@@ -662,7 +662,10 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str,
             p,
             "/// The neural-network executor's software interrupt (the second `swi` of core {id})."
         );
-        let _ = writeln!(p, "const NN_SWI: pac::Interrupt = pac::Interrupt::{nn_swi};");
+        let _ = writeln!(
+            p,
+            "const NN_SWI: pac::Interrupt = pac::Interrupt::{nn_swi};"
+        );
         spawns(&mut p, "nn", &core.nn);
     }
     fs::write(out.join("placement.rs"), p).expect("write placement.rs");

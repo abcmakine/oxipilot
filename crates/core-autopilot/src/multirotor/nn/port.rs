@@ -20,6 +20,11 @@ pub const SATURATED_LATCH_S: f32 = 0.5;
 pub const WINDOW_S: f32 = 1.0;
 /// More than this share of refused or stale steps in a window latches it.
 pub const BAD_SHARE_MAX: f32 = 0.1;
+/// The bits of a model hash a port compares: the low 24. A port's
+/// expected hash is a parameter, and a MAVLink parameter travels as a
+/// `float`, which carries an integer exactly only up to 2^24; with the
+/// full 32 bits a hash set from a ground station would never match.
+pub const HASH_MASK: u32 = 0x00FF_FFFF;
 
 /// How the bound applies to the term's components.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -247,7 +252,7 @@ impl Port {
         cfg: &PortConfig,
         tick: &Tick<'_>,
     ) -> Result<[f32; NN_TERM_MAX], Refused> {
-        if r.model_hash != cfg.hash {
+        if (r.model_hash ^ cfg.hash) & HASH_MASK != 0 {
             return Err(Refused::Model);
         }
         let n = usize::from(self.spec.len);

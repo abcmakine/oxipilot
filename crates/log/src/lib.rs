@@ -97,9 +97,10 @@ pub const RECOMMENDED_BUF: usize = 4096;
 #[cfg(not(feature = "nn"))]
 pub const MAX_FIRMWARE_FRAME: usize = 3072;
 /// As without the door, and the `NN_*` parameters in the header
-/// (ADR-0054; the firmware's frame buffers grow with it in stage NNb).
+/// (ADR-0054): 3695 B with the platform group of stage NNb; the firmware's
+/// frame buffers grow with it.
 #[cfg(feature = "nn")]
-pub const MAX_FIRMWARE_FRAME: usize = 3584;
+pub const MAX_FIRMWARE_FRAME: usize = 4096;
 
 /// Record kinds. The numbers are part of the schema.
 pub mod kind {

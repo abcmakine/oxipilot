@@ -3,22 +3,25 @@
 > **Status.** ADR-0054 (`docs/adr/0054-neural-network-in-the-loop.md`,
 > Proposed). What exists today: the optional reference runner (stage
 > NN1: `crates/core-nn`, `tools/nngen`, `tools/nn-train/golden.py`, the
-> example model `models/example-mlp/`) and the core contract (stage NNa:
+> example model `models/example-mlp/`), the core contract (stage NNa:
 > the observation vector, the result contract, the five ports, the `NN_*`
-> parameters, the log records and replay), all in the host build and in
-> SITL. No board image carries the door yet (stage NNb). Everything
-> marked *(planned, NNx)* is the design of a later stage, not code yet;
-> each stage updates this page.
+> parameters, the log records and replay), the firmware door (stage NNb:
+> NN-capable images for the Cube Orange and the GEPRC F405, the NN topics,
+> the NN executor with the reference runner) and the MAVLink door (stage
+> NNc: `OXI_NN_SNAPSHOT` and `OXI_NN_RESULT` on the board's links and on
+> `sim-runner --mavlink`). Everything marked *(planned, NNx)* is the
+> design of a later stage, not code yet; each stage updates this page.
 
 **Two switches.** The cargo feature `nn` of `core-autopilot` (and of
 `core-types`, `core-control`, `oxi-log`) makes an image able to carry
 the door; without it the step's machine code is that of a build without
-the door, byte for byte, which is what every board image is today. In an
-image with it, the parameter `NN_ENABLE` (0 by default) turns the door
-on: at 0 the step does one branch for it, fills no snapshot and every
-port reports off. The host workspace builds with the feature (as with
-the plane class, through `paramgen`), so SITL, `logdec` and `replay`
-have it.
+the door, byte for byte. A board image gets it when its `[nn]` budget is
+above zero (below, "Placing it on a board"): the Cube Orange and the
+GEPRC F405 today. In an image with it, the parameter `NN_ENABLE` (0 by
+default) turns the door on: at 0 the step does one branch for it (the
+ports' code is out of line), fills no snapshot and every port reports
+off. The host workspace builds with the feature (as with the plane
+class, through `paramgen`), so SITL, `logdec` and `replay` have it.
 
 Oxipilot does not decide which network you connect or what it is for.
 It gives you a **door**: a standard observation vector out, a bounded
@@ -40,12 +43,14 @@ and [Timing](../architecture/timing.md) first.
 
 ## The door
 
-- **`NN_SNAPSHOT`** (the topic is *planned, NNb*; the message exists):
-  `core_types::nn::NnSnapshot`, from `Autopilot::nn_snapshot()` after
-  `step` (`None` with `NN_ENABLE` 0). Fields: `schema`, `len`, `seq` (the
-  step counter, wrapping `u32`), `t_us`, `flags`, `x: [f32; 64]` in raw
-  SI units.
-- **`NN_RESULT`** (the topic is *planned, NNb*; the message exists):
+- **`NN_SNAPSHOT`** (topic `nn_snapshot`, static `nn::SNAPSHOT` in the
+  firmware, depth 2): `core_types::nn::NnSnapshot`, from
+  `Autopilot::nn_snapshot()`, published by the control interrupt after
+  `step` and after the motors (`None` with `NN_ENABLE` 0: nothing is
+  published). Fields: `schema`, `len`, `seq` (the step counter, wrapping
+  `u32`), `t_us`, `flags`, `x: [f32; 64]` in raw SI units.
+- **`NN_RESULT`** (topics `nn_result`, instance 0, the on-board runner,
+  and `nn_result_1`, instance 1, a companion over MAVLink; depth 2 each):
   `core_types::nn::NnResult`, given to the step as
   `Inputs::nn_result`. Fields: `port`, `len`, `seq` (of the snapshot it
   was computed from), `model_hash`, `ood` (inputs outside the training
@@ -55,10 +60,14 @@ and [Timing](../architecture/timing.md) first.
   result is ignored when it is older than its port's maximum age, from
   the future, from another model than the one expected at boot, of the
   wrong length, non-finite, or (in-loop ports) out of distribution.
-- Two sources (say a firmware task and a companion) are two result
-  instances; the board file chooses one at boot, and `boardlint` refuses
-  two writers of one instance.
-- A board that places no NN task builds the same image, byte for byte,
+- Two sources are two result instances, one writer each. Which one a
+  port takes is a parameter, `NN_<PORT>_SRC` (0 the on-board runner, 1
+  a companion), runtime data like the hash. The control interrupt hands
+  the step one result a step: the newest of each instance not handed
+  over yet, if its port takes that instance (a second instance's waits
+  for the next step; one for a port that takes the other instance is
+  dropped and counted).
+- A board without the capability builds the same image, byte for byte,
   as a build without the NN code (`hotpath`, `size`).
 
 ## The observation vector
@@ -180,10 +189,33 @@ Parameters (reference: [Parameters](../reference/parameters.md),
 "Neural network"): `NN_ENABLE`, `NN_<PORT>_MODE` (0 off by default, 1
 shadow: checked, computed and logged, never applied; 2 active),
 `NN_<PORT>_GAIN` (0..1, lowers the bound), `NN_<PORT>_HASH` (the model
-whose results the port takes: the 32 bits of its hash as an `int32`),
+whose results the port takes: the **low 24 bits** of its hash, 0 to
+16777215; a MAVLink parameter travels as a `float`, exact only up to
+2^24, so a full 32-bit hash set from a ground station would never
+match), `NN_<PORT>_SRC` (the result instance it takes, 0 or 1),
 `NN_RAMP_S`, `NN_STRICT` (0: problems drop the port and say why; 1: they
-refuse arming, *planned, NNb*). `<PORT>` is `MON`, `RATE_FF`, `RATE_SP`,
-`ACC`, `HOVER`.
+refuse arming, *planned*). `<PORT>` is `MON`, `RATE_FF`, `RATE_SP`,
+`ACC`, `HOVER`. The platform's side: `NN_RUN_HZ`, `NN_RUN_PORT`,
+`NN_RUN_IN0`..`NN_RUN_IN5`, `NN_DUTY_MAX` (the on-board runner, below)
+and `NN_TX_HZ` (the companion link).
+
+**Seeing it on the bench, disarmed.** A port in shadow (mode 1) judges
+every result also disarmed and landed, and never acts. Its state, age
+and term are in `OUTPUTS` (the log); every port also counts what it took
+and why it refused (`Autopilot::nn_tally`: another hash, too old or from
+the future, non-finite, wrong length, out of distribution; not logged).
+With `NN_ENABLE` 1 the board sends three `STATUSTEXT` lines in turn,
+one every 2 s:
+
+```text
+nn mon shadow src0 age 3 y0 0.412            the first port not off: state, source, age (steps), first term
+nn ok 1234 stale 0 hash 0 nan 0 len 0 ood 0  every port's counts: taken, refused by reason
+nn run 9us 0.05% n 1234 tx 0 rx 0            the runner: state, last inference, duty; link: sent, received
+```
+
+The runner's state is `idle` (`NN_ENABLE` 0 or `NN_RUN_HZ` 0), `run`,
+`overload` (paused), `duty` (over `NN_DUTY_MAX`) or `fail`; ` sk N`
+follows when turns were skipped or results dropped for their source.
 
 **Status.** `Outputs::nn` holds each port's state (off, shadow,
 standby, engaged, latched), its events of the step (engaged, latched,
@@ -193,7 +225,7 @@ of its newest valid result. The events are bits of the status, not
 `Event` variants, so the event types of an image without the door stay
 as they are; NNb turns them into notices.
 
-## Path 1: a Python network on the simulator *(planned, NNc)*
+## Path 1: a Python network on the simulator
 
 The recommended first path: no firmware, no Rust.
 
@@ -203,12 +235,13 @@ The recommended first path: no firmware, no Rust.
    cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550
    ```
 
-   (This command exists today; carrying the snapshot and result messages
-   over it is NNc.)
-2. Your client (any language) receives the decimated snapshot message,
-   runs the network, and sends the result back with the same `seq`, your
-   `port` and `model_hash`.
-3. Set `NN_ENABLE` 1, the port's `NN_<PORT>_HASH` to your model's hash
+2. Your client (any language) receives `OXI_NN_SNAPSHOT` (id 54600) at
+   `NN_TX_HZ`, runs the network, and sends `OXI_NN_RESULT` (id 54601)
+   back with the snapshot's `seq`, your `port`, the port's `len` and your
+   `model_hash`. Both messages, field by field: [MAVLink reference](../reference/mavlink.md),
+   "Neural-network companion".
+3. Set `NN_ENABLE` 1, `NN_TX_HZ` (50, say), the port's `NN_<PORT>_SRC`
+   to 1, its `NN_<PORT>_HASH` to the low 24 bits of your model's hash
    and `NN_<PORT>_MODE` to 1 (shadow); watch the logged term and age;
    then 2 (active) at a small `NN_<PORT>_GAIN`.
 
@@ -216,12 +249,142 @@ The same client then talks to a real board over USB or a radio link
 (companion computer); only ports with a maximum age of 20 steps and more
 accept it.
 
-### Over USB *(planned, NNc)*
+**A client in the Python standard library** (yours to copy; the
+repository does not build or ship it). It sets the parameters, answers
+every snapshot with a monitor score, and prints the board's `nn` lines.
+`python nn_client.py udp` for the SITL, `python nn_client.py COM7` (or
+`/dev/ttyACM0`) for a board on USB; close the ground station first, a
+serial port has one owner.
+
+```python
+import os, socket, struct, sys, time
+
+SNAP_ID, SNAP_CRC = 54600, 153      # OXI_NN_SNAPSHOT
+RES_ID, RES_CRC = 54601, 235        # OXI_NN_RESULT
+PARAM_SET_ID, PARAM_SET_CRC = 23, 168
+TEXT_ID, TEXT_CRC = 253, 83         # STATUSTEXT
+KNOWN = {SNAP_ID: SNAP_CRC, TEXT_ID: TEXT_CRC}
+HASH = 0x123456                     # your model: the port compares the low 24 bits
+PORT, PORT_LEN = 0, 1               # the monitor: one output
+
+def crc16(data, crc=0xFFFF):        # CRC-16/MCRF4XX
+    for b in data:
+        t = (b ^ crc) & 0xFF
+        t = (t ^ (t << 4)) & 0xFF
+        crc = ((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4)) & 0xFFFF
+    return crc
+
+out_seq = 0
+def frame(msgid, extra, payload):   # MAVLink 2, unsigned, from system 255
+    global out_seq
+    while len(payload) > 1 and payload[-1] == 0:
+        payload = payload[:-1]      # trailing zeros are cut
+    body = bytes([len(payload), 0, 0, out_seq & 0xFF, 255, 190])
+    body += msgid.to_bytes(3, "little") + payload
+    out_seq += 1
+    return b"\xfd" + body + struct.pack("<H", crc16([extra], crc16(body)))
+
+def frames(buf):                    # ([(msgid, payload)], the rest of buf)
+    out = []
+    while True:
+        i = buf.find(b"\xfd")
+        if i < 0:
+            return out, b""
+        buf = buf[i:]
+        if len(buf) < 12:
+            return out, buf
+        n = buf[1]
+        total = 12 + n + (13 if buf[2] & 1 else 0)
+        if len(buf) < total:
+            return out, buf
+        msgid = int.from_bytes(buf[7:10], "little")
+        extra = KNOWN.get(msgid)
+        if extra is None:
+            buf = buf[total:]       # a message this client does not read
+        elif crc16([extra], crc16(buf[1:10 + n])) == struct.unpack_from("<H", buf, 10 + n)[0]:
+            out.append((msgid, buf[10:10 + n]))
+            buf = buf[total:]
+        else:
+            buf = buf[1:]           # a bad CRC: look for the next start
+
+class Udp:                          # the SITL sends to 127.0.0.1:14550
+    def __init__(self):
+        self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.s.bind(("127.0.0.1", 14550))
+        self.s.settimeout(0.1)
+        self.peer = None
+    def read(self):
+        try:
+            data, self.peer = self.s.recvfrom(4096)
+            return data
+        except socket.timeout:
+            return b""
+    def write(self, b):
+        if self.peer:
+            self.s.sendto(b, self.peer)
+
+class UsbPort:                      # USB CDC: no baud rate to set
+    def __init__(self, name):
+        self.posix = name.startswith("/")
+        if self.posix:
+            import tty
+            self.fd = os.open(name, os.O_RDWR | os.O_NOCTTY)
+            tty.setraw(self.fd)
+        else:
+            self.f = open(r"\\.\%s" % name, "r+b", buffering=0)
+    def read(self):                 # Windows: the standard library cannot ask
+        return os.read(self.fd, 4096) if self.posix else self.f.read(1)
+    def write(self, b):
+        os.write(self.fd, b) if self.posix else self.f.write(b)
+
+def network(x):                     # yours: here, the body rates' squared length
+    return x[4] * x[4] + x[5] * x[5] + x[6] * x[6]
+
+def main():
+    link = Udp() if sys.argv[1] == "udp" else UsbPort(sys.argv[1])
+    buf, configured = b"", False
+    while True:
+        buf += link.read()
+        got, buf = frames(buf)
+        if not configured and (got or isinstance(link, UsbPort)):
+            for name, v in (("NN_ENABLE", 1), ("NN_MON_MODE", 1), ("NN_MON_SRC", 1),
+                            ("NN_MON_HASH", HASH & 0xFFFFFF), ("NN_TX_HZ", 50)):
+                p = struct.pack("<fBB16sB", float(v), 1, 1, name.encode(), 6)
+                link.write(frame(PARAM_SET_ID, PARAM_SET_CRC, p))
+                time.sleep(0.05)    # one at a time: the vehicle takes a few a step
+            configured = True
+        for msgid, p in got:
+            if msgid == TEXT_ID:
+                text = p[1:51].split(b"\0")[0].decode(errors="replace")
+                if text.startswith("nn "):
+                    print(text)
+                continue
+            p = p.ljust(255, b"\0")  # the cut zeros back
+            t_us, seq, flags = struct.unpack_from("<QII", p, 0)
+            x = struct.unpack_from("<59f", p, 16)
+            schema, n = struct.unpack_from("<HB", p, 252)
+            y = [network(x[:n])] + [0.0] * 7
+            r = struct.pack("<II8fBBB", seq, HASH, *y, PORT, PORT_LEN, 0)
+            link.write(frame(RES_ID, RES_CRC, r))
+
+main()
+```
+
+On Windows the standard library reads the port one byte at a time;
+with `pyserial` installed, `serial.Serial("COM7", timeout=0.01)` in
+place of `UsbPort` reads what is waiting. On the SITL no `nn` lines come
+(the bridge sends none); watch `OUTPUTS` in the log, or the result's age
+in your client.
+
+### Over USB
 
 Connect the companion (a Pi or a Jetson on the vehicle, or a PC on the
 bench) to the board's USB port. The client is the same as on the
-simulator. USB carries much more data than a serial link, but a
-desktop OS adds a few ms of delay, sometimes over 10 ms.
+simulator: the board's link task sends `OXI_NN_SNAPSHOT` at `NN_TX_HZ`
+(the telemetry is then paced by the clock, as with the log stream) and
+publishes every `OXI_NN_RESULT` as result instance 1. USB carries much
+more data than a serial link, but a desktop OS adds a few ms of delay,
+sometimes over 10 ms.
 
 Which ports a USB companion can feed:
 
@@ -301,9 +464,29 @@ cargo test -p core-nn --test models      # model_tests!(example_mlp)
    the Rust model does not reproduce; it prints MACs, parameters and
    weight bytes. Commit the model folder with the generated
    `crates/core-nn/src/models/<module>.rs` and the two list lines.
-4. Run it in an execution model *(planned, NNb)*: synchronous in the
-   step if its MACs fit the board's per-step budget, split across steps,
-   or as a task on the NN executor (below).
+4. Run it in an execution model: as a task on the NN executor (built:
+   the reference runner below runs `example_mlp` there); synchronous in
+   the step or split across steps *(planned)*.
+
+**The on-board runner** (stage NNb, every NN-capable image):
+`crates/firmware/src/nn.rs`, `runner`, on the NN executor. At
+`NN_RUN_HZ` (50 by default; 0 stops it) it takes the newest snapshot it
+has not run, reads its six inputs at the observation indices
+`NN_RUN_IN0`..`NN_RUN_IN5`, runs `example_mlp` one layer per turn
+(`core_nn::pass::Pass`, bit for bit the one-call result) with a yield
+between, and publishes result instance 0 for port `NN_RUN_PORT` (0, the
+monitor, by default) with the snapshot's `seq`, the model's hash
+(`0xAD6CA29B`: `NN_MON_HASH` 7119515, its low 24 bits) and its `ood`. A
+non-finite (unknown) input is taken as 0 and counted in `ood`. The
+default inputs follow what `example_mlp` was declared with: `RATE_X`,
+`RATE_Y`, `RATE_Z` (4, 5, 6) for its three gyro inputs, `MOTOR_0` (26)
+for its throttle (known also disarmed, unlike `COLLECTIVE`), `BAT_V`
+(34) for its battery voltage and `BAT_A` (35) for its vibration input
+(schema 1 has no vibration signal; the current is in a similar range).
+It measures its own compute time with the cycle counter, skips a turn
+when its share of the last second is over `NN_DUTY_MAX` (50 %), and
+pauses while the loop's load is at or above 80 %. `example_mlp` is 64
+MACs: one inference takes a few µs.
 
 ## For a pilot: trying a network *(planned, NNe)*
 
@@ -324,21 +507,35 @@ NN-capable:
    and the classical controller carries on.
 5. To stop: `NN_ENABLE` 0. The vehicle is the ordinary vehicle again.
 
-## Placing it on a board *(planned, NNb)*
+## Placing it on a board
 
 - **Budget.** `[nn]` in the MCU table: `step_macs_per_ms`,
-  `window_bytes`, `backend`; a board file may only lower them. A port
-  whose source does not fit is off at boot with `NN off: budget`.
-- **The task.** An NN task is listed in `crates/firmware/tasks.toml`
-  (it reads `NN_SNAPSHOT`, publishes `NN_RESULT`, `movable = true`) and
-  placed by the board file's `[placement]`.
+  `window_bytes`, `backend` (`cpu`, `npu`, `none`); the H743 has 5000,
+  32768, `cpu`, the F405 500, 4096, `cpu` (conservative, to be measured
+  on the bench), the others none. A board file may only lower them; its
+  own `[nn]` with `backend = "none"` (or `step_macs_per_ms = 0`) turns
+  the door off for that board (the Kakute H7, the Crazyflie and the
+  example F405 do, so their images stay as they were). `boardlint`
+  refuses a board value above its MCU's and an unknown backend. An image
+  is NN-capable when the budget left is above zero: `tools/fw-build.sh`
+  then builds with the firmware's feature `nn`, and its `build.rs`
+  refuses a build where the feature and the files disagree. The
+  per-port budget check at boot (`NN off: budget`) is *planned, NNe*.
+- **The task.** `crates/firmware/tasks.toml` lists the NN task (`nn`:
+  reads `nn_snapshot`, publishes `nn_result`, `executor = "nn"`) and the
+  three NN topics with `when = "nn"`: an entry whose capability the image
+  lacks is not in it, nor is any reference to it (`oxi_board::placement`,
+  `TaskManifest::for_capabilities`). The MCU's `[placement_default]` puts
+  it on the NN executor (`nn = ["nn"]`).
 - **One core (F405, H743).** Never on the I/O executor: it is
   cooperative, and a long inference would hold RC (a failsafe), GNSS and
-  MAVLink. The task gets its own interrupt executor on a free `swi` of
-  the MCU table, below the I/O executor (`0x70`) and above the thread-mode
-  log writer; it yields between layers or chunks, keeps under its duty
-  cycle and pauses while `system_overloaded` is set. The F405 table needs
-  a second free `swi` for this (NNb).
+  MAVLink. The task gets its own interrupt executor (`NN_EXECUTOR`,
+  generated by `build.rs`) on the second `swi` of the MCU table, at
+  `0x80`: below the I/O executor (`0x70`) and above the thread-mode log
+  writer. The F405 table's second `swi` is `UART5` (its driver takes no
+  UART interrupt: polled transmit, DMA receive, as for `UART4`), the
+  H743's is `CEC`. It yields between layers, keeps under its duty cycle
+  and pauses while the loop is overloaded.
 - **Another core (H757, symmetric chips).** The step stays on the
   control core; the task runs on another core over the `Smp` or `Shm`
   lane, polling on its own timer or woken by the chip's doorbell.
@@ -377,8 +574,9 @@ NN-capable:
 
 ## When the door does not fit: extending it
 
-(The vector's declaration and a new port exist since NNa; topics,
-instances and sizes are *planned, NNb*.)
+(The vector's declaration and a new port exist since NNa, the topics
+and the two result instances since NNb; sizes from `[nn]` are
+*planned*.)
 
 Only the safety envelope is fixed (ports, bounds, ages, fallback, the
 logged result). Everything else is extended by a declaration
@@ -415,17 +613,18 @@ logged result). Everything else is extended by a declaration
   30's, which such a build also reads. `logdec` writes `nn_result.csv`
   and `nn_ports.csv`; `replay` feeds the logged result and compares the
   ports' status, bit-exact (`tools/replay` tests). A `BLOCK` record has
-  no room for a result: a step with one goes in a `STEP` record (the
-  firmware's writer does that in NNb).
-- A scenario that injects a stale, an out-of-bound and a non-finite
-  result into a SITL flight *(planned: `sim-runner` has no result source
-  yet; NNc)*.
+  no room for a result: a step with one goes in a `STEP` record of its
+  own, after the block so far (the firmware's writer, both log modes).
+- `sim-runner --mavlink` takes `OXI_NN_RESULT` as the board does
+  (`mavlink_link` test: a companion gets the snapshots and its result
+  reaches the monitor). A scenario that injects a stale, an
+  out-of-bound and a non-finite result into a SITL flight is *planned*.
 - Gates: `bash tools/ci/gates.sh core` for the core side, and
   `cargo test -p core-autopilot --features nn`, `cargo clippy
   --all-targets --features nn -p core-autopilot` (the `test` gate runs
   the workspace, which has the feature through `paramgen`); `hotpath`
-  and `size` show every board image unchanged; `hotpath` asks for a
-  baseline only on a board that places an NN task.
+  and `size` show every board image without the capability unchanged;
+  `hotpath` asks for a new baseline only on an NN-capable board.
 - On a real board the coordinator benches first (DL303): step time with
   the network absent and present, RC and MAVLink latency, then shadow,
   then active at a small gain.

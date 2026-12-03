@@ -705,3 +705,61 @@ a later stage). Decision-log row DL-new-nna.
   from 43392 to 45003 (+3.7 %); what runs at 0 is two parameter checks,
   one `Option` test per term site and the copy of the larger `Outputs`
   (+100 B). Not measured on the board.
+
+## 18. Amendment: NNb/NNc as built (2026-12-03)
+
+Stages NNb (the firmware door) and NNc (the MAVLink and SITL door) as
+built. Decision-log rows DL-new-nnb and DL-new-nnc.
+
+- **NN-capable images from the budget.** `[nn]` in the MCU tables:
+  H743 5000 MAC/ms, 32 KB, `cpu`; F405 500 MAC/ms, 4 KB, `cpu`; other
+  MCUs none. A board file may only lower it (boardlint refuses a higher
+  value or another backend than the MCU's or `none`). Only the Cube
+  Orange and the GEPRC F405 are NN-capable; the Crazyflie, the example
+  F405 and the Kakute H7 set `backend = "none"`. `tools/fw-build.sh`
+  adds the feature `nn` from the effective budget, the firmware's
+  `build.rs` refuses an image whose feature and capability disagree.
+  No board-specific code.
+- **Placement.** `tasks.toml` gains a `when` field (a capability) on tasks
+  and topics; a manifest is filtered by the image's capabilities before
+  the lint, so `NN_SNAPSHOT`, `NN_RESULT` (instance 0) and
+  `NN_RESULT_1` (instance 1) and the `nn` task exist only in an
+  NN-capable image. A third executor kind `nn` runs on the core's second
+  `swi` at priority 0x80: `UART5` on the F405 (a free interrupt: the UART
+  driver takes none), `CEC` on the H743.
+- **Control interrupt.** Before `step` it takes the result of the
+  instance named by the port's `NN_<PORT>_SRC` (0 on-board runner, 1
+  companion), after `step` it publishes the snapshot. Both are one inline
+  branch on `NN_ENABLE`, the rest out of line.
+- **The runner** (`firmware/src/nn.rs`): `example_mlp` on six vector
+  indices (`NN_RUN_IN0..5`), at `NN_RUN_HZ`, one layer per turn with a
+  yield between (`core_nn::pass::Pass`, bit-identical to the full
+  inference), skipped above `NN_DUTY_MAX` of its last second and while
+  the loop is overloaded; it publishes instance 0 for `NN_RUN_PORT`.
+- **Hash: low 24 bits.** A MAVLink parameter travels as a `float`, exact
+  for integers only to 2^24, so a 32-bit hash set from a ground station
+  never matched. The ports compare the low 24 bits; `NN_<PORT>_HASH` is
+  `0..=16777215`.
+- **Bench visibility.** `Tally` per port counts ok, foreign hash, length,
+  stale, non-finite and out-of-distribution results, also in shadow and
+  on the ground. While `NN_ENABLE` is 1 the link sends one of three
+  rotating status lines every second: the watched port (state, source,
+  age, term), the counters, the runner (state, µs per inference, duty,
+  runs, link counts).
+- **Log.** A step that carries a result is written as a `STEP` record
+  (after flushing the open block); a step without one stays in a block.
+- **Messages** (`crates/mavlink/src/nn.rs`): `OXI_NN_SNAPSHOT` id 54600,
+  `CRC_EXTRA` 153, 255 B, vehicle to companion at `NN_TX_HZ`;
+  `OXI_NN_RESULT` id 54601, `CRC_EXTRA` 235, 43 B, companion to vehicle,
+  published as instance 1. Both links of the firmware and
+  `sim-runner --mavlink` carry them; the guide has a Python
+  standard-library client.
+- **Cost at `NN_ENABLE` 0** (GEPRC F405, `hotpath`): the step's code is
+  7295 instructions against 7243 without the feature (+0.7 %; NNa as
+  received was 8284); the port code, the snapshot and the `STEP` writer
+  are out of line. Not measured on the board.
+- **Not done:** the per-port boot check and its `NN off:` text (NNe),
+  `NN_STRICT`'s arm refusal (a new `RejectReason` changes every image),
+  synchronous and split runners, window and arena sizes taken from
+  `[nn]`, the vibration signals, the SITL scenario of section 12, and
+  every measurement on a board.

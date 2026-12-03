@@ -684,6 +684,27 @@ reads = ["led"]
 share = "core"
 work = "beeper and motor-test requests: written by both links (and the beep count by the control interrupt), read by the motor segment as a set; a command topic to the control step"
 
+# nn.rs (only in an NN-capable image: bench status for the links' lines)
+
+[[shared]]
+statics = ["nn::ON", "nn::WATCH", "nn::WATCH_STATE", "nn::WATCH_AGE",
+           "nn::WATCH_TERM", "nn::TALLY", "nn::UNROUTED"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["nn::RUN_US", "nn::RUN_DUTY", "nn::RUNS", "nn::RUN_SKIPS", "nn::RUN_STATE"]
+writes = ["nn"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["nn::TX", "nn::RX"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "companion message counters, added to by both links (atomic adds) and shown on the status line"
+
 # notices.rs (one producer, the control interrupt; a reader checks that its
 # slot was not overwritten)
 

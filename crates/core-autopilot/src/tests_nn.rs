@@ -11,7 +11,7 @@ use core_types::nn::{NN_OUT_MAX, NnPort, NnPortState, NnPortStatus, NnResult, po
 use core_types::{GnssFix, GnssFixType, ImuSample, MagSample, ParamValue, RcInput, SensorId};
 
 const G: f32 = 9.806_65;
-const HASH: i32 = 0x1234_5678;
+const HASH: i32 = 0x0034_5678;
 
 fn rc8(throttle_us: u16, arm_us: u16) -> RcInput {
     let mut r = RcInput::default();

@@ -150,7 +150,8 @@ fn todays_f405(r: &Resolved) {
     assert_eq!(r.cores.len(), 1);
     let c = &r.cores[0];
     assert_eq!((c.id.as_str(), c.image), ("m4", 0));
-    assert_eq!(c.swi, names(&["UART4"]));
+    // UART5, the second, is the NN executor's in an NN-capable image.
+    assert_eq!(c.swi, names(&["UART4", "UART5"]));
     assert_eq!(
         c.io.spawns,
         names(&[
@@ -182,9 +183,14 @@ fn todays_f405(r: &Resolved) {
     assert_eq!(c.thread.spawns, Vec::<String>::new());
     assert_eq!(c.thread.root.as_deref(), Some("log_writer"));
     assert!(c.thread.started.is_empty());
-    // Every topic of the firmware, every one on the one core.
+    // Every topic of the firmware, every one on the one core (the NN
+    // topics only in an NN-capable image).
     let m = TaskManifest::parse(REAL_TASKS).unwrap();
-    assert_eq!(r.topics.len(), m.topic.len());
+    for (name, t) in &m.topic {
+        let here = r.topics.iter().any(|p| &p.name == name);
+        assert!(here || t.when.is_some(), "{name} is missing");
+    }
+    assert!(r.topics.iter().all(|p| m.topic.contains_key(&p.name)));
     for t in &r.topics {
         assert_eq!(t.lane, TopicLane::Local, "{}", t.name);
         assert!(t.cores.len() <= 1, "{}: {:?}", t.name, t.cores);
@@ -209,6 +215,7 @@ control = "m4"
 [placement.m4]
 io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
       "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "baro", "syslink"]
+nn = ["nn"]
 thread = ["log_writer"]
 "#;
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../boards");
@@ -540,8 +547,9 @@ fn every_f405_topic_is_generated_local_with_its_manifest_type_and_depth() {
     let (resolved, msgs) = run(REAL_MCU, REAL_TASKS, None);
     assert!(msgs.is_empty(), "{msgs:#?}");
     let src = topics_rs(&resolved.unwrap(), 0).unwrap();
-    assert_eq!(src.matches("pub(crate) type ").count(), 34, "{src}");
-    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 34, "{src}");
+    // The F405's default is NN-capable: its three NN topics are in.
+    assert_eq!(src.matches("pub(crate) type ").count(), 40, "{src}");
+    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 40, "{src}");
     assert!(!src.contains("Smp"), "{src}");
     assert!(src.contains(
         "pub(crate) type GnssFix = ::oxi_bus::Topic<core_types::GnssFix, 2, ::oxi_bus::Local>;"

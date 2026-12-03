@@ -280,19 +280,19 @@ the class's name.
 | `NN_STRICT` | int32 | 0 | 0 .. 1 | - | no | multirotor | What a network problem (a model mismatch) does: 0 (default) drops the port and says why; 1 also refuses arming (the refusal is stage NNb; today 1 acts as 0) |
 | `NN_RAMP_S` | float | 1 | 0.1 .. 10 | s | no | multirotor | Time an engaged port's blend takes from 0 to 1 after its first valid result in flight |
 | `NN_MON_MODE` | int32 | 0 | 0 .. 2 | - | no | multirotor | Monitor port: 0 (default) off, 1 shadow, 2 active (a score for the log and the ground station; it never actuates) |
-| `NN_MON_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Monitor port: the model hash (the 32 bits of the network's hash) whose results it takes; any other is refused |
+| `NN_MON_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Monitor port: the model whose results it takes, as the low 24 bits of the network's hash (a MAVLink parameter is a float, exact to 2^24); any other is refused |
 | `NN_RATE_FF_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Rate feedforward port (torque per axis after the rate PID, bound 0.10): 0 (default) off, 1 shadow (computed and logged, not applied), 2 active |
 | `NN_RATE_FF_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Rate feedforward port: fraction of its hard bound that applies (lowers it, never raises it) |
-| `NN_RATE_FF_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Rate feedforward port: the model hash whose results it takes |
+| `NN_RATE_FF_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Rate feedforward port: the model whose results it takes (the low 24 bits of its hash) |
 | `NN_RATE_SP_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Rate set-point residual port (body-rate target, bound 0.5 rad/s): 0 (default) off, 1 shadow, 2 active |
 | `NN_RATE_SP_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Rate set-point residual port: fraction of its hard bound that applies |
-| `NN_RATE_SP_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Rate set-point residual port: the model hash whose results it takes |
+| `NN_RATE_SP_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Rate set-point residual port: the model whose results it takes (the low 24 bits of its hash) |
 | `NN_ACC_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Acceleration residual port (acceleration set point, bound 1.5 m/s2 horizontal and 0.15 x hover thrust vertical): 0 (default) off, 1 shadow, 2 active |
 | `NN_ACC_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Acceleration residual port: fraction of its hard bound that applies |
-| `NN_ACC_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Acceleration residual port: the model hash whose results it takes |
+| `NN_ACC_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Acceleration residual port: the model whose results it takes (the low 24 bits of its hash) |
 | `NN_HOVER_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Hover-thrust correction port (added to the hover-thrust estimate, bound 0.05): 0 (default) off, 1 shadow, 2 active |
 | `NN_HOVER_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Hover-thrust correction port: fraction of its hard bound that applies |
-| `NN_HOVER_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Hover-thrust correction port: the model hash whose results it takes |
+| `NN_HOVER_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Hover-thrust correction port: the model whose results it takes (the low 24 bits of its hash) |
 | `NN_MON_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Monitor port: the result instance it takes, 0 (default) the on-board runner, 1 a companion over MAVLink (OXI_NN_RESULT) |
 | `NN_RATE_FF_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Rate feedforward port: the result instance it takes (0 on-board runner, 1 companion) |
 | `NN_RATE_SP_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Rate set-point residual port: the result instance it takes (0 on-board runner, 1 companion) |

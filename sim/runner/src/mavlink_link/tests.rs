@@ -658,7 +658,11 @@ fn a_companion_gets_the_snapshot_and_its_result_reaches_the_monitor() {
     }
     let f = decode_all(&out);
     let snaps: Vec<OxiNnSnapshot> = f.iter().filter_map(Frame::parse).collect();
-    assert!((45..=51).contains(&snaps.len()), "{} snapshots in 1 s", snaps.len());
+    assert!(
+        (45..=51).contains(&snaps.len()),
+        "{} snapshots in 1 s",
+        snaps.len()
+    );
     let s = snaps.last().expect("a snapshot");
     assert_eq!(s.schema, 1);
     assert!(s.x.0[4].is_finite(), "RATE_X is known");
@@ -679,9 +683,7 @@ fn a_companion_gets_the_snapshot_and_its_result_reaches_the_monitor() {
     assert!(mon.age < 50, "age {}", mon.age);
     assert_eq!(mon.term[0], 0.25);
     assert_eq!(
-        sim.autopilot()
-            .nn_tally(core_types::nn::NnPort::Monitor)
-            .ok,
+        sim.autopilot().nn_tally(core_types::nn::NnPort::Monitor).ok,
         1
     );
 }
