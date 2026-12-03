@@ -35,7 +35,8 @@ Board-specific facts (pins, buses, sensors, ports, motor pins) never live
 here: they come from the board image ([board definition](board-image.md)).
 
 Outside `src`: `link/memory.x` describes the F405 (1 MB flash, 128 KB
-SRAM); `build.rs` links a copy of it with the FLASH line replaced. It is
+SRAM; the 64 KB CCM RAM is added from the MCU table, see "CPU-only
+statics" below); `build.rs` links a copy of it with the FLASH line replaced. It is
 in `link/`, not the crate root, because the linker looks in its working
 directory (the crate root) before the search paths, so a `memory.x`
 there could not be replaced. The FLASH region comes from
@@ -98,6 +99,25 @@ data, bss and the DMA buffers, the D-cache being off), and the stack
 starts at the top of the `[link] stack` region (`DTCM`, 128 KB) with
 `_stack_end` at its bottom. A table without `[link]` (the F405) links
 with `link/memory.x` as before.
+
+**CPU-only statics (DL-new).** A `[[memory]]` region marked
+`cpu_statics = true` (the F405's 64 KB CCM data RAM at `0x10000000`,
+which no DMA controller reaches) is added to the generated `memory.x`
+with an output section `.oxi_cpu_bss` (NOLOAD) inserted before
+cortex-m-rt's `.bss`. It takes the input sections `.bss.oxi_cpu.*`:
+statics that are zero at start and only ever copied in and out by the
+CPU, never handed to a DMA (today the log's frame ring `log::RING`,
+16 KB, and its USB stream ring `log::STREAM`, 8 KB). cortex-m-rt zeroes
+only `.bss`, so the start-up's `__pre_init` (`src/handover.rs`) zeroes
+`__soxi_cpu_bss..__eoxi_cpu_bss` before any Rust code runs; the region's
+clock (`CCMDATARAMEN`) is on at reset and OxiBoot leaves it on. A table
+without such a region (the H7) gets the two symbols equal and the
+statics fall into `.bss` as before. The point is the stack: on the F405
+it is what the 128 KB SRAM leaves above `.uninit`, and with the NN door
+(ADR-0054) it had shrunk to about 19 KB and overflowed into `.bss` at
+boot; with the two rings in CCM it is about 43 KB (GEPRC F405, 2026-12-03).
+A new static goes there only if it is zero-initialised and no DMA ever
+reads or writes it (an SPI, UART, ADC or timer DMA cannot reach CCM).
 
 Inside `platform-embassy` the family is a module boundary that keeps every
 module path: the modules whose IP differs (`adc`, `i2c`, `param_flash`,

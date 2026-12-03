@@ -18,6 +18,10 @@
 //! enabled or pending in the NVIC, SysTick off. Interrupts stay masked
 //! (`PRIMASK`) until [`finish`], which `main` calls once the vector
 //! table is the firmware's. After a plain reset all of this is a no-op.
+//!
+//! Last, it zeroes the CPU-only statics the link put outside `.bss` (the
+//! MCU table's `cpu_statics` region, `build.rs`), before any Rust code
+//! runs: cortex-m-rt zeroes only `.bss`.
 
 core::arch::global_asm!(
     ".section .text.__pre_init, \"ax\"",
@@ -52,6 +56,19 @@ core::arch::global_asm!(
     "str r0, [r2], #4",
     "subs r3, #1",
     "bne 1b",
+    // The CPU-only statics outside `.bss` (the MCU table's `cpu_statics`
+    // region, DL-new: the F405's CCM RAM) to zero, as cortex-m-rt does
+    // `.bss` right after this returns. Both bounds are word aligned
+    // (build.rs); on a chip without such a region they are equal.
+    "ldr r1, =__soxi_cpu_bss",
+    "ldr r2, =__eoxi_cpu_bss",
+    "movs r0, #0",
+    "2:",
+    "cmp r1, r2",
+    "bhs 3f",
+    "str r0, [r1], #4",
+    "b 2b",
+    "3:",
     "bx lr",
     ".ltorg",
     ".size __pre_init, . - __pre_init",

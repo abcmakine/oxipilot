@@ -552,7 +552,9 @@ order (IMUs in key order; barometers off the IMU's bus first). See
 [Firmware boot](firmware-boot.md#sensor-bring-up-h7-family-adr-0033-bc7f).
 
 **MCU table:** `[mcu] family`, `embassy_chip`, `vector_table_align`
-(the `app_offset` check uses it; absent: 128 bytes), `[[memory]]`,
+(the `app_offset` check uses it; absent: 128 bytes), `[[memory]]` (one
+RAM region may carry `cpu_statics = true`: the firmware's CPU-only
+statics go there, [firmware boot](firmware-boot.md)),
 `[periph.<name>]` (base, stride and count, RCC enable bit, IP version),
 `[reset]` (the reset-cause bits), `[power] supplies`, and the DMAMUX form:
 `[dma_mux] pool` (controllers, their streams, the multiplexer channel of
