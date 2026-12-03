@@ -761,5 +761,18 @@ built. Decision-log rows DL-new-nnb and DL-new-nnc.
 - **Not done:** the per-port boot check and its `NN off:` text (NNe),
   `NN_STRICT`'s arm refusal (a new `RejectReason` changes every image),
   synchronous and split runners, window and arena sizes taken from
-  `[nn]`, the vibration signals, the SITL scenario of section 12, and
-  every measurement on a board.
+  `[nn]`, the vibration signals and the SITL scenario of section 12.
+- **On the Cube Orange (2026-12-03, bench CO17, disarmed, shadow on the
+  monitor port):**
+  - **On-board runner** (`example-mlp`, 50 Hz): 9 us per inference,
+    duty 0.04..0.09 %, 50 results a second accepted, none stale, foreign
+    or non-finite; age 7..19 steps; `y0` 0.400.
+  - **USB companion** (a Python standard-library client on Windows
+    running the same model): snapshots at 50 Hz, every one answered;
+    50 results a second accepted, age 5..16 steps; the client's `y0`
+    0.39985 against the board's 0.400. With the client silent the
+    term went to 0 and the age to `-` within the next status line;
+    with the client back it was taken again at once (`NN_STRICT` 0).
+  - The battery and vibration inputs are unknown on a USB-powered
+    bench board and enter the network as 0.
+  - Not measured: the step's time with the runner on, and active mode.
