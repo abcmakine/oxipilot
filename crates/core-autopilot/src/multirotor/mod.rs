@@ -13,4 +13,6 @@ pub mod hop;
 pub mod hover;
 mod landed;
 pub(crate) mod liftoff;
+#[cfg(feature = "nn")]
+pub mod nn;
 mod takeoff;

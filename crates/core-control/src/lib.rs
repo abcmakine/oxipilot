@@ -143,6 +143,14 @@ pub struct AttitudeController {
     /// reset or a rate-only step (diagnostics: the simulation measures the
     /// commanded tilt with it, HL2).
     att_sp: Option<Quat>,
+    /// The rate set-point residual port's term, rad/s (body), added to
+    /// every rate target (ADR-0054 section 5.2; already clamped, slewed
+    /// and blended by the port). Zero when the port acts on nothing.
+    #[cfg(feature = "nn")]
+    rate_sp_residual_rps: Vec3,
+    /// Whether [`Self::rate_sp_residual_rps`] is added at all.
+    #[cfg(feature = "nn")]
+    rate_sp_residual_on: bool,
 }
 
 impl AttitudeController {
@@ -180,7 +188,24 @@ impl AttitudeController {
             unallocated: Vec3::ZERO,
             rate_sp_rps: Vec3::ZERO,
             att_sp: None,
+            #[cfg(feature = "nn")]
+            rate_sp_residual_rps: Vec3::ZERO,
+            #[cfg(feature = "nn")]
+            rate_sp_residual_on: false,
         }
+    }
+
+    /// The rate set-point residual (ADR-0054): added to the body-rate
+    /// target of every rate-loop step until set again. `None` (the port
+    /// acts on nothing) adds nothing at all, so the loop's numbers are
+    /// those of a build without the port; a non-finite term is nothing.
+    #[cfg(feature = "nn")]
+    pub fn set_rate_sp_residual(&mut self, r: Option<Vec3>) {
+        self.rate_sp_residual_rps = match r {
+            Some(v) if v.is_finite() => v,
+            _ => Vec3::ZERO,
+        };
+        self.rate_sp_residual_on = r.is_some_and(Vec3::is_finite);
     }
 
     /// The attitude target the last attitude-loop step ran on (body to
@@ -323,6 +348,12 @@ impl AttitudeController {
     /// needs no attitude (damping with `w_sp = 0` works on the gyro alone).
     pub fn update_rate(&mut self, gyro_rps: Vec3, w_sp: Vec3) -> Vec3 {
         self.att_sp = None;
+        #[cfg(feature = "nn")]
+        let w_sp = if self.rate_sp_residual_on {
+            w_sp + self.rate_sp_residual_rps
+        } else {
+            w_sp
+        };
         self.rate_sp_rps = if w_sp.is_finite() { w_sp } else { Vec3::ZERO };
         let w_f = self.rpm_notch.apply(self.gyro_f.apply(gyro_rps));
         let raw = if self.dt_s > 0.0 {

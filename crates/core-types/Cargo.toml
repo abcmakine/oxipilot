@@ -25,3 +25,7 @@ oxi-plain = { workspace = true, optional = true }
 default = []
 serde = ["dep:serde"]
 plain = ["dep:oxi-plain"]
+# The neural-network door (ADR-0054): `NnSnapshot`, `NnResult`,
+# `Inputs::nn_result` and `Outputs::nn`. Off, none of them exists and the
+# step's code is unchanged (section 6).
+nn = []
