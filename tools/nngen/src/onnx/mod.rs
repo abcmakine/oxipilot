@@ -2,7 +2,7 @@
 //! Reading the layers of `models/<name>/model.onnx` (ADR-0054 stage NNd).
 //!
 //! A protobuf reader of nngen's own ([`wire`]; no protobuf or ONNX crate,
-//! DL-new-onnx), the ONNX messages it needs ([`proto`]) and the walk
+//! DL396), the ONNX messages it needs ([`proto`]) and the walk
 //! from the graph to `core-nn`'s layers ([`map`]). The subset is what the
 //! reference runner executes:
 //!

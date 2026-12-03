@@ -2,7 +2,7 @@
 # ADR-0054: Neural networks: an open door in the loop
 
 **Status:** Proposed (2026-12-02, rewritten 2026-12-03), by a worker
-session for the coordinator; decision-log row DL-new-adr. Stages in section
+session for the coordinator; decision-log row DL394. Stages in section
 13; NN1 (the reference runner `core-nn` and `tools/nngen`) is built as
 a prototype for review, the rest is plan. Holds ADR-0002 (the step is
 not async), ADR-0003 (the core cannot see the HAL), ADR-0006 (bit-exact
@@ -654,7 +654,7 @@ NNa first; NNb and NNc can run side by side after it; NNe after NNb; NNd at any 
 
 Stage NNa (the core contract) as built, without the replay extras
 (`replay --nn-recompute` and feature extraction from `.oxl` are left to
-a later stage). Decision-log row DL-new-nna.
+a later stage). Decision-log row DL395.
 
 - **Two switches.** A cargo feature `nn` (`core-types`, `core-control`,
   `core-autopilot`, `oxi-log`; off by default) makes an image able to
@@ -709,7 +709,7 @@ a later stage). Decision-log row DL-new-nna.
 ## 18. Amendment: NNb/NNc as built (2026-12-03)
 
 Stages NNb (the firmware door) and NNc (the MAVLink and SITL door) as
-built. Decision-log rows DL-new-nnb and DL-new-nnc.
+built. Decision-log rows DL397 and DL398.
 
 - **NN-capable images from the budget.** `[nn]` in the MCU tables:
   H743 5000 MAC/ms, 32 KB, `cpu`; F405 500 MAC/ms, 4 KB, `cpu`; other
