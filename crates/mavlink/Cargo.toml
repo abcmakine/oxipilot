@@ -12,4 +12,10 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The neural-network door's companion messages (ADR-0054 NNc, `nn.rs`):
+# only an NN-capable image parses and sends them, so the others stay the
+# images built before the door.
+nn = []
+
 [dependencies]

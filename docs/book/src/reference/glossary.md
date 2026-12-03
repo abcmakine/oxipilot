@@ -70,6 +70,7 @@ code, the code is given.
 | **Unexpected reset** | A watchdog or brown-out reset; arming is refused (`UnexpectedReset`) until a deliberate restart. |
 | **Topic** | `oxi_bus::Topic`: a fixed ring buffer between tasks and the control interrupt; publishing never waits. |
 | **I/O executor** | The Embassy executor on the `UART4` interrupt (priority 0x70; the first `swi` of the MCU file's core) that runs every I/O task; which tasks it holds is generated from `crates/firmware/tasks.toml` and the placement (ADR-0031). |
+| **NN executor** | A second interrupt executor, on the MCU file's second `swi` (`UART5` on the F405, `CEC` on the H743) at priority 0x80, below the I/O executor; only in an NN-capable image, where it runs the on-board network runner (ADR-0054 section 8). |
 | **Notice** | A STATUSTEXT the firmware sends at once for an arm refusal, a refused command, a mode change or a calibration event (`notices.rs`). |
 | **DShot** | Digital ESC protocol; here DShot600 by CPU-timed GPIO in the control interrupt. |
 | **CRSF / ELRS** | Crossfire serial protocol, spoken by ExpressLRS receivers; the RC link on the reference board. |

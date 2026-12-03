@@ -44,6 +44,8 @@ pub mod mcu;
 pub mod metadata;
 pub mod mounting;
 #[cfg(feature = "std")]
+pub mod nn;
+#[cfg(feature = "std")]
 pub mod placement;
 pub mod ports;
 pub mod sha256;

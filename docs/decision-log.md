@@ -12,7 +12,8 @@ file per hundred ids (DL294):
 [`dl-000-099.md`](decisions/dl-000-099.md),
 [`dl-100-199.md`](decisions/dl-100-199.md),
 [`dl-200-299.md`](decisions/dl-200-299.md),
-[`dl-300-399.md`](decisions/dl-300-399.md). To read one row, search its id
+[`dl-300-399.md`](decisions/dl-300-399.md),
+[`dl-400-499.md`](decisions/dl-400-499.md). To read one row, search its id
 in that folder: `grep -h "^| DL155 " docs/decisions/*.md`.
 
 **Who decides.** Until 2026-11-21 every design question and every merge was
@@ -450,5 +451,15 @@ marked "not used" was not used on `main` when the log was split
 | DL391 | 2026-12-02 | Coordinator | The `docs` gate fails on merge-conflict markers left in `docs/`, `*.md` or `*.toml` (`git grep` over tracked files) |
 | DL392 | 2026-12-02 | Worker session | The Cube's ICM-20948/AK09916 driver checked against the datasheet and PX4: right; the strength following the attitude is a chip-fixed hard iron offset (~0.67 G); overflows now counted on the status line (`err N/M`), raw-word tests |
 | DL393 | 2026-12-02 | Worker session | On the ground without GNSS (PX4 EKF2): ungated zero velocity and zero gyro rate at rest, fixed position 0.5 m with a reset when refused, accelerometer bias limit 0.4 m/s², no bias learning in hard manoeuvres, tilt reset to gravity at rest, a distrusted compass not fused; restarts announced with reason and count, GNSS position resets as `PositionReset` |
-| DL-new | 2026-12-03 | Worker session | Hardware in the loop (ADR-0055, proposed): build feature `hil` with no motor output code (checked on the ELF), sensors from `platform-hil` behind the existing IMU device and topics, `common.xml` HIL messages, the board's loop the clock with a fixed host delay and a jitter buffer, `sim-runner --hil`; stages HL1..HL7 |
-| DL-new-hilkeep | 2026-12-03 | Owner | HIL (ADR-0055) kept as a decision, not coded for now; optional vehicle profile (HL8, motors still off); PX4 comparison in the ADR |
+| DL394 | 2026-12-03 | Owner | ADR-0054 (proposed, rewritten): an open door for neural networks, not a plan of use cases (owner's direction 2026-12-03): OxiBus snapshot and result topics, a standard versioned observation vector, bounded ports, results as logged inputs, zero cost without NN as a gate; `core-nn`/`nngen` an optional reference runner; stages NN1, NNa..NNd |
+| DL395 | 2026-12-03 | Worker session | ADR-0054 NNa built behind the cargo feature `nn` (off: images unchanged) and `NN_ENABLE` (0: one branch): observation vector schema 1, `NnResult`, five ports with `port_tests!`, the `NN` group, port events as status bits, log schema 31 tails; `--nn-recompute` and feature extraction later |
+| DL396 | 2026-12-03 | Worker session | `nngen` reads `model.onnx` with its own protobuf reader (no new crate), only the runner's subset (Gemm, MatMul+Add, Relu, Clip -1..1, Identity, Flatten); metadata from a `model.json` without `layers` |
+| DL397 | 2026-12-03 | Worker session | ADR-0054 NNb: NN-capable images from the `[nn]` budget (feature `nn` by `fw-build.sh`, `when = "nn"` manifest entries), the NN executor on the second `swi` at 0x80 (F405 `UART5`, H743 `CEC`), the reference runner there, `NN_<PORT>_SRC`, ports out of line, hashes on 24 bits |
+| DL398 | 2026-12-03 | Worker session | ADR-0054 NNc: `OXI_NN_SNAPSHOT` #54600 and `OXI_NN_RESULT` #54601 (own dialect), sent at `NN_TX_HZ`, results as instance 1, the same on `sim-runner --mavlink`; Python client as text in the guide |
+| DL399 | 2026-12-03 | Worker session | Hardware in the loop (ADR-0055, proposed): build feature `hil` with no motor output code (checked on the ELF), sensors from `platform-hil` behind the existing IMU device and topics, `common.xml` HIL messages, the board's loop the clock with a fixed host delay and a jitter buffer, `sim-runner --hil`; stages HL1..HL7 |
+
+## DL400 to DL499: [`decisions/dl-400-499.md`](decisions/dl-400-499.md)
+
+| Id | Date | Who | Decision (start of the row) |
+|---|---|---|---|
+| DL400 | 2026-12-03 | Owner | HIL (ADR-0055) kept as a decision, not coded for now; optional vehicle profile (HL8, motors still off); PX4 comparison in the ADR |

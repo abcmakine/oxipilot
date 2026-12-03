@@ -32,7 +32,8 @@ dev_id_register = 0x5C001000
 
 # One Cortex-M7 core (480 MHz at VOS0, double-precision FPU). `swi`:
 # vectors of peripherals no Oxipilot driver uses and the Cube does not wire
-# (metadata interrupts SPDIF_RX 97, CEC 94).
+# (metadata interrupts SPDIF_RX 97, CEC 94). The first pends the I/O
+# executor, the second the neural-network executor (ADR-0054 section 8).
 [[core]]
 id = "m7"
 target = "thumbv7em-none-eabihf"
@@ -43,7 +44,16 @@ swi = ["SPDIF_RX", "CEC"]
 # A board without [placement]: everything on the one core.
 [placement_default]
 control = "m7"
-m7 = { io = "*", thread = ["log_writer"] }
+m7 = { io = "*", nn = ["nn"], thread = ["log_writer"] }
+
+# What a neural network may take on this chip (ADR-0054 section 7, stage
+# NNb): multiply-adds per millisecond on the control core (a conservative
+# figure, to be measured on the bench), RAM for a time window, where it
+# runs. A board file may only lower it ([nn] there).
+[nn]
+step_macs_per_ms = 5000
+window_bytes = 32768
+backend = "cpu"
 
 # The core supply: the internal LDO or an external supply (BYPASS). PWR_CR3
 # is written once per power-up.

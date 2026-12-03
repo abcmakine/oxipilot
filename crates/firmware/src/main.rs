@@ -34,6 +34,8 @@ mod mag;
 #[cfg(oxi_family = "stm32h7")]
 mod mag_spi;
 mod motors;
+#[cfg(feature = "nn")]
+mod nn;
 mod notices;
 mod osd;
 mod params;
@@ -173,6 +175,9 @@ struct Ctrl {
     rpm_seen: u64,
     /// [`GCS_HEARTBEATS`] already handed to the core.
     gcs_seen: u32,
+    /// The neural-network door's results in and snapshot out (ADR-0054).
+    #[cfg(feature = "nn")]
+    nn: nn::Feed,
     /// ESC outputs (DShot) from the board image; see `motors.rs` for the
     /// safety rules.
     motors: Option<motors::Motors>,
@@ -743,6 +748,9 @@ fn TIM6_DAC() {
         let n = GCS_HEARTBEATS.load(Ordering::Relaxed);
         let gcs_heartbeat = n != c.gcs_seen;
         c.gcs_seen = n;
+        // A network's result (ADR-0054): one branch with NN_ENABLE 0.
+        #[cfg(feature = "nn")]
+        let nn_result = c.nn.take(c.ap.params());
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
@@ -760,6 +768,8 @@ fn TIM6_DAC() {
             // The last full 1 s window averaged at or above 80 %.
             system_overloaded: c.load.overloaded(),
             gcs_heartbeat,
+            #[cfg(feature = "nn")]
+            nn_result,
             ..Inputs::empty()
         };
         let before = cycles();
@@ -795,6 +805,9 @@ fn TIM6_DAC() {
             );
         }
         at[3] = cycles().wrapping_sub(before);
+        // The observation vector out, after the motors (ADR-0054).
+        #[cfg(feature = "nn")]
+        c.nn.after(&c.ap, &o);
         if o.events
             .iter()
             .any(|(_, e)| !matches!(e, core_types::Event::ActuatorSaturated))
@@ -1026,6 +1039,26 @@ async fn main(_thread: Spawner) {
         )
         .unwrap(),
     );
+    // The neural-network executor (ADR-0054 section 8), in an NN-capable
+    // image: below the I/O executor (0x70) and above thread mode, so the
+    // control loop, USB and every I/O task preempt a network.
+    #[cfg(feature = "nn")]
+    {
+        // SAFETY: `NN_SWI` is an interrupt the MCU file lists as free (its
+        // peripheral's driver takes no interrupt); it serves only as the
+        // executor's software interrupt.
+        unsafe {
+            let mut cp = cortex_m::Peripherals::steal();
+            cp.NVIC.set_priority(NN_SWI, 0x80);
+        }
+        let nn_exec = NN_EXECUTOR.start(NN_SWI);
+        macro_rules! start {
+            (nn) => {
+                nn_exec.spawn(nn::runner().unwrap())
+            };
+        }
+        nn_spawns!(start);
+    }
     // ADR-0042 OB3 (DL132): the start went through (clocks, board image,
     // parameters, the control loop running, the I/O executor started), so
     // OxiBoot's trial mark is cleared; three starts in a row that never

@@ -18,7 +18,7 @@ core-types.workspace = true
 core-autopilot.workspace = true
 core-math.workspace = true
 core-vehicle.workspace = true
-oxi-log = { workspace = true, features = ["alloc"] }
+oxi-log = { workspace = true, features = ["alloc", "nn"] }
 
 [dev-dependencies]
 logget = { path = "../logget" }

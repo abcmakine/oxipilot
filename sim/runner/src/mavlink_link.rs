@@ -34,6 +34,11 @@
 //! an RC loss and the failsafe chain runs (in PX4 a loss of manual control
 //! is also an RC loss).
 //!
+//! A companion network (ADR-0054 NNc), as on the board: `OXI_NN_SNAPSHOT`
+//! at `NN_TX_HZ` while `NN_ENABLE` is 1, and each `OXI_NN_RESULT` whose
+//! port takes the companion instance (`NN_<PORT>_SRC` 1) to the core at
+//! the next step.
+//!
 //! The logic is independent of the socket ([`MavlinkBridge`]); [`run`] only adds UDP and
 //! timing.
 
@@ -51,9 +56,10 @@ use core_types::{
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
     MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
-    MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16,
-    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, StatusText, Text50,
-    cmd, encode, frame, mission_result, mode_flag, param_type, result, severity, state,
+    MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16, OxiNnResult,
+    OxiNnSnapshot, ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode,
+    StatusText, Text50, cmd, encode, frame, mission_result, mode_flag, param_type, result,
+    severity, state,
 };
 
 use crate::{Sim, StepRecord};
@@ -104,6 +110,8 @@ pub struct MavlinkBridge {
     upload_pending: bool,
     /// Frames ready to be sent.
     outbox: Vec<Vec<u8>>,
+    /// When the next observation vector goes to a companion.
+    next_nn_us: u64,
 }
 
 impl Default for MavlinkBridge {
@@ -131,6 +139,7 @@ impl MavlinkBridge {
             upload: None,
             upload_pending: false,
             outbox: Vec::new(),
+            next_nn_us: 0,
         }
     }
 
@@ -148,6 +157,29 @@ impl MavlinkBridge {
 
     /// Handles a frame coming from the ground station.
     pub fn handle(&mut self, f: &Frame, sim: &mut Sim) {
+        if let Some(r) = f.parse::<OxiNnResult>() {
+            // The companion instance: only for a port that takes it.
+            let p = sim.autopilot().params().nn_platform;
+            let src = match r.port {
+                0 => p.mon_src,
+                1 => p.rate_ff_src,
+                2 => p.rate_sp_src,
+                3 => p.acc_src,
+                4 => p.hover_src,
+                _ => 0,
+            };
+            if src == 1 {
+                sim.set_nn_result(core_types::nn::NnResult {
+                    port: r.port,
+                    len: r.len,
+                    seq: r.seq,
+                    model_hash: r.model_hash,
+                    ood: r.ood,
+                    y: r.y.0,
+                });
+            }
+            return;
+        }
         let t_us = sim.step_index_us();
         // SET_MODE is the DO_SET_MODE it means: one handler, one ACK.
         let command = f
@@ -416,6 +448,14 @@ impl MavlinkBridge {
             self.next_att_us = t + 20_000;
             self.push(&attitude(o, t));
         }
+        let tx_hz = sim.autopilot().params().nn_platform.tx_hz;
+        if tx_hz > 0
+            && t >= self.next_nn_us
+            && let Some(s) = sim.autopilot().nn_snapshot()
+        {
+            self.next_nn_us = t + 1_000_000 / u64::try_from(tx_hz).unwrap_or(1).max(1);
+            self.push(&nn_snapshot(&s));
+        }
         if t >= self.next_pos_us {
             self.next_pos_us = t + 100_000;
             self.push(&global_position(o, t));
@@ -657,6 +697,22 @@ fn global_position(o: &Outputs, t_us: u64) -> GlobalPositionInt {
         vy: cm(s.vel_ned_mps.y),
         vz: cm(s.vel_ned_mps.z),
         hdg: ((yaw_deg * 100.0) as u16).min(35_999),
+    }
+}
+
+/// The observation vector as `OXI_NN_SNAPSHOT` (its first 59 signals).
+fn nn_snapshot(s: &core_types::nn::NnSnapshot) -> OxiNnSnapshot {
+    let n = usize::from(s.len).min(oxi_mavlink::nn::SNAPSHOT_X);
+    let mut x = [f32::NAN; oxi_mavlink::nn::SNAPSHOT_X];
+    x[..n].copy_from_slice(&s.x[..n]);
+    OxiNnSnapshot {
+        t_us: s.t_us,
+        seq: s.seq,
+        flags: s.flags,
+        x: oxi_mavlink::nn::SnapshotX(x),
+        schema: s.schema,
+        #[allow(clippy::cast_possible_truncation, reason = "at most 59")]
+        len: n as u8,
     }
 }
 

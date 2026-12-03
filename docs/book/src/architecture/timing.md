@@ -14,6 +14,7 @@ or a sensor bus retry can therefore never delay a control step.
 | TIM6 interrupt, the board's `loop_hz` (1 kHz by default) | highest of the steady state (`0x10`) | read the IMU (SPI, or I2C on a board whose IMU is on I2C), take the newest baro sample, RC frame, parameter changes and commands, `Autopilot::step`, feed the flight log, keep the notices, send the DShot frames, publish outputs, feed the watchdog ([Life of a control step](control-step.md)) |
 | USB (OTG_FS) interrupt | `0x60` | USB stack |
 | I/O executor (interrupt `UART4` as software interrupt: the first `swi` of the MCU file's core) | `0x70` | USB device (its bus-reset hook cancels stale USB packets), MAVLink link (every packet write gives up after 100 ms), RC, barometer, VTX tasks, ESC identification session, the OSD (10 frames a second, blocking SPI calls of at most 128 bytes, [Analog OSD](../subsystems/osd.md)) |
+| NN executor (interrupt `UART5`, the second `swi`; only in an NN-capable image, ADR-0054) | `0x80` | the on-board network runner (`nn::runner`): one layer per turn with a yield between, under `NN_DUTY_MAX`, paused while the loop is overloaded ([Connect a neural network](../guides/add-neural-network.md)) |
 | Thread mode | lowest | flight log writer: waits for the flash (a 64 KB erase ~150 ms) hold up nothing else (ADR-0013) |
 
 The control state is owned by the interrupt (`IsrCell`): `main` writes it

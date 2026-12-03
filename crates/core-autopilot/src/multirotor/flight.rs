@@ -249,6 +249,9 @@ impl Autopilot {
         }
         let a = self.vel_ctrl.update(v_sp, vel, dt, self.tilt_sat);
         let a = [a[0] + accel_ff[0], a[1] + accel_ff[1]];
+        // The acceleration residual port, north and east (ADR-0054).
+        #[cfg(feature = "nn")]
+        let a = self.nn.accel_ne().map_or(a, |r| [a[0] + r[0], a[1] + r[1]]);
         let (roll, pitch, sat) = tilt_from_accel(a, yaw, GRAVITY_MPS2, tilt_max);
         self.tilt_sat = sat;
         AttitudeSetpoint {

@@ -41,6 +41,8 @@ extern crate std;
 
 pub mod block;
 pub mod download;
+#[cfg(feature = "nn")]
+pub mod nn_tail;
 pub mod pace;
 pub mod store;
 pub mod wire;
@@ -52,13 +54,28 @@ use wire::{Reader, Wire, Writer};
 pub use wire::{DecodeError, UnknownParams};
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
+#[cfg(not(feature = "nn"))]
 pub const SCHEMA_VERSION: u16 = 31;
+/// 32: the neural-network door (ADR-0054), only in a build with the `nn`
+/// feature: a `STEP` payload may end with `Inputs::nn_result`, an
+/// `OUTPUTS` payload with the ports' status ([`nn_tail`]). Without them
+/// the records are schema 31's, which such a build also reads.
+#[cfg(feature = "nn")]
+pub const SCHEMA_VERSION: u16 = 32;
+
+/// The schema before the neural-network door, read by a build with it.
+#[cfg(feature = "nn")]
+pub const SCHEMA_VERSION_WITHOUT_NN: u16 = 31;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.
 /// It was 300 bytes, which a step with a full event queue of long events
 /// overflowed (that record was dropped); 512 holds the largest.
+#[cfg(not(feature = "nn"))]
 pub const MAX_OUTPUTS_FRAME: usize = 512;
+/// As without the door, and the ports' status (5 x 20 B, ADR-0054).
+#[cfg(feature = "nn")]
+pub const MAX_OUTPUTS_FRAME: usize = 640;
 
 /// The first four bytes of the header record.
 pub const MAGIC: [u8; 4] = *b"OXIL";
@@ -77,7 +94,13 @@ pub const RECOMMENDED_BUF: usize = 4096;
 /// 3072 since ADR-0030 (2048 before): the PX4 rate-loop parameters took the
 /// header to 2052 B; the firmware's frame buffers (on the stack of the log
 /// writer and the stream) grow by 1 KB each.
+#[cfg(not(feature = "nn"))]
 pub const MAX_FIRMWARE_FRAME: usize = 3072;
+/// As without the door, and the `NN_*` parameters in the header
+/// (ADR-0054): 3695 B with the platform group of stage NNb; the firmware's
+/// frame buffers grow with it.
+#[cfg(feature = "nn")]
+pub const MAX_FIRMWARE_FRAME: usize = 4096;
 
 /// Record kinds. The numbers are part of the schema.
 pub mod kind {
@@ -160,7 +183,7 @@ impl LogHeader {
     pub fn decode_reporting(payload: &[u8]) -> Result<(Self, UnknownParams), DecodeError> {
         let mut unknown = UnknownParams::default();
         let mut r = Reader::new(payload);
-        if r.bytes(4)? != MAGIC || u16::get(&mut r)? != SCHEMA_VERSION {
+        if r.bytes(4)? != MAGIC || !reads_schema(u16::get(&mut r)?) {
             return Err(DecodeError::BadHeader);
         }
         let h = Self {
@@ -177,6 +200,21 @@ impl LogHeader {
         r.finish()?;
         Ok((h, unknown))
     }
+}
+
+/// Whether this build reads a log of schema `v`.
+#[cfg(not(feature = "nn"))]
+#[must_use]
+pub const fn reads_schema(v: u16) -> bool {
+    v == SCHEMA_VERSION
+}
+
+/// Whether this build reads a log of schema `v`: its own, and the one
+/// before the door (whose records simply carry no tail).
+#[cfg(feature = "nn")]
+#[must_use]
+pub const fn reads_schema(v: u16) -> bool {
+    v == SCHEMA_VERSION || v == SCHEMA_VERSION_WITHOUT_NN
 }
 
 /// Writes the header record into `out`; returns the number of bytes written.
@@ -247,6 +285,12 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         put_slice(w, input.battery);
         put_slice(w, input.esc_rpm);
         input.gcs_heartbeat.put(w);
+        // Schema 31: the network's result, only when there is one (the
+        // record is otherwise schema 31's).
+        #[cfg(feature = "nn")]
+        if let Some(r) = input.nn_result {
+            r.put(w);
+        }
     })
 }
 
@@ -288,7 +332,11 @@ pub fn decode_note(payload: &[u8]) -> Result<(u8, u32), DecodeError> {
 ///
 /// [`EncodeError::BufferTooSmall`] if the buffer is too small.
 pub fn write_outputs(o: &Outputs, out: &mut [u8]) -> Result<usize, EncodeError> {
-    write_frame(kind::OUTPUTS, out, |w| o.put(w))
+    write_frame(kind::OUTPUTS, out, |w| {
+        o.put(w);
+        #[cfg(feature = "nn")]
+        nn_tail::put(w, o);
+    })
 }
 
 /// Decodes the payload of an `Outputs` record.
@@ -299,6 +347,8 @@ pub fn write_outputs(o: &Outputs, out: &mut [u8]) -> Result<usize, EncodeError> 
 pub fn decode_outputs(payload: &[u8]) -> Result<Outputs, DecodeError> {
     let mut r = Reader::new(payload);
     let o = Outputs::get(&mut r)?;
+    #[cfg(feature = "nn")]
+    let o = nn_tail::get(&mut r, o)?;
     r.finish()?;
     Ok(o)
 }
@@ -529,6 +579,9 @@ mod owned {
         pub esc_rpm: Vec<EscRpmSample>,
         /// A ground-station heartbeat arrived (schema 22).
         pub gcs_heartbeat: bool,
+        /// A neural network's result (schema 32, ADR-0054).
+        #[cfg(feature = "nn")]
+        pub nn_result: Option<core_types::nn::NnResult>,
     }
 
     impl LoggedStep {
@@ -561,6 +614,12 @@ mod owned {
                 battery: get_vec(&mut r)?,
                 esc_rpm: get_vec(&mut r)?,
                 gcs_heartbeat: Wire::get(&mut r)?,
+                #[cfg(feature = "nn")]
+                nn_result: if r.at_end() {
+                    None
+                } else {
+                    Some(Wire::get(&mut r)?)
+                },
             };
             r.finish()?;
             Ok(s)
@@ -586,6 +645,8 @@ mod owned {
                 system_overloaded: self.system_overloaded,
                 esc_rpm: &self.esc_rpm,
                 gcs_heartbeat: self.gcs_heartbeat,
+                #[cfg(feature = "nn")]
+                nn_result: self.nn_result,
             }
         }
     }

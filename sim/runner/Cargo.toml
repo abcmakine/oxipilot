@@ -13,14 +13,17 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-core-types.workspace = true
-core-autopilot.workspace = true
+# The neural-network door (ADR-0054): the SITL carries it as an NN-capable
+# board does (NN_ENABLE 0 by default), so a companion can connect over
+# `--mavlink` (stage NNc).
+core-types = { workspace = true, features = ["nn"] }
+core-autopilot = { workspace = true, features = ["nn"] }
 sim-physics.workspace = true
 sim-sensors.workspace = true
 sim-vehicles.workspace = true
-oxi-log.workspace = true
+oxi-log = { workspace = true, features = ["nn"] }
 oxi-simlink.workspace = true
-oxi-mavlink.workspace = true
+oxi-mavlink = { workspace = true, features = ["nn"] }
 oxi-report.workspace = true
 core-math.workspace = true
 core-vehicle.workspace = true

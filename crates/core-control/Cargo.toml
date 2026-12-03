@@ -12,6 +12,12 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The neural-network door (ADR-0054): the rate set-point residual port's
+# term, added to the body-rate target. Off, the rate loop's code is
+# unchanged (section 6).
+nn = []
+
 [dependencies]
 oxi-params.workspace = true
 core-types.workspace = true

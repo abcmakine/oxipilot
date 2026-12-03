@@ -65,6 +65,8 @@ verified = false
 # One Cortex-M4F core. `swi`: interrupts free to pend an I/O executor. UART4's
 # vector is free because the UART driver (platform-embassy uart.rs) takes no
 # UART interrupt (polled transmit, DMA receive), so UART4 also works as a port.
+# UART5's vector is free for the same reason: it pends the neural-network
+# executor (ADR-0054 section 8), and UART5 also stays usable as a port.
 # `peripherals` is left out: the only core reaches every peripheral.
 
 [[core]]
@@ -72,13 +74,23 @@ id = "m4"
 target = "thumbv7em-none-eabihf"
 image = 0
 control = true
-swi = ["UART4"]
+swi = ["UART4", "UART5"]
 
 # A board without [placement]: everything on the one core, the flight-log
-# writer in thread mode, every other task on the I/O executor.
+# writer in thread mode, the neural-network task on its own executor (in an
+# NN-capable image only), every other task on the I/O executor.
 [placement_default]
 control = "m4"
-m4 = { io = "*", thread = ["log_writer"] }
+m4 = { io = "*", nn = ["nn"], thread = ["log_writer"] }
+
+# What a neural network may take on this chip (ADR-0054 section 7, stage
+# NNb): multiply-adds per millisecond on the control core (a conservative
+# figure, to be measured on the bench), RAM for a time window, where it
+# runs. A board file may only lower it ([nn] there).
+[nn]
+step_macs_per_ms = 500
+window_bytes = 4096
+backend = "cpu"
 
 # --- Flash (ADR-0034) ---
 #

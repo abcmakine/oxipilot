@@ -2,7 +2,7 @@
 # ADR-0055: Hardware in the loop: the real board, host physics, no motor output
 
 **Status:** Proposed (2026-12-03), by a worker session for the
-coordinator; decision-log row DL-new. Docs only, no code. The owner
+coordinator; decision-log row DL399. Docs only, no code. The owner
 decides the open questions in section 10. The owner (2026-12-03):
 kept as a decision for later, not coded for now; the vehicle profile
 (section 4.5) stays in it as an option. Section 12 compares the plan

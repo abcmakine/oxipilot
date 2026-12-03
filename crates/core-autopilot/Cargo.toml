@@ -23,6 +23,11 @@ plane = ["core-vehicle/plane"]
 rover = []
 sub = []
 vtol = []
+# The neural-network door (ADR-0054): the observation vector, the result
+# contract, the multirotor's ports and the `NN` parameter group. Off (every
+# board image today), the step's machine code is that of a build without
+# the door, byte for byte (section 6); on, `NN_ENABLE` 0 leaves one branch.
+nn = ["core-types/nn", "core-control/nn"]
 
 [dependencies]
 core-types.workspace = true

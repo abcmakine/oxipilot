@@ -131,6 +131,7 @@ of `Autopilot` unless a crate is named.
  4 rc          keep the newest RcInput and its time
  5 inputs      apply_params; upload_mission; handle_commands; rc_switches (fresh frame only)
  6 supervise   RC loss/restore, failsafe hold, attitude/gyro/position loss, home, fence
+ 6b nn ports   (feature `nn`, NN_ENABLE 1) Inputs::nn_result -> each port -> out.nn
  7 control     rate gains, hover thrust, mode branch, landing, idle disarm,
    |           rate PID, touchdown ramp, Mixer::allocate, bench_scale, sanitize
    v
@@ -207,6 +208,20 @@ Manual, home capture on the ground, loss of position in Return, Mission
 and PositionHold, loss of the vertical estimate in AltHold, and the
 geofence (`supervise_fence`). Every transition goes through `set_mode`,
 which raises `ModeChanged`.
+
+### 6b. Neural-network ports (feature `nn`)
+
+Only in a build with `core-autopilot`'s `nn` feature (no board image
+today: without it this phase, `Inputs::nn_result` and `Outputs::nn` do
+not exist and the step's code is unchanged), and at run time only with
+`NN_ENABLE` 1. Each port (`multirotor/nn/`) takes this step's result if
+it is its own, checks it (model hash, length, age, finite, ood), and
+computes its term (clamp, slew, blend, decay, latch); its status goes in
+`out.nn`. Phase 7 then adds each acting term at one line of the loop it
+acts on, before the allocator. After phase 7 the step keeps the torque
+and control mode the observation vector needs;
+`Autopilot::nn_snapshot()` builds the vector on demand. See
+[Connect a neural network](../guides/add-neural-network.md).
 
 ### 7. Control and allocation
 

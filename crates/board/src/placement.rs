@@ -49,11 +49,18 @@ pub const PERIPHERAL_CLASSES: &[&str] = &[
 ];
 
 /// The executor kinds of a core: `io` is an interrupt executor pended by
-/// one of the core's `swi` interrupts; `thread` is thread mode.
-pub const EXECUTOR_KINDS: &[&str] = &["io", "thread"];
+/// the core's first `swi` interrupt; `nn` a second interrupt executor, at a
+/// lower priority, pended by its next `swi` (the neural-network task,
+/// ADR-0054 section 8); `thread` is thread mode.
+pub const EXECUTOR_KINDS: &[&str] = &["io", "nn", "thread"];
+
+/// The capabilities a manifest entry may require (`when`): an entry whose
+/// capability the image lacks is not in that image (no task, no topic, no
+/// reference to it), so the image is the one built without it.
+pub const CAPABILITIES: &[&str] = &[crate::nn::CAPABILITY];
 
 /// The firmware's task manifest (`crates/firmware/tasks.toml`).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TaskManifest {
     /// The tasks, in start order (an array: TOML tables have no order).
@@ -82,7 +89,7 @@ pub const CONTROL_CORE_ENDS: &[&str] = &["control", "boot"];
 
 /// One `[[shared]]` of the manifest: statics outside the bus with the same
 /// ends and the same declaration.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SharedDef {
     /// `<file module>::<NAME>`, with `platform_embassy::` in front for the
@@ -133,7 +140,7 @@ impl SharedDef {
 }
 
 /// One `[[task]]` of the manifest.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TaskDef {
     /// The name a placement uses.
@@ -161,10 +168,13 @@ pub struct TaskDef {
     /// it must be placed with that task (same core and executor).
     #[serde(default)]
     pub started_by: Option<String>,
+    /// The capability the image needs to carry it ([`CAPABILITIES`]).
+    #[serde(default)]
+    pub when: Option<String>,
 }
 
 /// One `[topic.<name>]` of the manifest.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct TopicDef {
     /// The message type (Rust path).
@@ -185,10 +195,13 @@ pub struct TopicDef {
     /// compiled, and the generated code asserts it against the type.
     #[serde(default)]
     pub words: Option<u32>,
+    /// The capability the image needs to carry it ([`CAPABILITIES`]).
+    #[serde(default)]
+    pub when: Option<String>,
 }
 
 /// The manifest's `[control]` section.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct ControlDef {
     /// Topics the control interrupt publishes.
@@ -225,6 +238,10 @@ pub struct CoreTasks {
     /// Tasks on the core's interrupt executor.
     #[serde(default)]
     pub io: Option<TaskList>,
+    /// Tasks on the core's neural-network executor (a second interrupt
+    /// executor at a lower priority).
+    #[serde(default)]
+    pub nn: Option<TaskList>,
     /// Tasks in thread mode.
     #[serde(default)]
     pub thread: Option<TaskList>,
@@ -435,6 +452,9 @@ pub struct CorePlan {
     pub swi: Vec<String>,
     /// The interrupt executor.
     pub io: Slot,
+    /// The neural-network executor (its `swi` is the one after the I/O
+    /// executor's).
+    pub nn: Slot,
     /// Thread mode.
     pub thread: Slot,
 }
@@ -465,6 +485,32 @@ impl TaskManifest {
 
     fn get(&self, name: &str) -> Option<&TaskDef> {
         self.task.iter().find(|t| t.name == name)
+    }
+
+    /// The manifest of an image with `caps`: every task and topic whose
+    /// `when` is not among them is dropped, with every reference to it
+    /// (a task's publishes and reads, the control interrupt's, a shared
+    /// static's ends).
+    #[must_use]
+    pub fn for_capabilities(&self, caps: &[&str]) -> TaskManifest {
+        let keep = |w: &Option<String>| w.as_deref().is_none_or(|c| caps.contains(&c));
+        let mut m = self.clone();
+        m.topic.retain(|_, t| keep(&t.when));
+        m.task.retain(|t| keep(&t.when));
+        let topics: BTreeSet<String> = m.topic.keys().cloned().collect();
+        let tasks: BTreeSet<String> = m.task.iter().map(|t| t.name.clone()).collect();
+        for t in &mut m.task {
+            t.publishes.retain(|x| topics.contains(x));
+            t.reads.retain(|x| topics.contains(x));
+        }
+        m.control.publishes.retain(|x| topics.contains(x));
+        m.control.reads.retain(|x| topics.contains(x));
+        let end = |e: &String| CONTROL_CORE_ENDS.contains(&e.as_str()) || tasks.contains(e);
+        for s in &mut m.shared {
+            s.writes.retain(end);
+            s.reads.retain(end);
+        }
+        m
     }
 
     /// On the control core whatever the placement: the control interrupt,
@@ -839,6 +885,14 @@ fn check_manifest(m: &TaskManifest, r: &mut Report) -> bool {
                 "tasks.toml: \"control\" is the control interrupt ([control]), not a task".into(),
             );
         }
+        if let Some(w) = &t.when
+            && !CAPABILITIES.contains(&w.as_str())
+        {
+            r.placement(format!(
+                "tasks.toml: task \"{n}\": when = \"{w}\" is not a capability (known: {})",
+                CAPABILITIES.join(", ")
+            ));
+        }
         if !EXECUTOR_KINDS.contains(&t.executor.as_str()) {
             r.placement(format!(
                 "tasks.toml: task \"{n}\": executor = \"{}\" is unknown (known: {})",
@@ -891,6 +945,14 @@ fn check_manifest(m: &TaskManifest, r: &mut Report) -> bool {
         }
     }
     for (name, def) in &m.topic {
+        if let Some(w) = &def.when
+            && !CAPABILITIES.contains(&w.as_str())
+        {
+            r.placement(format!(
+                "tasks.toml: [topic.{name}]: when = \"{w}\" is not a capability (known: {})",
+                CAPABILITIES.join(", ")
+            ));
+        }
         if def.words.is_some() && !def.plain {
             r.placement(format!(
                 "tasks.toml: [topic.{name}]: words is the word image of a plain type; set plain = true or drop it"
@@ -922,6 +984,9 @@ pub fn lint(
     if !check_manifest(manifest, r) {
         return None;
     }
+    let full = manifest;
+    let image_manifest = manifest.for_capabilities(&crate::nn::capabilities(board, mcu));
+    let manifest = &image_manifest;
     let before = r.diagnostics.len();
     if mcu.core.is_empty() {
         r.placement(format!(
@@ -988,7 +1053,11 @@ pub fn lint(
             ));
             continue;
         }
-        for (kind, list) in [("io", &tasks.io), ("thread", &tasks.thread)] {
+        for (kind, list) in [
+            ("io", &tasks.io),
+            ("nn", &tasks.nn),
+            ("thread", &tasks.thread),
+        ] {
             match list {
                 None => {}
                 Some(TaskList::Rest(s)) if s == "*" => rest.push((core, kind)),
@@ -1001,6 +1070,9 @@ pub fn lint(
                             r.placement(format!(
                                 "{origin}.{core}.{kind}: \"control\" is not a task; the control core is {origin}.control"
                             ));
+                        } else if manifest.get(n).is_none() && full.get(n).is_some() {
+                            // A task of a capability this image lacks:
+                            // placed nowhere, as if not named.
                         } else if manifest.get(n).is_none() {
                             r.placement(format!(
                                 "{origin}.{core}.{kind}: unknown task \"{n}\" (not in crates/firmware/tasks.toml)"
@@ -1240,6 +1312,7 @@ pub fn lint(
             image: c.image,
             swi: c.swi.clone(),
             io: Slot::default(),
+            nn: Slot::default(),
             thread: Slot::default(),
         };
         for t in &manifest.task {
@@ -1247,10 +1320,10 @@ pub fn lint(
             if core != c.id {
                 continue;
             }
-            let slot = if kind == "io" {
-                &mut plan.io
-            } else {
-                &mut plan.thread
+            let slot = match kind {
+                "io" => &mut plan.io,
+                "nn" => &mut plan.nn,
+                _ => &mut plan.thread,
             };
             if let Some(s) = &t.started_by {
                 slot.started.push((t.name.clone(), s.clone()));
@@ -1260,7 +1333,13 @@ pub fn lint(
                 slot.spawns.push(t.name.clone());
             }
         }
-        let executors = usize::from(!plan.io.is_empty());
+        // The I/O executor takes the first `swi`, the NN executor the
+        // second (an NN executor needs the I/O one before it).
+        let executors = if plan.nn.is_empty() {
+            usize::from(!plan.io.is_empty())
+        } else {
+            2
+        };
         if executors > c.swi.len() {
             r.placement(format!(
                 "{origin}: core {} has {executors} interrupt executor(s) but {} software interrupt(s) (swi) in the MCU file",
