@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW4: the plant's trimmed glide is stable. The 1 kg trainer is
+# thrown at 11 m/s from 40 m (a hill), armed in Manual with the throttle
+# closed and the surfaces neutral, and nobody touches the sticks. The
+# plant's trim (Cm0 against the static stability) holds it at about 3°
+# angle of attack: a short phugoid, then a steady glide at about 11 m/s
+# and a sink near 1.2 m/s (L/D about 9), wings level, all the way down.
+# It lands far from the hill at a glider's sink, not a dive.
+
+[scenario]
+name = "plane_glide_neutral_manual"
+description = "Plane, Manual, motor off, surfaces neutral: a stable glide from 40 m to the ground"
+vehicle = "plane"
+duration_s = 50.0
+seed = 402
+initial_alt_m = 40.0
+
+# A glide goes farther than the SITL's 300 m fence: a field's fence.
+[scenario.geofence]
+radius_m = 1000.0
+ceiling_m = 120.0
+action = "return"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Manual"
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[assert]]
+check = "mode"
+equals = "Manual"
+from_s = 5.4
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0
+
+# Settled: the airspeed and the angle of attack stay in a narrow band.
+[[assert]]
+check = "min_airspeed_mps"
+min = 10.0
+from_s = 15.0
+to_s = 35.0
+
+[[assert]]
+check = "max_airspeed_mps"
+max = 12.5
+from_s = 15.0
+to_s = 35.0
+
+[[assert]]
+check = "max_alpha_deg"
+max = 6.0
+from_s = 6.3
+
+[[assert]]
+check = "max_pitch_deg"
+max = 0.0
+from_s = 15.0
+to_s = 35.0
+
+[[assert]]
+check = "min_pitch_deg"
+min = -10.0
+from_s = 15.0
+to_s = 35.0
+
+[[assert]]
+check = "max_roll_deg"
+max = 1.0
+from_s = 6.0
+
+[[assert]]
+check = "min_roll_deg"
+min = -1.0
+from_s = 6.0
+
+# A glide down, not a fall: a long way out, a slow sink at the ground.
+[[assert]]
+check = "touchdown_time_s"
+min = 30.0
+max = 48.0
+from_s = 6.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+min = 300.0
+from_s = 6.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 2.0
+from_s = 6.0
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

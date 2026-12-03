@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW4: the second layout of the plant's table, the 0.8 kg flying
+# wing (two elevons, no rudder), on the same plant code: the core's
+# `FW_AIRFRAME` 1 mixer drives the elevons. Held at 1.8 m, armed, 70 %
+# throttle, thrown at 11 m/s at 6 s: it climbs out wings level. The motor
+# goes off at 20 s and it glides; a 20 % right roll stick for 1 s at 30 s
+# banks it right, both elevons moving opposite ways. Weak yaw stability
+# (no fin): the bank stays after the stick centres, as on a real wing in
+# Manual.
+
+[scenario]
+name = "plane_flying_wing_launch_glide_manual"
+description = "Flying wing, Manual: hand launch climbs out, glides with the motor off, a right roll stick banks right"
+vehicle = "flying_wing"
+duration_s = 34.0
+seed = 406
+initial_alt_m = 1.8
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Manual"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1700, 1500]
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[events]]
+t_s = 20.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 30.0
+kind = "rc"
+sticks = [1600, 1500, 1000, 1500]
+
+[[events]]
+t_s = 31.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[assert]]
+check = "mode"
+equals = "Manual"
+from_s = 5.4
+
+# The climb-out: never back on the ground, well up by the time the motor
+# stops, below the 12° stall, wings level.
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+
+[[assert]]
+check = "min_alt_m"
+min = 1.0
+from_s = 6.0
+
+[[assert]]
+check = "max_alt_m"
+min = 25.0
+from_s = 6.0
+to_s = 20.0
+
+[[assert]]
+check = "max_alpha_deg"
+max = 11.0
+from_s = 6.3
+
+[[assert]]
+check = "min_airspeed_mps"
+min = 7.0
+from_s = 6.3
+
+[[assert]]
+check = "max_roll_deg"
+max = 0.5
+to_s = 30.0
+
+[[assert]]
+check = "min_roll_deg"
+min = -0.5
+to_s = 30.0
+
+# The glide with the motor off (after its phugoid settles).
+[[assert]]
+check = "max_pitch_deg"
+max = 15.0
+from_s = 25.0
+to_s = 30.0
+
+[[assert]]
+check = "min_airspeed_mps"
+min = 8.0
+from_s = 25.0
+to_s = 30.0
+
+# Right stick: right wing down, never left.
+[[assert]]
+check = "max_roll_deg"
+min = 15.0
+from_s = 30.0
+to_s = 31.5
+
+[[assert]]
+check = "min_roll_deg"
+min = -0.5
+from_s = 30.0
+to_s = 31.5
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

@@ -70,6 +70,12 @@
 //! kind = "gcs_link_down"        # the 1 Hz ground-station heartbeat stops
 //!                               # (gcs_link_up starts it)
 //!
+//! [[events]]
+//! t_s = 6.0
+//! kind = "launch"               # a plane (vehicle = "plane" or
+//! speed_mps = 11.0              # "flying_wing") is held still at its
+//!                               # initial height until it is thrown
+//!
 //! [[assert]]
 //! check = "events"
 //! event = "SensorRejected"
@@ -365,6 +371,28 @@ pub enum Vehicle {
     /// 30 g brushed nano quad (`QuadParams::quad_nano`).
     #[serde(rename = "quad_nano")]
     QuadNano,
+    /// 1 kg conventional trainer (`PlaneParams::trainer_1kg`), held still
+    /// until a `launch` event throws it (ADR-0052 FW4). The quad's plant
+    /// errors (`thrust_scale`, `cg_offset_m`, ...) and `motor_fault` do
+    /// not reach a plane.
+    #[serde(rename = "plane")]
+    Plane,
+    /// 0.8 kg flying wing (`PlaneParams::flying_wing_800g`), held until
+    /// launched.
+    #[serde(rename = "flying_wing")]
+    FlyingWing,
+}
+
+impl Vehicle {
+    /// The plane plant of a plane vehicle, `None` for a quad.
+    #[must_use]
+    pub const fn plane(self) -> Option<sim_vehicles::plane::PlaneParams> {
+        match self {
+            Self::QuadX2kg | Self::QuadNano => None,
+            Self::Plane => Some(sim_vehicles::plane::PlaneParams::trainer_1kg()),
+            Self::FlyingWing => Some(sim_vehicles::plane::PlaneParams::flying_wing_800g()),
+        }
+    }
 }
 
 /// `[[events]]` entry.
@@ -424,6 +452,9 @@ pub struct FaultEvent {
     /// Stick positions, µs, AETR `[roll, pitch, throttle, yaw]` (`rc` only).
     #[serde(default)]
     pub sticks: Option<[u16; 4]>,
+    /// Throw speed along the nose, m/s (`launch` only).
+    #[serde(default)]
+    pub speed_mps: Option<f32>,
 }
 
 /// A ground-station command a scenario can send.
@@ -467,6 +498,8 @@ pub enum EventKind {
     Rc,
     /// The RC transmitter goes silent (the link is lost).
     RcOff,
+    /// A held plane is thrown at `speed_mps` along its nose.
+    Launch,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -622,6 +655,23 @@ pub enum Check {
     /// Largest roll/pitch torque the motors applied, N·m (the plant's
     /// wrench, about body x and y). Fields: `min`/`max`, window.
     MaxTiltTorqueNm,
+    /// Largest true pitch, degrees, nose up positive. Fields: `min`/`max`,
+    /// window.
+    MaxPitchDeg,
+    /// Smallest true pitch, degrees. Fields: `min`/`max`, window.
+    MinPitchDeg,
+    /// Largest true roll, degrees, right wing down positive. Fields:
+    /// `min`/`max`, window.
+    MaxRollDeg,
+    /// Smallest true roll, degrees. Fields: `min`/`max`, window.
+    MinRollDeg,
+    /// Largest angle of attack, degrees (a plane only; none for a quad).
+    /// Fields: `min`/`max`, window.
+    MaxAlphaDeg,
+    /// Largest airspeed, m/s (a plane only). Fields: `min`/`max`, window.
+    MaxAirspeedMps,
+    /// Smallest airspeed, m/s (a plane only). Fields: `min`/`max`, window.
+    MinAirspeedMps,
 }
 
 impl Check {
@@ -647,6 +697,13 @@ impl Check {
             Self::MaxTiltSpDeg => "max_tilt_sp_deg",
             Self::MaxLateralThrust => "max_lateral_thrust",
             Self::MaxTiltTorqueNm => "max_tilt_torque_nm",
+            Self::MaxPitchDeg => "max_pitch_deg",
+            Self::MinPitchDeg => "min_pitch_deg",
+            Self::MaxRollDeg => "max_roll_deg",
+            Self::MinRollDeg => "min_roll_deg",
+            Self::MaxAlphaDeg => "max_alpha_deg",
+            Self::MaxAirspeedMps => "max_airspeed_mps",
+            Self::MinAirspeedMps => "min_airspeed_mps",
         }
     }
 
@@ -1001,6 +1058,13 @@ impl FaultEvent {
                 "flight_mode goes with command = \"set_mode\" (and it requires one)".into(),
             );
         }
+        let launch = self.kind == EventKind::Launch;
+        if self.speed_mps.is_some() != launch {
+            return Err("speed_mps goes with kind = \"launch\" (and it requires one)".into());
+        }
+        if launch && !self.speed_mps.is_some_and(|v| finite_in(v, 0.0, 50.0)) {
+            return Err("launch: speed_mps within 0..50".into());
+        }
         let rc = self.kind == EventKind::Rc;
         if self.sticks.is_some() != rc {
             return Err("sticks go with kind = \"rc\" (and it requires them)".into());
@@ -1074,7 +1138,8 @@ impl FaultEvent {
                 | EventKind::GcsLinkDown
                 | EventKind::MotorFault
                 | EventKind::Rc
-                | EventKind::RcOff,
+                | EventKind::RcOff
+                | EventKind::Launch,
                 ..,
             ) => Ok(()),
         }
@@ -1113,6 +1178,10 @@ impl FaultEvent {
             }
             (EventKind::RcOff, _) => {
                 sim.set_rc(None);
+                return;
+            }
+            (EventKind::Launch, _) => {
+                sim.launch(self.speed_mps.unwrap_or(0.0));
                 return;
             }
             (EventKind::GcsLinkUp, _) => {
@@ -1180,7 +1249,8 @@ impl FaultEvent {
                 | EventKind::GcsLinkDown
                 | EventKind::MotorFault
                 | EventKind::Rc
-                | EventKind::RcOff,
+                | EventKind::RcOff
+                | EventKind::Launch,
                 _,
             ) => {}
         }
@@ -1520,6 +1590,34 @@ impl Acc {
                 let tq = rec.wrench.torque_body_nm;
                 self.max = fmax(self.max, tq.x.hypot(tq.y));
             }
+            Check::MaxPitchDeg | Check::MinPitchDeg | Check::MaxRollDeg | Check::MinRollDeg => {
+                let (roll, pitch) = crate::plane::roll_pitch_deg(rec.truth.att);
+                let v = if matches!(a.check, Check::MaxPitchDeg | Check::MinPitchDeg) {
+                    pitch
+                } else {
+                    roll
+                };
+                if matches!(a.check, Check::MaxPitchDeg | Check::MaxRollDeg) {
+                    self.max = fmax(self.max, v);
+                } else {
+                    self.min = fmin(self.min, v);
+                }
+            }
+            Check::MaxAlphaDeg => {
+                if let Some(air) = rec.air {
+                    self.max = fmax(self.max, air.alpha_rad.to_degrees());
+                }
+            }
+            Check::MaxAirspeedMps => {
+                if let Some(air) = rec.air {
+                    self.max = fmax(self.max, air.airspeed_mps);
+                }
+            }
+            Check::MinAirspeedMps => {
+                if let Some(air) = rec.air {
+                    self.min = fmin(self.min, air.airspeed_mps);
+                }
+            }
         }
     }
 
@@ -1577,9 +1675,15 @@ impl Acc {
             | Check::MaxHeadingErrorDeg
             | Check::MaxTiltSpDeg
             | Check::MaxLateralThrust
-            | Check::MaxTiltTorqueNm => num(self.max),
+            | Check::MaxTiltTorqueNm
+            | Check::MaxPitchDeg
+            | Check::MaxRollDeg
+            | Check::MaxAlphaDeg
+            | Check::MaxAirspeedMps => num(self.max),
             Check::TouchdownHomeDistM => num(self.touchdown_home),
-            Check::MinAltM => num(self.min),
+            Check::MinAltM | Check::MinPitchDeg | Check::MinRollDeg | Check::MinAirspeedMps => {
+                num(self.min)
+            }
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),
             Check::TouchdownSpeedMps => num(self.touchdown.map(|(_, v)| v)),
             Check::NoTouchdown => match self.touchdown {
@@ -1759,7 +1863,10 @@ impl Header {
             },
             quad: {
                 let mut q = match self.vehicle {
-                    Vehicle::QuadX2kg => sim_vehicles::QuadParams::quad_x_2kg(),
+                    // A plane flies its own plant; the quad stays idle.
+                    Vehicle::QuadX2kg | Vehicle::Plane | Vehicle::FlyingWing => {
+                        sim_vehicles::QuadParams::quad_x_2kg()
+                    }
                     Vehicle::QuadNano => sim_vehicles::QuadParams::quad_nano(),
                 };
                 if let Some(p) = self.plant {
@@ -1809,6 +1916,8 @@ impl Header {
                     .and_then(|p| p.accel_vib_noise_mps2)
                     .unwrap_or(0.0),
             },
+            plane: self.vehicle.plane(),
+            held: self.vehicle.plane().is_some(),
             battery: self.battery.map(|b| sim_vehicles::battery::BatteryParams {
                 cells: b.cells,
                 charge: b.charge,

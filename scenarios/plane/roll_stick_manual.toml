@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW4: a roll demand in Manual rolls the plant the right way,
+# through the whole chain (stick, the core's airframe mixer, the two
+# aileron servos moving opposite ways, the plant's table and its moment).
+# The 1 kg trainer glides from 80 m, motor off; a 20 % right stick for
+# 1 s at 11 s banks it right (right wing down, roll positive), a 20 % left
+# stick for 1 s at 14 s takes it through level into a left bank. Roll
+# damping stops the roll when the stick centres; the bank then stays (no
+# controller in Manual).
+
+[scenario]
+name = "plane_roll_stick_manual"
+description = "Plane, Manual glide: a right roll demand banks right, a left one banks left"
+vehicle = "plane"
+duration_s = 18.0
+seed = 404
+initial_alt_m = 80.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Manual"
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1600, 1500, 1000, 1500]
+
+[[events]]
+t_s = 12.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 14.0
+kind = "rc"
+sticks = [1400, 1500, 1000, 1500]
+
+[[events]]
+t_s = 15.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+# Wings level before.
+[[assert]]
+check = "max_roll_deg"
+max = 0.5
+to_s = 11.0
+
+[[assert]]
+check = "min_roll_deg"
+min = -0.5
+to_s = 11.0
+
+# Right stick: right wing down, never left.
+[[assert]]
+check = "max_roll_deg"
+min = 15.0
+from_s = 11.0
+to_s = 12.5
+
+[[assert]]
+check = "min_roll_deg"
+min = -0.5
+from_s = 11.0
+to_s = 12.5
+
+# Left stick: through level into a left bank.
+[[assert]]
+check = "min_roll_deg"
+max = -5.0
+from_s = 14.0
+to_s = 15.5
+
+[[assert]]
+check = "no_touchdown"
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

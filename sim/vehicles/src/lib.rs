@@ -11,6 +11,7 @@
 use sim_physics::{BodyParams, BodyState, Environment, V3, Wrench};
 
 pub mod battery;
+pub mod plane;
 
 /// Multirotor frame geometries, `(forward, right, yaw sign)` per motor on a
 /// unit arm; the codes are the core's `Frame` / `FRAME_TYPE` values. The

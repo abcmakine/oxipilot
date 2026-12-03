@@ -17,7 +17,9 @@ workspace = true
 # board does (NN_ENABLE 0 by default), so a companion can connect over
 # `--mavlink` (stage NNc).
 core-types = { workspace = true, features = ["nn"] }
-core-autopilot = { workspace = true, features = ["nn"] }
+# The plane class (ADR-0052 FW4): `--vehicle plane` and the plane
+# scenarios boot the core as a plane board does.
+core-autopilot = { workspace = true, features = ["nn", "plane"] }
 sim-physics.workspace = true
 sim-sensors.workspace = true
 sim-vehicles.workspace = true
