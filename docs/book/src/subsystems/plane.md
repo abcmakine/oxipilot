@@ -6,6 +6,9 @@ the plane in the core, flying Manual on the host. Stabilize, the plane's
 failsafe circle, its simulation plant and the first board (the SpeedyBee
 F4 Wing) are later stages; nothing of the plane has run on a board yet.
 
+The classes after it (rover and boats, sub, VTOL) and where their files
+will go are on [Vehicle classes](vehicle-classes.md).
+
 ## Built only where it is asked for
 
 The plane is a cargo feature: `plane` on `core-vehicle` and

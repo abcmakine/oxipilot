@@ -4,7 +4,13 @@
 //!
 //! Read on the Cube Orange on 2026-11-27 (about 640 mG indoors, steady;
 //! the heading against a compass and its sign when turning not checked
-//! yet); written from the datasheet.
+//! yet); written from the datasheet. On 2026-12-01 (CO16) the strength
+//! read 353 to 1147 mG depending on how the board lay, steady at each
+//! attitude: the driver keeps the magnitude of whatever field reaches the
+//! chip (its axis change is a signed permutation, the scale and the byte
+//! order are tested on raw words below), so the change is a field fixed to
+//! the board at the chip, about 0.67 G against the Earth's 0.45..0.48 G (a
+//! hard iron offset, removed only by calibration, `MAG_OFF_*`).
 //! A first start on the Cube Orange (2026-11-27, using slave 4 and
 //! `LP_CONFIG` 0) never saw slave 4 finish ("idle"); this sequence
 //! follows the one PX4 runs on the same chip instead (see below).
@@ -152,6 +158,7 @@ pub struct Driver<B> {
     in_bank3: bool,
     regs: [u8; 3],
     after_write: [u8; 2],
+    overflows: u32,
 }
 
 impl<B: SpiDevice> Driver<B> {
@@ -164,6 +171,7 @@ impl<B: SpiDevice> Driver<B> {
             in_bank3: false,
             regs: [0; 3],
             after_write: [0; 2],
+            overflows: 0,
         }
     }
 
@@ -188,6 +196,15 @@ impl<B: SpiDevice> Driver<B> {
     #[must_use]
     pub fn regs(&self) -> [u8; 3] {
         self.regs
+    }
+
+    /// Copies dropped because the AK09916 flagged a magnetic overflow
+    /// (`ST2` `HOFL`: the field beyond its ±4912 µT range), since power-up.
+    /// They are not read errors, so they were invisible; a compass that
+    /// overflows is next to a magnet or a large current.
+    #[must_use]
+    pub fn overflows(&self) -> u32 {
+        self.overflows
     }
 
     /// `REG_BANK_SEL` and `USER_CTRL` read right after the last write of
@@ -396,7 +413,11 @@ impl<B: SpiDevice> Driver<B> {
         }
         let mut b = [0u8; SAMPLE_LEN as usize];
         self.read_regs(EXT_SLV_SENS_DATA_00, &mut b)?;
-        if b[0] & DRDY == 0 || b[8] & HOFL != 0 {
+        if b[8] & HOFL != 0 {
+            self.overflows = self.overflows.saturating_add(1);
+            return Err(DriverError::DataNotReady);
+        }
+        if b[0] & DRDY == 0 {
             return Err(DriverError::DataNotReady);
         }
         Ok(MagSample {
@@ -597,6 +618,109 @@ mod tests {
         assert!((s.field_gauss - Vec3::new(0.3, 0.15, -0.45)).max_abs() < 1e-6);
         assert_eq!(s.id, SensorId(1));
         assert_eq!(s.t, Timestamp::from_micros(7));
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    /// The copy of a field `v` (gauss, in the AK09916's own axes) as the
+    /// chip gives it: `ST1` with `DRDY`, x, y and z in little-endian
+    /// counts, `TMPS`, `ST2`.
+    fn raw_words(v: Vec3) -> std::string::String {
+        #[allow(clippy::cast_possible_truncation, reason = "test counts")]
+        let c = |g: f32| (libm_round(g / GAUSS_PER_LSB) as i16).to_le_bytes();
+        let (x, y, z) = (c(v.x), c(v.y), c(v.z));
+        format!(
+            "> R 0x17 -> 0x00
+> R 0x3B -> 0x01 {:#04X} {:#04X} {:#04X} {:#04X} {:#04X} {:#04X} 0x00 0x00
+",
+            x[0], x[1], y[0], y[1], z[0], z[1]
+        )
+    }
+
+    fn libm_round(x: f32) -> f32 {
+        if x >= 0.0 {
+            (x + 0.5).trunc()
+        } else {
+            (x - 0.5).trunc()
+        }
+    }
+
+    /// A vector turned by yaw `y` then pitch `p` (rad): the Earth's field
+    /// as a board laid in another attitude sees it.
+    fn turned(v: Vec3, y: f32, p: f32) -> Vec3 {
+        let (sy, cy) = (y.sin(), y.cos());
+        let (sp, cp) = (p.sin(), p.cos());
+        let a = Vec3::new(cy * v.x - sy * v.y, sy * v.x + cy * v.y, v.z);
+        Vec3::new(cp * a.x + sp * a.z, a.y, -sp * a.x + cp * a.z)
+    }
+
+    /// Strengths, G, the driver reports for a field seen in 48 attitudes,
+    /// with a field `offset` fixed to the chip added.
+    fn strengths(offset: Vec3) -> std::vec::Vec<f32> {
+        let earth = Vec3::new(0.20, 0.03, 0.43); // 0.476 G, inclined 65 deg
+        let mut words = boot();
+        let mut fields = std::vec::Vec::new();
+        for i in 0..8u8 {
+            for j in 0..6u8 {
+                let v = turned(earth, f32::from(i) * 0.785, f32::from(j) * 1.05 - 2.6) + offset;
+                words.push_str(&raw_words(v));
+                fields.push(v);
+            }
+        }
+        let mut d = driver(&words);
+        d.init().unwrap();
+        let out = fields
+            .iter()
+            .map(|_| {
+                let f = d.read(Timestamp::ZERO).unwrap().field_gauss;
+                (f.x * f.x + f.y * f.y + f.z * f.z).sqrt()
+            })
+            .collect();
+        assert_eq!(d.release().finish(), Ok(()));
+        out
+    }
+
+    #[test]
+    fn raw_words_of_one_field_in_every_attitude_give_one_strength() {
+        // Negative counts (sign extension), the byte order and the scale:
+        // the strength stays within the counts' rounding whatever the
+        // attitude, so the driver cannot make it change.
+        let s = strengths(Vec3::ZERO);
+        let (lo, hi) = s
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert!(hi - lo < 0.003, "{lo}..{hi} G");
+        assert!((lo - 0.476).abs() < 0.003, "{lo} G");
+    }
+
+    #[test]
+    fn a_field_fixed_to_the_chip_makes_the_strength_follow_the_attitude() {
+        // The bench (CO16): 353 to 1147 mG as the board lay, steady at each
+        // attitude. A 0.67 G field fixed to the chip plus the Earth's 0.48
+        // spans that range; nothing in the driver does.
+        let s = strengths(Vec3::new(0.45, -0.40, 0.28));
+        let (lo, hi) = s
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert!(lo < 0.40 && hi > 1.05, "{lo}..{hi} G");
+    }
+
+    #[test]
+    fn an_overflow_is_dropped_and_counted() {
+        let t = format!(
+            "{}> R 0x17 -> 0x00
+> R 0x3B -> 0x01 0 0 0 0 0 0 0 0x08
+             > R 0x17 -> 0x00
+> R 0x3B -> 0x00 0 0 0 0 0 0 0 0
+",
+            boot()
+        );
+        let mut d = driver(&t);
+        d.init().unwrap();
+        assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+        assert_eq!(d.overflows(), 1);
+        // No new data is not an overflow.
+        assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+        assert_eq!(d.overflows(), 1);
         assert_eq!(d.release().finish(), Ok(()));
     }
 

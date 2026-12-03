@@ -255,7 +255,7 @@ IMU at 10 Hz, outputs at 1 Hz, events; not replayable) showed:
 - the yaw rate read -1.6 deg/s at rest (the raw gyro read +0.46): a gyro
   bias learned wrong, which nothing observes without a compass.
 
-The causes and what changed (`rest.rs`; DL-new-rest), after PX4 EKF2:
+The causes and what changed (`rest.rs`; DL393), after PX4 EKF2:
 
 - **A hard turn is read as bias.** A MEMS gyro reads within about a
   percent of the true rate; a hard turn hides that rotation as a tilt

@@ -92,6 +92,12 @@ mod multirotor;
 pub mod params;
 #[cfg(feature = "plane")]
 pub mod plane;
+#[cfg(feature = "rover")]
+mod rover;
+#[cfg(feature = "sub")]
+mod sub;
+#[cfg(feature = "vtol")]
+mod vtol;
 use multirotor::{blind, ground, liftoff};
 pub use multirotor::{hop, hover};
 mod rc;
