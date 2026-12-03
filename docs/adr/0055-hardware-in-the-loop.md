@@ -209,7 +209,7 @@ frames only on the USB link (the radio's serial link never carries
 them), only from the simulator's system id, and only after the first
 `HIL_SENSOR` with the reset bit (bit 31 of `fields_updated`).
 
-### 4.4 Refuse HIL with real propellers
+### 4.4 Refuse HIL with real propellers (the board profile)
 
 A board cannot see a propeller, so the rule is a refusal on what it can
 see, behind the first two layers above (no signal, no armed ESC):
@@ -226,7 +226,44 @@ see, behind the first two layers above (no signal, no armed ESC):
 - **The procedure.** The book's HIL guide (HL6) begins with: propellers
   off, ESC power off, USB only.
 
-### 4.5 What the board says
+### 4.5 Optional: the vehicle profile (the whole vehicle on the bench)
+
+Section 4.4 describes the **board profile**: the flight controller alone
+on a desk, USB only. PX4's HITL is set up the other way: the flight
+controller stays in the airframe, wired as it flies, and the vehicle is
+on the bench as if live, with the receiver, the radio, the GNSS and the
+power path in place. The owner asked (2026-12-03) for that set-up as an
+option beside the board profile, not instead of it.
+
+**The vehicle profile is a second HIL image**, the firmware feature
+`hil-vehicle` (it implies `hil`; `tools/fw-build.sh <board> --hil
+vehicle`). It differs from the board profile in three ways only:
+
+- **A connected pack is allowed.** The refusal of section 4.4 above
+  2.5 V is dropped. The real power monitor feeds the core, so the
+  battery input is the real pack, and the host sends no
+  `BATTERY_STATUS` (open question 3 is then answered by the hardware).
+- **ESC telemetry is read, not refused.** Where the board file names an
+  ESC telemetry port, its bytes are decoded as in flight (voltage,
+  current, temperature), still without any output driver.
+- **The real peripherals stay live.** The receiver, the telemetry
+  radio, the OSD, the GNSS receiver and the buzzer run as in flight.
+  The GNSS still does not feed the estimator (the host's `HIL_GPS`
+  does), but its parser and UART are exercised and logged.
+
+**What does not change:** the motor rule of section 4.2 holds in full.
+The vehicle profile has no output driver either, the binary check of
+4.2 covers it, and an ESC with power sees no signal and does not arm.
+PX4 does the same (its HITL disables the real outputs). The book's
+procedure still begins with propellers off.
+
+**Later, and only by the owner's decision:** a third variant in which
+the motors follow the simulated outputs with propellers off (a sound and
+current check of the whole chain). It would bring the output driver
+back into a HIL image and so break the rule of 4.2; it is not part of
+this ADR and needs its own decision row before any code.
+
+### 4.6 What the board says
 
 - **The boot line** (the first status text after boot, and the boot
   bench line): `HIL: motors off, sensors from USB` (34 bytes, under the
@@ -378,6 +415,7 @@ that runs on a board is seen on the board before it merges (DL303).
 | HL5: the first closed loop | Simulation: `sim-runner --hil PORT --gcs ADDR` | Bench (coordinator, Cube, USB only, no ESC power): arm, take-off to 2 m from the ground station, hover 30 s, land, disarm; dry steps counted; the board's log replays on the host bit for bit | `quick`, `scenarios` |
 | HL6: scenarios and the NN door on the board | Simulation (`--hil --scenario`); Docs: book `architecture/validation.md` row, a new guide `guides/hil.md` (the procedure of section 4.4) | a set of scenarios passes on the Cube; the NN hover port seen active in the air on the board (ADR-0054) | `quick`, `scenarios`; `docs` |
 | HL7 (optional): other boards | Firmware and Boards | the GEPRC F405 (USB full speed, smaller RAM) runs HL5; the budget measured | `firmware` |
+| HL8 (optional): the vehicle profile | Firmware (`hil-vehicle` feature, the power and ESC-telemetry paths kept live), `tools/fw-build.sh --hil vehicle`; Docs: the vehicle section of `guides/hil.md` | the binary check of 4.2 passes for the vehicle image too. Bench (coordinator, the owner's yes, propellers off): the Cube in an airframe with a pack and powered ESCs flies HL5's profile; the real pack and the ESC telemetry are logged; no ESC arms | `firmware`; `docs` |
 
 ## 8. Gates: non-HIL images stay byte-identical
 
@@ -425,7 +463,10 @@ that runs on a board is seen on the board before it merges (DL303).
    code is exercised too.
 7. **The ground station's way in.** Forwarding through `sim-runner`
    (recommended), or a second USB CDC interface on the board.
-8. **The refusal threshold** for a connected pack (2.5 V proposed).
+8. **The refusal threshold** for a connected pack in the board profile (2.5 V proposed).
+9. **The vehicle profile** (section 4.5). Recommended: as an optional
+   second image after HL5, with motors still off. The variant in which
+   the motors follow the simulation is left for a later decision.
 
 ## 11. Alternatives and why they were rejected
 
