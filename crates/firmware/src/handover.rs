@@ -57,7 +57,7 @@ core::arch::global_asm!(
     "subs r3, #1",
     "bne 1b",
     // The CPU-only statics outside `.bss` (the MCU table's `cpu_statics`
-    // region, DL-new: the F405's CCM RAM) to zero, as cortex-m-rt does
+    // region, DL401: the F405's CCM RAM) to zero, as cortex-m-rt does
     // `.bss` right after this returns. Both bounds are word aligned
     // (build.rs); on a chip without such a region they are equal.
     "ldr r1, =__soxi_cpu_bss",

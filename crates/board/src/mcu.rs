@@ -247,7 +247,7 @@ pub struct MemoryRegion {
     #[serde(default)]
     pub dma: Option<Vec<u8>>,
     /// The firmware links its CPU-only statics here (section
-    /// `.bss.oxi_cpu.*`: zero-initialised, never a DMA buffer; DL-new): a
+    /// `.bss.oxi_cpu.*`: zero-initialised, never a DMA buffer; DL401): a
     /// RAM region the generated `memory.x` would otherwise leave unused
     /// (the F405's CCM data RAM), so the data and stack region keeps its
     /// room. At most one region; not the `[link]` data or stack region.

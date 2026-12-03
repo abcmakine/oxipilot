@@ -426,7 +426,7 @@ kind = "ram"
 origin = 0x10000000
 length = 0x10000
 dma = []
-# The firmware's CPU-only statics (the log's frame and stream rings, DL-new):
+# The firmware's CPU-only statics (the log's frame and stream rings, DL401):
 # the generated memory.x adds this region, the start-up zeroes it. Its clock
 # (RCC_AHB1ENR.CCMDATARAMEN) is on at reset and OxiBoot leaves it on.
 cpu_statics = true

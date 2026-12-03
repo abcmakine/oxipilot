@@ -442,7 +442,7 @@ fn generated_memory_x(
     t
 }
 
-/// The `[[memory]]` region marked `cpu_statics` (DL-new) added to
+/// The `[[memory]]` region marked `cpu_statics` (DL401) added to
 /// `memory.x`: its line in the MEMORY block, and an output section there
 /// that takes the CPU-only statics (input sections `.bss.oxi_cpu.*`, see
 /// `src/log.rs`). It is inserted before cortex-m-rt's `.bss`, so its

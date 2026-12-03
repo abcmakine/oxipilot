@@ -100,7 +100,7 @@ starts at the top of the `[link] stack` region (`DTCM`, 128 KB) with
 `_stack_end` at its bottom. A table without `[link]` (the F405) links
 with `link/memory.x` as before.
 
-**CPU-only statics (DL-new).** A `[[memory]]` region marked
+**CPU-only statics (DL401).** A `[[memory]]` region marked
 `cpu_statics = true` (the F405's 64 KB CCM data RAM at `0x10000000`,
 which no DMA controller reaches) is added to the generated `memory.x`
 with an output section `.oxi_cpu_bss` (NOLOAD) inserted before
