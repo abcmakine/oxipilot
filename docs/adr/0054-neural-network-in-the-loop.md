@@ -782,6 +782,12 @@ built. Decision-log rows DL-new-nnb and DL-new-nnc.
     out of range and the hover port refuses those. Both are the
     intended behaviour; an armed board on the ground keeps an active
     port in `standby` anyway.
+  - **Armed with the active port** (later, `RID_REQUIRED` 0 by the
+    owner's decision for the bench, `RC_NEED` 0 for the test with a
+    ground-station heartbeat): the arm was accepted (`Disarmed ->
+    Stabilize`), the hover port stayed in `standby` while armed on the
+    ground, the board disarmed itself after 2 s at zero throttle, and
+    no fault was raised. `RC_NEED` went back to 1 afterwards.
   - **The step with the runner on** (status lines, 20 s each): the
     loop's last step 133 us with `NN_ENABLE` 0, 151 us with the runner
     at 50 Hz and 156 us at 1000 Hz (single samples; the worst since
