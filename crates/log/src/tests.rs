@@ -158,6 +158,8 @@ fn full_step() -> LoggedStep {
             },
         ],
         gcs_heartbeat: true,
+        #[cfg(feature = "nn")]
+        nn_result: None,
     }
 }
 
@@ -485,7 +487,12 @@ fn extra_bytes_are_a_schema_mismatch() {
     let n = write_outputs(&Outputs::safe(ts(1)), &mut buf).unwrap();
     let mut payload = single_frame(&buf[..n]).payload.to_vec();
     payload.push(0);
-    assert_eq!(decode_outputs(&payload), Err(DecodeError::TrailingBytes));
+    // With the neural-network door (schema 31) a byte after the record is
+    // the start of the ports' status, which is then cut short.
+    assert!(matches!(
+        decode_outputs(&payload),
+        Err(DecodeError::TrailingBytes | DecodeError::Truncated)
+    ));
 }
 
 #[test]

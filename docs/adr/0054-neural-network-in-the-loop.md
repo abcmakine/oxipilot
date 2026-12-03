@@ -649,3 +649,59 @@ NNa first; NNb and NNc can run side by side after it; NNe after NNb; NNd at any 
    permission?
 4. **Top-level `models/` folder:** acceptable at the repository root for
    the reference runner's models, or under `crates/core-nn/models/`?
+
+## 17. Amendment: NNa as built (2026-12-03)
+
+Stage NNa (the core contract) as built, without the replay extras
+(`replay --nn-recompute` and feature extraction from `.oxl` are left to
+a later stage). Decision-log row DL-new-nna.
+
+- **Two switches.** A cargo feature `nn` (`core-types`, `core-control`,
+  `core-autopilot`, `oxi-log`; off by default) makes an image able to
+  carry the door; with it off every board image is byte-identical to the
+  build before NNa (checked by building every board before and after:
+  the images differ only in the embedded commit id). Inside the feature
+  the owner's parameter `NN_ENABLE` (0 by default, 2026-12-03) turns the
+  door on; at 0 the step does one branch, fills no snapshot and every
+  port reports off. The host workspace builds with the feature through
+  `paramgen` (as with the plane class).
+- **Observation vector, schema 1:** declared in
+  `core-autopilot/src/nn/signals.rs`, one line per signal with the schema
+  it came in; the schema is the newest line's, a line naming an older one
+  does not compile, and the guide's table is checked against it. 37
+  signals (section 4's, without the velocity error and the vibration
+  band energies, which the core does not have yet). One fill function
+  (`nn/observation.rs`); `Autopilot::nn_snapshot()` returns `None` with
+  `NN_ENABLE` 0.
+- **Result and ports** as sections 5.1 to 5.3, one file per port in
+  `multirotor/nn/` with its `PortSpec` and `port_tests!`. A port acts
+  only armed and not landed (landed counts as `None`: the term decays);
+  the monitor scores at any time and never acts. A port that is not
+  acting adds nothing, not a zero, so with every port off the step's
+  outputs are bit for bit those without a result. Two readings of
+  section 5.3: "slew-limited for 0.5 s" is the network's own output
+  moving faster than the slew limit for 0.5 s (an approach to a steady
+  target is slew-limited by design: with the hover port's 0.05 /s it
+  takes 1 s to its bound); the disagreement with a classical estimate is
+  not built (no port has one yet).
+- **Parameters:** the `NN` group (`NN_ENABLE`, `NN_STRICT`, `NN_RAMP_S`,
+  per port `NN_<PORT>_MODE` 0 off / 1 shadow / 2 active, `_GAIN` 0..1 on
+  the bound, `_HASH` the expected model hash as an `int32`). The model's
+  identity is runtime data, never a constant in code. `NN_STRICT`'s arm
+  refusal is NNb: a new `RejectReason` would change every image.
+- **Events are status bits.** `Outputs::nn` carries per port its state,
+  the step's events (engaged, latched, model mismatch, once per
+  occurrence), blend, term and age. New `Event` variants could not sit
+  behind the feature: the exhaustive matches in `oxi-log`, `report`,
+  `sim-runner` and the firmware would break when the feature is unified
+  into a build, and unconditional ones change every image.
+- **Log schema 31** (only with `oxi-log`'s `nn`): optional tails on
+  `STEP` (the result) and `OUTPUTS` (the ports' status when one is not
+  off); such a build also reads 30. A `BLOCK` cannot carry a result; the
+  firmware's writer puts such a step in a `STEP` record in NNb.
+- **Cost with the feature on and `NN_ENABLE` 0** (GEPRC F405 build,
+  `hotpath` against its baseline): the step's code grows from 7117 to
+  8231 instructions (+15.6 %, the port code inlined), the reachable total
+  from 43392 to 45003 (+3.7 %); what runs at 0 is two parameter checks,
+  one `Option` test per term site and the copy of the larger `Outputs`
+  (+100 B). Not measured on the board.

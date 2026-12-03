@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! The multirotor's neural-network ports (ADR-0054 section 5.2): where a
+//! network's result may act, each with its hard bound, slew limit and
+//! maximum age. One port per file, its envelope one [`port::PortSpec`]
+//! constant; [`port`] is the state machine they share. Only in a build
+//! with the `nn` feature; at run time only with `NN_ENABLE` 1.
+//!
+//! Each term enters before the allocator and the output check, at one
+//! line of the loop it acts on (`control.rs`, `flight.rs`, `core-control`),
+//! and adds nothing at all (not even a zero) while its port is not acting,
+//! so the loop's numbers are those of a build without the door.
+
+/// Every port's envelope tests, in its own file: `port_tests!(SPEC);`.
+macro_rules! port_tests {
+    ($spec:path) => {
+        #[cfg(test)]
+        mod port_tests {
+            use super::*;
+            use crate::multirotor::nn::testkit as k;
+            #[test]
+            fn a_result_above_the_bound_is_clamped() {
+                k::above_the_bound_is_clamped(&$spec);
+            }
+            #[test]
+            fn the_gain_lowers_the_bound() {
+                k::the_gain_lowers_the_bound(&$spec);
+            }
+            #[test]
+            fn the_term_is_slew_limited() {
+                k::the_term_is_slew_limited(&$spec);
+            }
+            #[test]
+            fn the_blend_ramps_in() {
+                k::the_blend_ramps_in(&$spec);
+            }
+            #[test]
+            fn a_lost_source_decays_to_zero() {
+                k::a_lost_source_decays_to_zero(&$spec);
+            }
+            #[test]
+            fn a_saturated_port_latches_until_disarm() {
+                k::a_saturated_port_latches_until_disarm(&$spec);
+            }
+            #[test]
+            fn a_nan_result_has_no_effect() {
+                k::a_nan_result_has_no_effect(&$spec);
+            }
+            #[test]
+            fn a_stale_or_future_result_has_no_effect() {
+                k::a_stale_or_future_result_has_no_effect(&$spec);
+            }
+            #[test]
+            fn another_model_is_ignored() {
+                k::another_model_is_ignored(&$spec);
+            }
+            #[test]
+            fn off_and_shadow_never_act() {
+                k::off_and_shadow_never_act(&$spec);
+            }
+            #[test]
+            fn nothing_acts_on_the_ground() {
+                k::nothing_acts_on_the_ground(&$spec);
+            }
+        }
+    };
+}
+
+pub mod accel;
+pub mod hover;
+pub mod monitor;
+pub mod port;
+pub mod rate_ff;
+pub mod rate_residual;
+#[cfg(test)]
+mod testkit;
+
+use core_types::nn::{NN_PORTS, NnPort, NnResult};
+use core_types::{Inputs, Outputs, Vec3};
+
+use crate::Autopilot;
+use crate::nn::params::NnParams;
+use port::{Port, PortConfig, Tick};
+
+/// The ports' state, in the order of `NnPort::ALL`.
+#[derive(Clone, Debug)]
+pub struct Nn {
+    ports: [Port; NN_PORTS],
+    /// `NN_ENABLE` was 1 on the last step (a change to 0 resets the ports).
+    on: bool,
+    /// The torque the last step commanded (the observation vector).
+    pub(crate) last_torque: Vec3,
+    /// The last step ran under position control (the position error is
+    /// known).
+    pub(crate) position_control: bool,
+}
+
+impl Nn {
+    /// Every port off.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            ports: [
+                Port::new(monitor::SPEC),
+                Port::new(rate_ff::SPEC),
+                Port::new(rate_residual::SPEC),
+                Port::new(accel::SPEC),
+                Port::new(hover::SPEC),
+            ],
+            on: false,
+            last_torque: Vec3::ZERO,
+            position_control: false,
+        }
+    }
+
+    fn applied(&self, p: NnPort) -> Option<[f32; core_types::nn::NN_TERM_MAX]> {
+        self.ports[p as usize].applied()
+    }
+
+    /// The rate feedforward's torque, normalised (`None`: nothing added).
+    #[must_use]
+    pub fn rate_ff(&self) -> Option<Vec3> {
+        self.applied(NnPort::RateFeedforward)
+            .map(|t| Vec3::new(t[0], t[1], t[2]))
+    }
+
+    /// The rate set-point residual, rad/s.
+    #[must_use]
+    pub fn rate_sp_residual(&self) -> Option<Vec3> {
+        self.applied(NnPort::RateSetpointResidual)
+            .map(|t| Vec3::new(t[0], t[1], t[2]))
+    }
+
+    /// The acceleration residual, north and east, m/s².
+    #[must_use]
+    pub fn accel_ne(&self) -> Option<[f32; 2]> {
+        self.applied(NnPort::AccelerationResidual)
+            .map(|t| [t[0], t[1]])
+    }
+
+    /// The acceleration residual, up, m/s².
+    #[must_use]
+    pub fn accel_up(&self) -> Option<f32> {
+        self.applied(NnPort::AccelerationResidual).map(|t| t[2])
+    }
+
+    /// The hover-thrust correction, normalised.
+    #[must_use]
+    pub fn hover(&self) -> Option<f32> {
+        self.applied(NnPort::HoverThrust).map(|t| t[0])
+    }
+}
+
+impl Default for Nn {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A port's runtime settings from the `NN` group.
+fn config(p: &NnParams, port: NnPort) -> PortConfig {
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "a hash is stored as the bits of an i32"
+    )]
+    let (mode, gain, hash) = match port {
+        NnPort::Monitor => (p.mon_mode, 1.0, p.mon_hash as u32),
+        NnPort::RateFeedforward => (p.rate_ff_mode, p.rate_ff_gain, p.rate_ff_hash as u32),
+        NnPort::RateSetpointResidual => (p.rate_sp_mode, p.rate_sp_gain, p.rate_sp_hash as u32),
+        NnPort::AccelerationResidual => (p.acc_mode, p.acc_gain, p.acc_hash as u32),
+        NnPort::HoverThrust => (p.hover_mode, p.hover_gain, p.hover_hash as u32),
+    };
+    PortConfig {
+        mode,
+        gain,
+        hash,
+        ramp_s: p.ramp_s,
+    }
+}
+
+impl Autopilot {
+    /// The ports' step (before control): each port takes this step's
+    /// result if it is its own, and its status goes into `out.nn`. With
+    /// `NN_ENABLE` 0 this is one branch and every port reports off.
+    pub(crate) fn nn_ports(&mut self, input: &Inputs<'_>, out: &mut Outputs) {
+        if self.params.nn.enable != 1 {
+            if self.nn.on {
+                self.nn = Nn::new();
+            }
+            return;
+        }
+        self.nn.on = true;
+        let dt_s = self.config.dt_s();
+        let armed = self.mode.allows_armed();
+        #[allow(clippy::cast_possible_truncation, reason = "the step counter wraps")]
+        let seq = self.steps as u32;
+        let result: Option<&NnResult> = input.nn_result.as_ref();
+        for (i, p) in NnPort::ALL.into_iter().enumerate() {
+            let tick = Tick {
+                seq,
+                dt_s,
+                loop_hz: self.config.loop_rate_hz,
+                armed,
+                flying: armed && !self.landed,
+                result: result.filter(|r| r.port == p as u8),
+            };
+            out.nn[i] = self.nn.ports[i].step(&config(&self.params.nn, p), &tick);
+        }
+    }
+
+    /// What the observation vector needs of this step's outputs (after
+    /// control); nothing with `NN_ENABLE` 0.
+    pub(crate) fn nn_record(&mut self, out: &Outputs) {
+        if self.params.nn.enable != 1 {
+            return;
+        }
+        self.nn.last_torque = out.demanded_wrench.torque_nm;
+        self.nn.position_control = out.control_mode == core_types::ControlMode::PositionControl;
+    }
+
+    /// What a port adds this step (`None`: nothing), for tests and
+    /// diagnostics.
+    #[must_use]
+    pub fn nn_port_applied(&self, p: NnPort) -> Option<[f32; core_types::nn::NN_TERM_MAX]> {
+        self.nn.applied(p)
+    }
+}

@@ -106,6 +106,13 @@ pub struct Inputs<'a> {
     /// supervising link and decides its loss on a timeout. An event, not a
     /// state: the platform sets it in the one step after each heartbeat.
     pub gcs_heartbeat: bool,
+    /// A neural network's newest result (ADR-0054 section 5.1), read by
+    /// the platform from the result topic each step. `None` is "nothing
+    /// new this step", never a fault; a result the port refuses (stale,
+    /// another model, non-finite) has no effect. Only with the `nn`
+    /// feature.
+    #[cfg(feature = "nn")]
+    pub nn_result: Option<crate::nn::NnResult>,
 }
 
 impl<'a> Inputs<'a> {
@@ -129,6 +136,8 @@ impl<'a> Inputs<'a> {
             system_overloaded: false,
             esc_rpm: &[],
             gcs_heartbeat: false,
+            #[cfg(feature = "nn")]
+            nn_result: None,
         }
     }
 
@@ -218,6 +227,10 @@ pub struct Outputs {
     /// barometer drifts before take-off) and stays where it was at arming
     /// for the whole flight. This is the height an operator is shown.
     pub height_m: f32,
+    /// Each neural-network port's status (ADR-0054 section 5.3), in the
+    /// order of `NnPort::ALL`. Only with the `nn` feature.
+    #[cfg(feature = "nn")]
+    pub nn: [crate::nn::NnPortStatus; crate::nn::NN_PORTS],
 }
 
 impl Default for Outputs {
@@ -248,6 +261,8 @@ impl Outputs {
             step_duration: None,
             rate_sp_rps: Vec3::ZERO,
             height_m: 0.0,
+            #[cfg(feature = "nn")]
+            nn: [crate::nn::NnPortStatus::OFF; crate::nn::NN_PORTS],
         }
     }
 

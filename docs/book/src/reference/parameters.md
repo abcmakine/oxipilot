@@ -271,3 +271,25 @@ the class's name.
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
 |---|---|---|---|---|---|---|---|
 | `FRAME_CLASS` | int32 | -1 | -1 .. 1 | - | yes | common | Vehicle class from the next boot: -1 the board's default class (the first of its board file's classes), 0 multirotor, 1 plane; a class this firmware was not built with is not taken |
+
+## Neural network
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `NN_ENABLE` | int32 | 0 | 0 .. 1 | - | yes | multirotor | The neural-network door: 0 (default) off, the step does nothing for it beyond one branch and every port reports off; 1 the ports follow their own NN_*_MODE |
+| `NN_STRICT` | int32 | 0 | 0 .. 1 | - | no | multirotor | What a network problem (a model mismatch) does: 0 (default) drops the port and says why; 1 also refuses arming (the refusal is stage NNb; today 1 acts as 0) |
+| `NN_RAMP_S` | float | 1 | 0.1 .. 10 | s | no | multirotor | Time an engaged port's blend takes from 0 to 1 after its first valid result in flight |
+| `NN_MON_MODE` | int32 | 0 | 0 .. 2 | - | no | multirotor | Monitor port: 0 (default) off, 1 shadow, 2 active (a score for the log and the ground station; it never actuates) |
+| `NN_MON_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Monitor port: the model hash (the 32 bits of the network's hash) whose results it takes; any other is refused |
+| `NN_RATE_FF_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Rate feedforward port (torque per axis after the rate PID, bound 0.10): 0 (default) off, 1 shadow (computed and logged, not applied), 2 active |
+| `NN_RATE_FF_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Rate feedforward port: fraction of its hard bound that applies (lowers it, never raises it) |
+| `NN_RATE_FF_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Rate feedforward port: the model hash whose results it takes |
+| `NN_RATE_SP_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Rate set-point residual port (body-rate target, bound 0.5 rad/s): 0 (default) off, 1 shadow, 2 active |
+| `NN_RATE_SP_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Rate set-point residual port: fraction of its hard bound that applies |
+| `NN_RATE_SP_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Rate set-point residual port: the model hash whose results it takes |
+| `NN_ACC_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Acceleration residual port (acceleration set point, bound 1.5 m/s2 horizontal and 0.15 x hover thrust vertical): 0 (default) off, 1 shadow, 2 active |
+| `NN_ACC_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Acceleration residual port: fraction of its hard bound that applies |
+| `NN_ACC_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Acceleration residual port: the model hash whose results it takes |
+| `NN_HOVER_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Hover-thrust correction port (added to the hover-thrust estimate, bound 0.05): 0 (default) off, 1 shadow, 2 active |
+| `NN_HOVER_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Hover-thrust correction port: fraction of its hard bound that applies |
+| `NN_HOVER_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Hover-thrust correction port: the model hash whose results it takes |

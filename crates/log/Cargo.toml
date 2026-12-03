@@ -24,6 +24,11 @@ default = []
 # For decoding step records into owned vectors (host tools).
 # The firmware only writes and does not enable this feature.
 alloc = []
+# The neural-network door (ADR-0054): schema 31, a `STEP` record carries
+# `Inputs::nn_result` when present and an `OUTPUTS` record the ports'
+# status when any port is not off. Off (the firmware today), the encoding
+# is schema 30's, unchanged.
+nn = ["core-types/nn", "core-autopilot/nn"]
 
 [dev-dependencies]
 oxi-hal = { workspace = true, features = ["mock"] }

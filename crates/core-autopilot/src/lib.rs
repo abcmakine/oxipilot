@@ -89,6 +89,8 @@ mod failsafe;
 mod mag_cal;
 mod mission;
 mod multirotor;
+#[cfg(feature = "nn")]
+pub mod nn;
 pub mod params;
 #[cfg(feature = "plane")]
 pub mod plane;
@@ -693,6 +695,10 @@ pub struct Autopilot {
     /// The battery action (Land, Return, descent) is in force: a geofence
     /// breach does not replace it.
     bat_forced: bool,
+    /// The neural-network ports (ADR-0054): their state and what the
+    /// observation vector keeps of the last step.
+    #[cfg(feature = "nn")]
+    nn: multirotor::nn::Nn,
 }
 
 impl Autopilot {
@@ -805,6 +811,8 @@ impl Autopilot {
             battery: battery::Monitor::new(),
             bat_handled: false,
             bat_forced: false,
+            #[cfg(feature = "nn")]
+            nn: multirotor::nn::Nn::new(),
             config,
         }
     }
@@ -1146,6 +1154,11 @@ impl Autopilot {
         // 6. Failsafe transitions.
         self.supervise(t, &mut out.events);
 
+        // 6b. The neural-network ports take this step's result, before
+        //     the loops they act on (ADR-0054).
+        #[cfg(feature = "nn")]
+        self.nn_ports(input, &mut out);
+
         // 7. Control and allocation (a plane: its own, ADR-0052).
         #[cfg(feature = "plane")]
         let plane = self.config.vehicle.plane();
@@ -1162,6 +1175,8 @@ impl Autopilot {
             // 7b. The crash guards read what the control step commanded.
             self.crash_guards(t, &mut out);
         }
+        #[cfg(feature = "nn")]
+        self.nn_record(&out);
         out.mode = self.mode;
         out
     }
@@ -1359,5 +1374,7 @@ mod tests_gcs;
 mod tests_hop;
 #[cfg(test)]
 mod tests_liftoff;
+#[cfg(all(test, feature = "nn"))]
+mod tests_nn;
 #[cfg(test)]
 mod tests_touchdown;

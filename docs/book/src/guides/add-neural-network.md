@@ -1,11 +1,24 @@
 # Connect a neural network
 
 > **Status.** ADR-0054 (`docs/adr/0054-neural-network-in-the-loop.md`,
-> Proposed). What exists today is the optional reference runner (stage
-> NN1): `crates/core-nn`, `tools/nngen`, `tools/nn-train/golden.py` and
-> the example model `models/example-mlp/`; its commands below are real.
-> Everything marked *(planned, NNx)* is the design of a later stage, not
-> code yet; each stage updates this page.
+> Proposed). What exists today: the optional reference runner (stage
+> NN1: `crates/core-nn`, `tools/nngen`, `tools/nn-train/golden.py`, the
+> example model `models/example-mlp/`) and the core contract (stage NNa:
+> the observation vector, the result contract, the five ports, the `NN_*`
+> parameters, the log records and replay), all in the host build and in
+> SITL. No board image carries the door yet (stage NNb). Everything
+> marked *(planned, NNx)* is the design of a later stage, not code yet;
+> each stage updates this page.
+
+**Two switches.** The cargo feature `nn` of `core-autopilot` (and of
+`core-types`, `core-control`, `oxi-log`) makes an image able to carry
+the door; without it the step's machine code is that of a build without
+the door, byte for byte, which is what every board image is today. In an
+image with it, the parameter `NN_ENABLE` (0 by default) turns the door
+on: at 0 the step does one branch for it, fills no snapshot and every
+port reports off. The host workspace builds with the feature (as with
+the plane class, through `paramgen`), so SITL, `logdec` and `replay`
+have it.
 
 Oxipilot does not decide which network you connect or what it is for.
 It gives you a **door**: a standard observation vector out, a bounded
@@ -27,13 +40,17 @@ and [Timing](../architecture/timing.md) first.
 
 ## The door
 
-- **`NN_SNAPSHOT`** *(planned, NNa/NNb)*: published by the control step
-  after `step`, one per step. Fields: `schema`, `len`, `seq` (the step
-  counter), `t_us`, `flags`, `x: [f32; 64]` in raw SI units.
-- **`NN_RESULT`** *(planned, NNa/NNb)*: published by whoever computes.
-  Fields: `port`, `len`, `seq` (of the snapshot it was computed from),
-  `model_hash`, `ood` (inputs outside the training range),
-  `y: [f32; 8]` in SI units.
+- **`NN_SNAPSHOT`** (the topic is *planned, NNb*; the message exists):
+  `core_types::nn::NnSnapshot`, from `Autopilot::nn_snapshot()` after
+  `step` (`None` with `NN_ENABLE` 0). Fields: `schema`, `len`, `seq` (the
+  step counter, wrapping `u32`), `t_us`, `flags`, `x: [f32; 64]` in raw
+  SI units.
+- **`NN_RESULT`** (the topic is *planned, NNb*; the message exists):
+  `core_types::nn::NnResult`, given to the step as
+  `Inputs::nn_result`. Fields: `port`, `len`, `seq` (of the snapshot it
+  was computed from), `model_hash`, `ood` (inputs outside the training
+  range), `y: [f32; 8]` in SI units. Both derive `oxi_plain::Plain`
+  with `core-types`' `plain` feature, so they can cross a core.
 - The step reads the result with `latest()` and never waits for it. A
   result is ignored when it is older than its port's maximum age, from
   the future, from another model than the one expected at boot, of the
@@ -48,25 +65,72 @@ and [Timing](../architecture/timing.md) first.
 
 One vector for every network, versioned by `schema`; your model picks
 the indices it needs (listed in its own metadata) and owns its
-normalisation. Schema 1 *(planned, NNa; the exact index table lands with
-it)*:
+normalisation. The table is declared once, in
+`crates/core-autopilot/src/nn/signals.rs`, one line per signal; one fill
+function (`nn/observation.rs`) builds the vector on the host and on the
+board. The table below is that declaration (a test keeps them equal).
+Schema 1:
 
-| Group | Signals | Unit |
-|---|---|---|
-| Attitude | quaternion w, x, y, z | 1 |
-| Rates | body rates; rate set point; rate error | rad/s |
-| Attitude set point | quaternion | 1 |
-| Acceleration | body acceleration | m/s² |
-| Navigation | velocity error, position error (NaN when unknown) | m/s, m |
-| Commands | collective, torque per axis, motor commands | normalised 0..1, -1..1 |
-| Power | battery voltage, current | V, A |
-| Vibration | band energies from the existing filters | (rad/s)² |
-| Model | hover-thrust estimate | normalised |
-| Flags (in `flags`) | armed, mode, landed, failsafe, overloaded, a validity bit per group | bits |
+| Index | Name | Unit | Group | Schema |
+|---|---|---|---|---|
+| 0 | `ATT_QW` | 1 | attitude | 1 |
+| 1 | `ATT_QX` | 1 | attitude | 1 |
+| 2 | `ATT_QY` | 1 | attitude | 1 |
+| 3 | `ATT_QZ` | 1 | attitude | 1 |
+| 4 | `RATE_X` | rad/s | rates | 1 |
+| 5 | `RATE_Y` | rad/s | rates | 1 |
+| 6 | `RATE_Z` | rad/s | rates | 1 |
+| 7 | `RATE_SP_X` | rad/s | rate set point | 1 |
+| 8 | `RATE_SP_Y` | rad/s | rate set point | 1 |
+| 9 | `RATE_SP_Z` | rad/s | rate set point | 1 |
+| 10 | `RATE_ERR_X` | rad/s | rate set point | 1 |
+| 11 | `RATE_ERR_Y` | rad/s | rate set point | 1 |
+| 12 | `RATE_ERR_Z` | rad/s | rate set point | 1 |
+| 13 | `ATT_SP_QW` | 1 | attitude set point | 1 |
+| 14 | `ATT_SP_QX` | 1 | attitude set point | 1 |
+| 15 | `ATT_SP_QY` | 1 | attitude set point | 1 |
+| 16 | `ATT_SP_QZ` | 1 | attitude set point | 1 |
+| 17 | `ACC_X` | m/s2 | acceleration | 1 |
+| 18 | `ACC_Y` | m/s2 | acceleration | 1 |
+| 19 | `ACC_Z` | m/s2 | acceleration | 1 |
+| 20 | `POS_ERR_N` | m | position error | 1 |
+| 21 | `POS_ERR_E` | m | position error | 1 |
+| 22 | `COLLECTIVE` | 1 | commands | 1 |
+| 23 | `TORQUE_X` | 1 | commands | 1 |
+| 24 | `TORQUE_Y` | 1 | commands | 1 |
+| 25 | `TORQUE_Z` | 1 | commands | 1 |
+| 26 | `MOTOR_0` | 1 | motors | 1 |
+| 27 | `MOTOR_1` | 1 | motors | 1 |
+| 28 | `MOTOR_2` | 1 | motors | 1 |
+| 29 | `MOTOR_3` | 1 | motors | 1 |
+| 30 | `MOTOR_4` | 1 | motors | 1 |
+| 31 | `MOTOR_5` | 1 | motors | 1 |
+| 32 | `MOTOR_6` | 1 | motors | 1 |
+| 33 | `MOTOR_7` | 1 | motors | 1 |
+| 34 | `BAT_V` | V | battery voltage | 1 |
+| 35 | `BAT_A` | A | battery current | 1 |
+| 36 | `HOVER_THRUST` | 1 | hover | 1 |
 
-Signals are only ever appended. An unknown value is `NaN` with its
-validity bit clear. A model built for a newer schema than the image is
-refused at boot. At most 64 inputs and 8 outputs.
+- **Units.** Attitude and its set point are quaternions (body to NED);
+  rates and the acceleration (specific force) are body frame;
+  `RATE_ERR` is set point minus rate; the position error is target
+  minus estimate, north and east; collective and torque are the
+  normalised commands (ADR-0030), the motors the commands 0..1.
+- **`flags`:** bit 0 armed, 1 landed, 2 failsafe, 3 overloaded; bit
+  `8 + g` the validity of group `g` in the order of the table's groups
+  (attitude 0, rates 1, rate set point 2, attitude set point 3,
+  acceleration 4, position error 5, commands 6, motors 7, battery voltage
+  8, battery current 9, hover 10); bits 24..31 the flight mode's code.
+- **Not in schema 1:** the velocity error (the core keeps no velocity
+  target between steps) and vibration band energies (no filter computes
+  them yet). Each is an appended line when the core has it.
+
+Signals are only ever appended: a new line names the schema it came in,
+and the schema is the newest line's (a line that names an older one
+does not compile). An unknown value is `NaN` with its validity bit
+clear. A model built for a newer schema than the image is refused at
+boot *(planned, NNb)*. At most 64 inputs and 8 outputs; their build-time
+setting from `[nn]` is *planned, NNb*.
 
 ## The ports
 
@@ -85,18 +149,49 @@ allocator and the output check.
 
 The maximum age is what decides where your network can run: a companion
 round trip of several ms is fine for a monitor, useless for rate
-feedforward.
+feedforward. Ages are counted in steps and scaled from 1 kHz to the loop
+rate.
+
+Where each acts (`crates/core-autopilot/src/multirotor/nn/`, one file
+per port, its envelope one `PortSpec` constant): the rate feedforward is
+added to the torque after the rate PID (`control.rs`), the rate
+set-point residual to every rate target (`core-control`), the
+acceleration residual to the horizontal acceleration before the tilt
+(`flight.rs`) and to the vertical one before the collective
+(`control.rs`; components north, east, up), the hover-thrust correction
+to the hover estimate the step uses. A port that is not acting adds
+nothing at all, not a zero, so the loop's numbers are those of a build
+without the door.
 
 For every additive port, in order: the classical term is computed; your
-term is clamped, slew-limited and multiplied by the blend `b` (0 to 1
-over `NN_RAMP_S` after the first valid result); on `None` the last term
-decays to zero over 0.1 s; on a plausibility fault (at the bound or
-slew-limited for 0.5 s, stale or ood over 10 % of a second, disagreement
-with a classical estimate) it is zero at once and latched off until
-disarm. Parameters *(planned, NNa)*: `NN_<PORT>_MODE` (0 off by default,
-1 shadow, 2 advisory, 3 active), `NN_<PORT>_GAIN`, `NN_RAMP_S`,
-`NN_STRICT` (0: problems drop the port and say why; 1: they refuse
-arming).
+term is clamped to the bound times `NN_<PORT>_GAIN`, slew-limited and
+multiplied by the blend `b` (0 to 1 over `NN_RAMP_S` after the first
+valid result in the air); on `None` (or landed) the last term decays
+linearly to zero over 0.1 s; on a plausibility fault it is zero at once
+and latched off until disarm. The faults built: at the bound, or a
+network output that moves faster than the slew limit, for more than
+0.5 s (an approach to a steady target is slew-limited by design and is
+not one); more than 10 % of the steps of a 1 s window stale or refused.
+The disagreement with a classical estimate is *planned* (no port has a
+classical estimate of its own quantity yet). A port acts only armed and
+not landed; the monitor scores at any time and never acts.
+
+Parameters (reference: [Parameters](../reference/parameters.md),
+"Neural network"): `NN_ENABLE`, `NN_<PORT>_MODE` (0 off by default, 1
+shadow: checked, computed and logged, never applied; 2 active),
+`NN_<PORT>_GAIN` (0..1, lowers the bound), `NN_<PORT>_HASH` (the model
+whose results the port takes: the 32 bits of its hash as an `int32`),
+`NN_RAMP_S`, `NN_STRICT` (0: problems drop the port and say why; 1: they
+refuse arming, *planned, NNb*). `<PORT>` is `MON`, `RATE_FF`, `RATE_SP`,
+`ACC`, `HOVER`.
+
+**Status.** `Outputs::nn` holds each port's state (off, shadow,
+standby, engaged, latched), its events of the step (engaged, latched,
+model mismatch: bits, once per occurrence), the blend, the term (after
+blend; in shadow what would be added; the monitor's score) and the age
+of its newest valid result. The events are bits of the status, not
+`Event` variants, so the event types of an image without the door stay
+as they are; NNb turns them into notices.
 
 ## Path 1: a Python network on the simulator *(planned, NNc)*
 
@@ -113,8 +208,9 @@ The recommended first path: no firmware, no Rust.
 2. Your client (any language) receives the decimated snapshot message,
    runs the network, and sends the result back with the same `seq`, your
    `port` and `model_hash`.
-3. Set `NN_<PORT>_MODE` to 1 (shadow) and watch the logged term and age;
-   then 3 (active) at a small `NN_<PORT>_GAIN`.
+3. Set `NN_ENABLE` 1, the port's `NN_<PORT>_HASH` to your model's hash
+   and `NN_<PORT>_MODE` to 1 (shadow); watch the logged term and age;
+   then 2 (active) at a small `NN_<PORT>_GAIN`.
 
 The same client then talks to a real board over USB or a radio link
 (companion computer); only ports with a maximum age of 20 steps and more
@@ -259,8 +355,8 @@ NN-capable:
 - **No buffer at all:** a recurrent model (a GRU state, running
   statistics) carries history in its state. It is reset on arm, on a
   mode change and on a gap. Replay stays bit-exact because the result is
-  a logged input; `replay --nn-recompute` *(planned, NNa)* rebuilds the
-  snapshot sequence and re-runs your model on the host.
+  a logged input; `replay --nn-recompute` *(planned, a later stage)*
+  rebuilds the snapshot sequence and re-runs your model on the host.
 - **Use the slow features:** band energies and the hover-thrust
   estimate are already in the vector, so a window model can run at a
   low rate.
@@ -274,11 +370,15 @@ NN-capable:
   writes no flash log: your companion holds the only copy.
 - **Train on what the board sees:** extract training features from
   `.oxl` logs through replay, with the same function that builds the
-  vector on board *(planned, NNa)*.
+  vector on board (the function exists; the extraction command is
+  *planned, a later stage*).
 - **Ports:** window models fit the monitor, acceleration-residual and
   hover-thrust ports, not rate feedforward.
 
-## When the door does not fit: extending it *(planned, NNa and NNb)*
+## When the door does not fit: extending it
+
+(The vector's declaration and a new port exist since NNa; topics,
+instances and sizes are *planned, NNb*.)
 
 Only the safety envelope is fixed (ports, bounds, ages, fallback, the
 logged result). Everything else is extended by a declaration
@@ -300,14 +400,32 @@ logged result). Everything else is extended by a declaration
 - `model_tests!` (exists): golden outputs match the trainer, non-finite
   input gives `None`, two runs give the same bits, ood is counted, the
   hash is the tables' hash, `MACS` is right.
-- `port_tests!` *(planned, NNa)*: bound, slew, stale ramp-out over
-  0.1 s, other model ignored, port off equals no network bit for bit,
-  latch until disarm.
+- `port_tests!(SPEC)` (exists; one line in each port's file): the
+  bound and the gain, the slew, the ramp-in, the 0.1 s ramp-out of a lost
+  source, the latch until disarm, a NaN, a stale and a future result,
+  another model, off and shadow never acting, nothing on the ground.
+- At the `step()` contract (`core-autopilot/src/tests_nn.rs`, with
+  `--features nn`): with `NN_ENABLE` 0 every port is off; with every
+  port off a result changes nothing, bit for bit; shadow logs and adds
+  nothing; an active port adds exactly its bounded term; a stale result
+  has no effect.
+- **The log.** Schema 31 in a build with the door: a `STEP` record ends
+  with the result when the step had one, an `OUTPUTS` record with the
+  ports' status when one is not off; without them the records are schema
+  30's, which such a build also reads. `logdec` writes `nn_result.csv`
+  and `nn_ports.csv`; `replay` feeds the logged result and compares the
+  ports' status, bit-exact (`tools/replay` tests). A `BLOCK` record has
+  no room for a result: a step with one goes in a `STEP` record (the
+  firmware's writer does that in NNb).
 - A scenario that injects a stale, an out-of-bound and a non-finite
-  result must show the classical flight continuing; a SITL run with
-  logged results replays with `--tol 0` *(planned, NNa)*.
-- Gates: `bash tools/ci/gates.sh core` for the core side; `hotpath`
-  asks for a baseline only on a board that places an NN task.
+  result into a SITL flight *(planned: `sim-runner` has no result source
+  yet; NNc)*.
+- Gates: `bash tools/ci/gates.sh core` for the core side, and
+  `cargo test -p core-autopilot --features nn`, `cargo clippy
+  --all-targets --features nn -p core-autopilot` (the `test` gate runs
+  the workspace, which has the feature through `paramgen`); `hotpath`
+  and `size` show every board image unchanged; `hotpath` asks for a
+  baseline only on a board that places an NN task.
 - On a real board the coordinator benches first (DL303): step time with
   the network absent and present, RC and MAVLink latency, then shadow,
   then active at a small gain.

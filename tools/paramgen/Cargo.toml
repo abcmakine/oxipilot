@@ -13,9 +13,10 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-# Every vehicle class, so the page lists every parameter with its class
-# (ADR-0052); this also builds the host workspace with the plane class.
-core-autopilot = { workspace = true, features = ["plane"] }
+# Every vehicle class (ADR-0052) and the neural-network door (ADR-0054),
+# so the page lists every parameter with its class; this also builds the
+# host workspace with the plane class and the door.
+core-autopilot = { workspace = true, features = ["plane", "nn"] }
 core-types.workspace = true
 # The descriptions are compiled in only with `meta` (ADR-0043).
 oxi-params = { workspace = true, features = ["meta"] }
