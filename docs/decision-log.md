@@ -12,7 +12,8 @@ file per hundred ids (DL294):
 [`dl-000-099.md`](decisions/dl-000-099.md),
 [`dl-100-199.md`](decisions/dl-100-199.md),
 [`dl-200-299.md`](decisions/dl-200-299.md),
-[`dl-300-399.md`](decisions/dl-300-399.md). To read one row, search its id
+[`dl-300-399.md`](decisions/dl-300-399.md),
+[`dl-400-499.md`](decisions/dl-400-499.md). To read one row, search its id
 in that folder: `grep -h "^| DL155 " docs/decisions/*.md`.
 
 **Who decides.** Until 2026-11-21 every design question and every merge was
@@ -455,4 +456,11 @@ marked "not used" was not used on `main` when the log was split
 | DL396 | 2026-12-03 | Worker session | `nngen` reads `model.onnx` with its own protobuf reader (no new crate), only the runner's subset (Gemm, MatMul+Add, Relu, Clip -1..1, Identity, Flatten); metadata from a `model.json` without `layers` |
 | DL397 | 2026-12-03 | Worker session | ADR-0054 NNb: NN-capable images from the `[nn]` budget (feature `nn` by `fw-build.sh`, `when = "nn"` manifest entries), the NN executor on the second `swi` at 0x80 (F405 `UART5`, H743 `CEC`), the reference runner there, `NN_<PORT>_SRC`, ports out of line, hashes on 24 bits |
 | DL398 | 2026-12-03 | Worker session | ADR-0054 NNc: `OXI_NN_SNAPSHOT` #54600 and `OXI_NN_RESULT` #54601 (own dialect), sent at `NN_TX_HZ`, results as instance 1, the same on `sim-runner --mavlink`; Python client as text in the guide |
+| DL399 | 2026-12-03 | Worker session | Hardware in the loop (ADR-0055, proposed): build feature `hil` with no motor output code (checked on the ELF), sensors from `platform-hil` behind the existing IMU device and topics, `common.xml` HIL messages, the board's loop the clock with a fixed host delay and a jitter buffer, `sim-runner --hil`; stages HL1..HL7 |
+
+## DL400 to DL499: [`decisions/dl-400-499.md`](decisions/dl-400-499.md)
+
+| Id | Date | Who | Decision (start of the row) |
+|---|---|---|---|
+| DL400 | 2026-12-03 | Owner | HIL (ADR-0055) kept as a decision, not coded for now; optional vehicle profile (HL8, motors still off); PX4 comparison in the ADR |
 | DL-new | 2026-12-03 | Worker session | F405: CPU-only zero-initialised statics (`log::RING`, `log::STREAM`) in the CCM RAM through `[[memory]] cpu_statics`, zeroed in `__pre_init`; stack room 19 -> 43 KB |
