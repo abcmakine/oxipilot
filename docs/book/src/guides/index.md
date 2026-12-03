@@ -17,6 +17,7 @@ that catch a missed step and the misses that no gate catches. Read
 | Firmware files per board, with and without the bootloader, and their local web pages | [Release files and board pages](release-files.md) |
 | A new multirotor layout | [Add a frame type](add-frame.md) |
 | A command that takes many steps (calibrations) | [Add a core command that runs over many steps](multi-step-command.md) |
+| Connect your own network to the loop through the bus, bounded by ports (planned, ADR-0054) | [Connect a neural network](add-neural-network.md) |
 
 Three rules apply to every guide:
 

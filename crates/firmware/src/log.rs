@@ -124,6 +124,21 @@ pub struct RawStep {
     esc_rpm: Option<core_types::EscRpmSample>,
     /// `Inputs::gcs_heartbeat`: an event, every one logged.
     gcs_heartbeat: bool,
+    /// `Inputs::nn_result`: a network's result, every one logged
+    /// (ADR-0054: replay feeds it back).
+    #[cfg(feature = "nn")]
+    nn_result: Option<core_types::nn::NnResult>,
+}
+
+/// A step a `BLOCK` cannot carry (a network's result: the block's mask has
+/// no bit for it, ADR-0054) in a `STEP` frame of its own, after the block
+/// so far, so the log keeps the steps' order.
+#[cfg(feature = "nn")]
+fn step_frame(t: Timestamp, inputs: &Inputs<'_>) {
+    let mut b = [0u8; 512];
+    if let Ok(n) = oxi_log::write_step(t, inputs, &mut b) {
+        let _ = RING.push(&b[..n]);
+    }
 }
 
 /// A queue of values between two contexts: one producer, one consumer, no
@@ -458,6 +473,13 @@ impl Feed {
         }
         if self.block.push(t, inputs).is_err() {
             self.flush();
+            #[cfg(feature = "nn")]
+            if inputs.nn_result.is_some() {
+                step_frame(t, inputs);
+            } else {
+                let _ = self.block.push(t, inputs);
+            }
+            #[cfg(not(feature = "nn"))]
             let _ = self.block.push(t, inputs);
         }
         self.k = self.k.wrapping_add(1);
@@ -553,6 +575,10 @@ impl Feed {
         let held = inputs.motor_outputs_held;
         let overloaded = inputs.system_overloaded;
         let gcs_heartbeat = inputs.gcs_heartbeat;
+        #[cfg(feature = "nn")]
+        let no_nn = inputs.nn_result.is_none();
+        #[cfg(not(feature = "nn"))]
+        let no_nn = true;
         if imu.is_none()
             && !gcs_heartbeat
             && rc.is_none()
@@ -563,6 +589,7 @@ impl Feed {
             && command.is_none()
             && held == self.held
             && overloaded == self.overloaded
+            && no_nn
         {
             return;
         }
@@ -580,6 +607,8 @@ impl Feed {
             overloaded,
             esc_rpm,
             gcs_heartbeat,
+            #[cfg(feature = "nn")]
+            nn_result: inputs.nn_result,
         }) {
             let _ = STEPS_DROPPED.fetch_add(1, Ordering::Relaxed);
         }
@@ -738,6 +767,8 @@ pub async fn encoder() -> ! {
                 system_overloaded: s.overloaded,
                 esc_rpm: s.esc_rpm.as_slice(),
                 gcs_heartbeat: s.gcs_heartbeat,
+                #[cfg(feature = "nn")]
+                nn_result: s.nn_result,
                 ..Inputs::empty()
             };
             if block.push(s.t, &inputs).is_err() {
@@ -745,6 +776,13 @@ pub async fn encoder() -> ! {
                 if !f.is_empty() {
                     let _ = RING.push(f);
                 }
+                #[cfg(feature = "nn")]
+                if inputs.nn_result.is_some() {
+                    step_frame(s.t, &inputs);
+                } else {
+                    let _ = block.push(s.t, &inputs);
+                }
+                #[cfg(not(feature = "nn"))]
                 let _ = block.push(s.t, &inputs);
             }
             n = n.wrapping_add(1);

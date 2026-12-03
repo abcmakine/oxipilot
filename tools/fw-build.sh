@@ -64,6 +64,23 @@ for c in $classes; do
     fi
     features="$features,class-$c"
 done
+# The neural-network door (ADR-0054 section 6): the feature `nn` when the
+# MCU table's [nn] budget, lowered by the board file's [nn], is above zero
+# with a backend other than "none" (the firmware's build.rs checks the same
+# from the same files: oxi_board::nn).
+nn_field() { # file key: the value of `key` in the file's [nn] table
+    awk -v k="$2" '/^\[nn\]/ { s = 1; next } /^\[/ { s = 0 }
+        s && $1 == k { v = $3; gsub(/"/, "", v); print v; exit }' "$1"
+}
+nn_macs="$(nn_field "$table" step_macs_per_ms)"
+nn_backend="$(nn_field "$table" backend)"
+board_macs="$(nn_field "$file" step_macs_per_ms)"
+board_backend="$(nn_field "$file" backend)"
+[[ -n "$board_macs" && -n "$nn_macs" && "$board_macs" -lt "$nn_macs" ]] && nn_macs="$board_macs"
+[[ "$board_backend" == none ]] && nn_backend=none
+if [[ -n "$nn_macs" && "$nn_macs" -gt 0 && -n "$nn_backend" && "$nn_backend" != none ]]; then
+    features="$features,nn"
+fi
 # The first [[core]]'s target: the image the control loop runs in.
 target="$(awk '/^\[\[core\]\]/ { c = 1; next } /^\[/ { c = 0 }
     c && $1 == "target" { gsub(/"/, "", $3); print $3; exit }' "$table")"

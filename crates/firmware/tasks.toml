@@ -17,9 +17,15 @@
 #   needs       peripheral classes its core must reach
 #               (usb, uart, spi, i2c, adc, timer, dma, gpio, flash)
 #   movable     may run on a core other than the control core (default true)
-#   executor    "io" (default: the core's interrupt executor) or "thread"
+#   executor    "io" (default: the core's interrupt executor), "nn" (a second
+#               interrupt executor below it, ADR-0054 section 8) or "thread"
 #   root        awaited as the executor's root after the spawns (one per executor)
 #   started_by  spawned by that task's start code; placed with it
+#   when        a capability the image must have to carry the task ("nn": an
+#               NN-capable image, ADR-0054); without it the task is not in
+#               the image, and neither is any reference to it. A topic takes
+#               the same field: a topic that is not in the image vanishes from
+#               every task's publishes and reads.
 #
 # Whether a placed task runs is decided at boot from the board image, as before
 # (no GNSS in the image: no GNSS task). Its start code is the matching arm of
@@ -117,19 +123,30 @@ needs = ["uart", "gpio"]
 
 [[task]]
 name = "radio_link"     # MAVLink over the syslink radio; spawned with syslink
-publishes = ["commands", "param_changes", "rc_frame", "osd_table"]
+publishes = ["commands", "param_changes", "rc_frame", "osd_table", "nn_result_1"]
 reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
-         "gnss_status", "rc_device", "vtx_status", "baro", "traffic"]
+         "gnss_status", "rc_device", "vtx_status", "baro", "traffic",
+         "nn_snapshot"]
 started_by = "syslink"
 
 [[task]]
 name = "mavlink_usb"    # MAVLink over USB: the I/O executor's root
-publishes = ["commands", "param_changes", "rc_frame", "osd_table"]
+publishes = ["commands", "param_changes", "rc_frame", "osd_table", "nn_result_1"]
 reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
-         "gnss_status", "rc_device", "vtx_status", "baro", "traffic"]
+         "gnss_status", "rc_device", "vtx_status", "baro", "traffic",
+         "nn_snapshot"]
 needs = ["usb"]
 movable = true
 root = true
+
+# --- the neural-network executor (NN-capable images only) ---
+
+[[task]]
+name = "nn"             # the on-board network runner (ADR-0054 section 8)
+publishes = ["nn_result"]
+reads = ["nn_snapshot", "params_table"]
+executor = "nn"
+when = "nn"
 
 # --- thread mode ---
 
@@ -142,11 +159,11 @@ root = true
 # --- the control interrupt ---
 
 [control]
-publishes = ["outputs", "event_outputs", "params_table"]
+publishes = ["outputs", "event_outputs", "params_table", "nn_snapshot"]
 reads = ["baro", "battery", "rc_frame", "gnss_fix", "mag", "esc_rpm",
-         "commands", "param_changes"]
+         "commands", "param_changes", "nn_result", "nn_result_1"]
 
-# --- topics (the 17 statics of the firmware) ---
+# --- topics (one static each; the `when = "nn"` ones only in an NN-capable image) ---
 #
 # `build.rs` writes the type of every topic static from these entries and
 # the placement (`OUT_DIR/topics.rs`, the firmware's `topic` module): per
@@ -226,6 +243,25 @@ depth = 4
 [topic.traffic]         # adsb::REPORTS: PX4 keeps 16 reports queued
 type = "oxi_mavlink::AdsbVehicle"
 depth = 16
+
+# The neural-network door (ADR-0054 section 3), only in an NN-capable image.
+# The snapshot's depth is its readers' (the runner and the link take the
+# newest: 2); a result instance per source, one writer each.
+
+[topic.nn_snapshot]     # nn::SNAPSHOT: published by the step when NN_ENABLE is 1
+type = "core_types::nn::NnSnapshot"
+depth = 2
+when = "nn"
+
+[topic.nn_result]       # nn::RESULT: instance 0, the on-board runner
+type = "core_types::nn::NnResult"
+depth = 2
+when = "nn"
+
+[topic.nn_result_1]     # nn::RESULT_1: instance 1, a companion over MAVLink
+type = "core_types::nn::NnResult"
+depth = 2
+when = "nn"
 
 # --- shared state outside the bus (ADR-0031 P5) ---
 #
@@ -647,6 +683,27 @@ writes = ["control", "mavlink_usb", "radio_link"]
 reads = ["led"]
 share = "core"
 work = "beeper and motor-test requests: written by both links (and the beep count by the control interrupt), read by the motor segment as a set; a command topic to the control step"
+
+# nn.rs (only in an NN-capable image: bench status for the links' lines)
+
+[[shared]]
+statics = ["nn::ON", "nn::WATCH", "nn::WATCH_STATE", "nn::WATCH_AGE",
+           "nn::WATCH_TERM", "nn::TALLY", "nn::UNROUTED"]
+writes = ["control"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["nn::RUN_US", "nn::RUN_DUTY", "nn::RUNS", "nn::RUN_SKIPS", "nn::RUN_STATE"]
+writes = ["nn"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
+
+[[shared]]
+statics = ["nn::TX", "nn::RX"]
+writes = ["mavlink_usb", "radio_link"]
+share = "core"
+work = "companion message counters, added to by both links (atomic adds) and shown on the status line"
 
 # notices.rs (one producer, the control interrupt; a reader checks that its
 # slot was not overwritten)

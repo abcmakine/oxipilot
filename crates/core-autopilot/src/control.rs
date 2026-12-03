@@ -37,8 +37,16 @@ impl Autopilot {
             Vec3::new(rp.2, rp.2, 0.0),
         );
         self.att_ctrl.set_unallocated(self.last_unallocated);
+        // The rate set-point residual port (ADR-0054): added to every
+        // rate target of this step; `None` adds nothing.
+        #[cfg(feature = "nn")]
+        self.att_ctrl
+            .set_rate_sp_residual(self.nn.rate_sp_residual());
         self.learn_hover(&st, dt);
         let hover = self.hover.get();
+        // The hover-thrust correction port (ADR-0054).
+        #[cfg(feature = "nn")]
+        let hover = self.nn.hover().map_or(hover, |h| hover + h);
         let climb = st.climb_rate_mps();
         // PX4: the rate integrators are frozen while the vehicle is maybe
         // landed, which its land detector reads from a low thrust.
@@ -169,6 +177,8 @@ impl Autopilot {
                         && (asked >= -SLOW_DESCENT_MPS || climb.abs() <= SLOW_DESCENT_MEASURED_MPS);
                     let v_sp = self.takeoff_ramp_limit(v_sp, dt);
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
+                    #[cfg(feature = "nn")]
+                    let a = self.nn.accel_up().map_or(a, |r| a + r);
                     let c = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     let m = if self.mode == FlightMode::PositionHold {
                         ControlMode::PositionControl
@@ -325,6 +335,8 @@ impl Autopilot {
                         self.compliance.limit_climb(&self.fence_input, v)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
+                    #[cfg(feature = "nn")]
+                    let a = self.nn.accel_up().map_or(a, |r| a + r);
                     let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     (collective, tq, ControlMode::PositionControl)
                 }
@@ -361,6 +373,8 @@ impl Autopilot {
                         self.compliance.limit_climb(&self.fence_input, v)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
+                    #[cfg(feature = "nn")]
+                    let a = self.nn.accel_up().map_or(a, |r| a + r);
                     let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     (collective, tq, ControlMode::PositionControl)
                 }
@@ -497,6 +511,8 @@ impl Autopilot {
                         -self.land_descent_mps(&st)
                     };
                     let a = self.climb_ctrl.update(v_sp, climb, dt, self.last_sat);
+                    #[cfg(feature = "nn")]
+                    let a = self.nn.accel_up().map_or(a, |r| a + r);
                     let collective = tilt_compensate(hover * (1.0 + a / GRAVITY_MPS2), st.att);
                     (collective, tq, ControlMode::VelocityControl)
                 }
@@ -543,6 +559,13 @@ impl Autopilot {
             Vec3::ZERO
         } else {
             torque
+        };
+        // The rate feedforward port (ADR-0054): after the PID, before the
+        // allocator and the output check; not with a silent IMU.
+        #[cfg(feature = "nn")]
+        let torque = match self.nn.rate_ff() {
+            Some(ff) if !self.imu_lost => torque + ff,
+            _ => torque,
         };
         let Ok(mixer) = &self.mixer else {
             // Not reachable: no mixer refuses arming. Stop, do not guess.

@@ -385,7 +385,7 @@ fn a_log_of_another_schema_is_refused_by_its_number() {
     let mut log = hand_built_log(&[(0, &[]), (1000, &[])], |_, _| {});
     // The header frame: sync 2, kind 1, length 2, then magic 4, schema 2.
     let end = frame_ends(&log)[0];
-    let old = oxi_log::SCHEMA_VERSION - 1;
+    let old = oxi_log::SCHEMA_VERSION + 1;
     log[9..11].copy_from_slice(&old.to_le_bytes());
     let crc = oxi_log::crc32(&log[2..end - 4]);
     log[end - 4..end].copy_from_slice(&crc.to_le_bytes());
@@ -463,4 +463,79 @@ fn damage_in_a_log_read_from_flash_is_still_damage() {
     assert!(r.damaged_bytes > 0);
     assert!(r.log_damaged());
     assert!(!r.is_clean());
+}
+
+/// A log whose steps carry a network's result for the monitor port
+/// (ADR-0054); `drop_from_log` leaves the results out of the `STEP`
+/// records (not out of the run that wrote the outputs).
+fn nn_log(drop_from_log: bool) -> Vec<u8> {
+    let mut log = Vec::new();
+    let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
+    let mut h = header();
+    for (name, v) in [("NN_ENABLE", 1), ("NN_MON_MODE", 2), ("NN_MON_HASH", 5)] {
+        h.params
+            .set(
+                &core_types::ParamId::from_name(name),
+                core_types::ParamValue::I32(v),
+                false,
+            )
+            .unwrap();
+    }
+    let n = oxi_log::write_header(&h, &mut buf).unwrap();
+    log.extend_from_slice(&buf[..n]);
+    let mut ap = Autopilot::new(Config {
+        loop_rate_hz: h.loop_rate_hz,
+        rng_seed: h.rng_seed,
+        vehicle: h.vehicle,
+        compliance: h.compliance,
+        params: h.params,
+        reset_cause: h.reset_cause,
+        board_outputs: h.board_outputs,
+        board_functions: h.board_functions,
+        platform_fault: h.platform_fault,
+    });
+    for k in 0..300u32 {
+        let t = Timestamp::from_micros(u64::from(k) * 1000);
+        let mut y = [0.0; core_types::nn::NN_OUT_MAX];
+        #[allow(clippy::cast_precision_loss)]
+        let score = k as f32 * 0.01;
+        y[0] = score;
+        #[allow(clippy::cast_possible_truncation)]
+        let seq = ap.step_count() as u32;
+        let r = core_types::nn::NnResult {
+            port: 0,
+            len: 1,
+            seq,
+            model_hash: 5,
+            ood: 0,
+            y,
+        };
+        let inp = Inputs {
+            nn_result: (k % 3 == 0).then_some(r),
+            ..Inputs::empty()
+        };
+        let out = ap.step(t, &inp);
+        let logged = Inputs {
+            nn_result: if drop_from_log { None } else { inp.nn_result },
+            ..inp
+        };
+        let n = oxi_log::write_step(t, &logged, &mut buf).unwrap();
+        log.extend_from_slice(&buf[..n]);
+        let n = oxi_log::write_outputs(&out, &mut buf).unwrap();
+        log.extend_from_slice(&buf[..n]);
+    }
+    log
+}
+
+#[test]
+fn a_log_with_network_results_replays_bit_exact() {
+    let r = replay(&nn_log(false), 0.0).unwrap();
+    assert_eq!(r.compared, 300);
+    assert!(r.is_clean(), "{r:#?}");
+}
+
+#[test]
+fn the_network_result_is_an_input_replay_needs() {
+    let r = replay(&nn_log(true), 0.0).unwrap();
+    assert!(r.mismatches.iter().any(|m| m.field == "nn"), "{r:#?}");
 }

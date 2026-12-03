@@ -370,7 +370,7 @@ fn with_schema(log: &[u8], v: u16) -> Vec<u8> {
 
 #[test]
 fn a_log_of_another_schema_has_none_of_its_records_read() {
-    let old = oxi_log::SCHEMA_VERSION - 1;
+    let old = oxi_log::SCHEMA_VERSION + 1;
     let log = with_schema(&sitl_log(0.2), old);
     let d = decode(&log);
     assert!(d.refused());

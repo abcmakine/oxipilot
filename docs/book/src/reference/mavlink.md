@@ -161,6 +161,58 @@ flags what it makes as simulated, so its own stream does not forward it
 either, and none is built here. The ports
 line names the port `traffic` (`ports 2:mav- 4:ubx 7:traffic`).
 
+## Neural-network companion (`OXI_NN_SNAPSHOT`, `OXI_NN_RESULT`)
+
+Oxipilot's own dialect (ADR-0054 stage NNc, `crates/mavlink/src/nn.rs`):
+a companion computer (a PC on the bench, a Pi or a Jetson on the
+vehicle) receives the step's observation vector and sends a network's
+result back. Only an NN-capable image (the Cube Orange and the GEPRC
+F405 today) and the SITL (`sim-runner --mavlink`) know them; on the
+board both links (USB and the radio tunnel) carry them. The ids are
+outside `common.xml`, `ardupilotmega.xml` and the dialects it includes
+(uAvionix, icarous, loweheiser, cubepilot, csAirLink): a ground station
+that does not know them skips them.
+
+Framing is ordinary MAVLink 2 (start byte `0xFD`, unsigned, trailing
+zero bytes of the payload cut, the receiver pads them back), little
+endian. The CRC is CRC-16/MCRF4XX over the frame from the length byte to
+the end of the payload, then over the `CRC_EXTRA` byte. The `CRC_EXTRA`
+values are computed from the field lists below with the specification's
+algorithm (`oxi_mavlink::crc_extra`, tested against the constants).
+
+**`OXI_NN_SNAPSHOT`**, id **54600** (`0x00D548`), `CRC_EXTRA` **153**,
+payload 255 bytes, vehicle to companion. Sent at `NN_TX_HZ` (0 by
+default: none) while `NN_ENABLE` is 1, each step's vector at most once.
+
+| Offset | Field | Type | Meaning |
+|---|---|---|---|
+| 0 | `t_us` | `uint64_t` | the step's time, µs since boot |
+| 8 | `seq` | `uint32_t` | the step counter (wrapping); a result names it back |
+| 12 | `flags` | `uint32_t` | bit 0 armed, 1 landed, 2 failsafe, 3 loop overloaded; bit 8 + g: signal group g valid; bits 24..31 the flight mode's code |
+| 16 | `x` | `float[59]` | the first `len` signals, raw SI units, in the schema's order (the guide's table); unknown: NaN |
+| 252 | `schema` | `uint16_t` | the signal table's version (1) |
+| 254 | `len` | `uint8_t` | signals used in `x` (37 in schema 1) |
+
+**`OXI_NN_RESULT`**, id **54601** (`0x00D549`), `CRC_EXTRA` **235**,
+payload 43 bytes, companion to vehicle. The board publishes it as result
+instance 1; the step takes it for a port whose `NN_<PORT>_SRC` is 1.
+
+| Offset | Field | Type | Meaning |
+|---|---|---|---|
+| 0 | `seq` | `uint32_t` | the `seq` of the snapshot it was computed from |
+| 4 | `model_hash` | `uint32_t` | the model's hash; the port compares its low 24 bits with `NN_<PORT>_HASH` |
+| 8 | `y` | `float[8]` | the outputs, SI units, in the port's order |
+| 40 | `port` | `uint8_t` | 0 monitor, 1 rate feedforward, 2 rate set-point residual, 3 acceleration residual, 4 hover thrust |
+| 41 | `len` | `uint8_t` | outputs used in `y`: the port's own length (monitor 1, rate ports 3, acceleration 3, hover 1) |
+| 42 | `ood` | `uint8_t` | inputs outside the model's training range (0: none) |
+
+The `CRC_EXTRA` field lists, in this order (type, name, array length):
+`OXI_NN_SNAPSHOT`: `uint64_t t_us`, `uint32_t seq`, `uint32_t flags`,
+`float x[59]`, `uint16_t schema`, `uint8_t len`; `OXI_NN_RESULT`:
+`uint32_t seq`, `uint32_t model_hash`, `float y[8]`, `uint8_t port`,
+`uint8_t len`, `uint8_t ood`. A client in the Python standard library is
+in the guide [Connect a neural network](../guides/add-neural-network.md).
+
 ## Radio transport (MAVLink in CRTP)
 
 A board with a `syslink` port (the Crazyflie, ADR-0024 D4) runs the same

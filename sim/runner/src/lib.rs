@@ -244,6 +244,9 @@ pub struct Sim {
     gcs_next_us: u64,
     /// A heartbeat for the next step (the MAVLink bridge got one).
     gcs_heartbeat: bool,
+    /// A network's result for the next step (a companion over the MAVLink
+    /// bridge, ADR-0054 NNc).
+    nn_result: Option<core_types::nn::NnResult>,
 }
 
 /// Ground-station heartbeat period of the simulated link (1 Hz, the
@@ -404,6 +407,7 @@ impl Sim {
             gcs_link: false,
             gcs_next_us: 0,
             gcs_heartbeat: false,
+            nn_result: None,
             cfg,
         }
     }
@@ -546,6 +550,12 @@ impl Sim {
     /// MAVLink bridge received one).
     pub fn gcs_heartbeat(&mut self) {
         self.gcs_heartbeat = true;
+    }
+
+    /// A network's result reaches the core at the next step
+    /// (`Inputs::nn_result`; the MAVLink bridge received one).
+    pub fn set_nn_result(&mut self, r: core_types::nn::NnResult) {
+        self.nn_result = Some(r);
     }
 
     /// Simulated Remote ID transmitter: the report given to the core every
@@ -756,6 +766,7 @@ impl Sim {
             remote_id: self.remote_id,
             mission: mission.as_deref(),
             gcs_heartbeat,
+            nn_result: self.nn_result.take(),
             ..Inputs::empty()
         };
 

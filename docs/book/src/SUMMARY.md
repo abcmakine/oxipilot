@@ -49,6 +49,7 @@
   - [Release files and board pages](guides/release-files.md)
   - [Add a frame type](guides/add-frame.md)
   - [Add a multi-step core command](guides/multi-step-command.md)
+  - [Connect a neural network](guides/add-neural-network.md)
   - [First flight and tuning](guides/first-flight-tuning.md)
   - [Sticks from a ground station (MANUAL_CONTROL)](guides/stick-bridge.md)
 

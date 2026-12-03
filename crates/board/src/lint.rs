@@ -654,6 +654,7 @@ pub fn lint(board: &BoardDef, mcu: &McuDef, drivers: &DriverCatalog) -> Report {
     }
     check_board_values(board, mcu, &mut r);
     crate::classes::lint(board, &mut r);
+    crate::nn::lint(board, mcu, &mut r);
     check_s1(board, mcu, drivers, &mut r);
     let usages = collect_usages(board, mcu, drivers, &mut r);
     check_conflicts(&usages, mcu, &mut r);

@@ -55,6 +55,20 @@ field added to the header, to `Inputs` or to `Outputs`, or a new wire tag
 `crates/log/src/wire.rs`). A log of a different version is refused, never
 misread. A tag is never reused.
 
+**Schema 32, the neural-network door** (ADR-0054 NNa), only in a build
+with `oxi-log`'s `nn` feature (the host tools; no board image yet): a
+`STEP` payload ends with `Inputs::nn_result` (port, len, seq,
+model_hash, ood, eight `f32`) when the step had one, an `OUTPUTS` payload
+with the five ports' status (state, events, blend, three `f32` of term,
+age: 20 B each) when one is not off (`crates/log/src/nn_tail.rs`).
+Without them a record is schema 31's, so such a build reads 31 and 32
+(`oxi_log::reads_schema`); a build without the feature writes and reads
+31, unchanged. A `BLOCK` record has no free mask bit for a result: a step
+with one is refused by `BlockWriter::push` and goes in a `STEP` record
+(the firmware's writer, NNb). `logdec` writes `nn_result.csv` and
+`nn_ports.csv` when the log has them; `replay` feeds the result to the
+step and compares the ports' status exactly.
+
 History of the versions since 12: 12 added the
 header's `platform_fault`, so a replay refuses the same arms the board
 refused; 13 added `Inputs::motor_outputs_held`, the ESC link session's

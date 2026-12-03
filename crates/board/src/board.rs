@@ -72,6 +72,10 @@ pub struct BoardDef {
     /// The driver sets the image compiles (`[drivers]`, ADR-0047 §4.1).
     #[serde(default)]
     pub drivers: Option<DriversDef>,
+    /// Lowers the MCU's neural-network budget, or turns the door off
+    /// (`[nn]`, ADR-0054 section 7, [`crate::nn`]).
+    #[serde(default)]
+    pub nn: Option<crate::nn::NnLimit>,
 }
 
 /// How a board's ROM loader is entered by hand ([`BootDef::rom_entry`]).

@@ -271,3 +271,40 @@ the class's name.
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
 |---|---|---|---|---|---|---|---|
 | `FRAME_CLASS` | int32 | -1 | -1 .. 1 | - | yes | common | Vehicle class from the next boot: -1 the board's default class (the first of its board file's classes), 0 multirotor, 1 plane; a class this firmware was not built with is not taken |
+
+## Neural network
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `NN_ENABLE` | int32 | 0 | 0 .. 1 | - | yes | multirotor | The neural-network door: 0 (default) off, the step does nothing for it beyond one branch and every port reports off; 1 the ports follow their own NN_*_MODE |
+| `NN_STRICT` | int32 | 0 | 0 .. 1 | - | no | multirotor | What a network problem (a model mismatch) does: 0 (default) drops the port and says why; 1 also refuses arming (the refusal is stage NNb; today 1 acts as 0) |
+| `NN_RAMP_S` | float | 1 | 0.1 .. 10 | s | no | multirotor | Time an engaged port's blend takes from 0 to 1 after its first valid result in flight |
+| `NN_MON_MODE` | int32 | 0 | 0 .. 2 | - | no | multirotor | Monitor port: 0 (default) off, 1 shadow, 2 active (a score for the log and the ground station; it never actuates) |
+| `NN_MON_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Monitor port: the model whose results it takes, as the low 24 bits of the network's hash (a MAVLink parameter is a float, exact to 2^24); any other is refused |
+| `NN_RATE_FF_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Rate feedforward port (torque per axis after the rate PID, bound 0.10): 0 (default) off, 1 shadow (computed and logged, not applied), 2 active |
+| `NN_RATE_FF_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Rate feedforward port: fraction of its hard bound that applies (lowers it, never raises it) |
+| `NN_RATE_FF_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Rate feedforward port: the model whose results it takes (the low 24 bits of its hash) |
+| `NN_RATE_SP_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Rate set-point residual port (body-rate target, bound 0.5 rad/s): 0 (default) off, 1 shadow, 2 active |
+| `NN_RATE_SP_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Rate set-point residual port: fraction of its hard bound that applies |
+| `NN_RATE_SP_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Rate set-point residual port: the model whose results it takes (the low 24 bits of its hash) |
+| `NN_ACC_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Acceleration residual port (acceleration set point, bound 1.5 m/s2 horizontal and 0.15 x hover thrust vertical): 0 (default) off, 1 shadow, 2 active |
+| `NN_ACC_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Acceleration residual port: fraction of its hard bound that applies |
+| `NN_ACC_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Acceleration residual port: the model whose results it takes (the low 24 bits of its hash) |
+| `NN_HOVER_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Hover-thrust correction port (added to the hover-thrust estimate, bound 0.05): 0 (default) off, 1 shadow, 2 active |
+| `NN_HOVER_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Hover-thrust correction port: fraction of its hard bound that applies |
+| `NN_HOVER_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Hover-thrust correction port: the model whose results it takes (the low 24 bits of its hash) |
+| `NN_MON_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Monitor port: the result instance it takes, 0 (default) the on-board runner, 1 a companion over MAVLink (OXI_NN_RESULT) |
+| `NN_RATE_FF_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Rate feedforward port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_RATE_SP_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Rate set-point residual port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_ACC_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Acceleration residual port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_HOVER_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Hover-thrust correction port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_RUN_HZ` | int32 | 50 | 0 .. 1000 | Hz | no | multirotor | The on-board runner's rate (the reference runner on the NN executor, result instance 0); 0 stops it |
+| `NN_RUN_PORT` | int32 | 0 | 0 .. 4 | - | no | multirotor | The port the on-board runner's results are for (0 monitor, 1 rate feedforward, 2 rate set-point residual, 3 acceleration residual, 4 hover thrust) |
+| `NN_RUN_IN0` | int32 | 4 | 0 .. 63 | - | no | multirotor | The on-board runner's input 0: an index of the observation vector (default 4, RATE_X) |
+| `NN_RUN_IN1` | int32 | 5 | 0 .. 63 | - | no | multirotor | The on-board runner's input 1: an index of the observation vector (default 5, RATE_Y) |
+| `NN_RUN_IN2` | int32 | 6 | 0 .. 63 | - | no | multirotor | The on-board runner's input 2: an index of the observation vector (default 6, RATE_Z) |
+| `NN_RUN_IN3` | int32 | 26 | 0 .. 63 | - | no | multirotor | The on-board runner's input 3: an index of the observation vector (default 26, MOTOR_0) |
+| `NN_RUN_IN4` | int32 | 34 | 0 .. 63 | - | no | multirotor | The on-board runner's input 4: an index of the observation vector (default 34, BAT_V) |
+| `NN_RUN_IN5` | int32 | 35 | 0 .. 63 | - | no | multirotor | The on-board runner's input 5: an index of the observation vector (default 35, BAT_A) |
+| `NN_DUTY_MAX` | int32 | 50 | 1 .. 90 | % | no | multirotor | The most of the time the on-board runner may take, over its own last second (it skips a turn above it) |
+| `NN_TX_HZ` | int32 | 0 | 0 .. 250 | Hz | no | multirotor | Rate of the observation vector sent to a companion over MAVLink (OXI_NN_SNAPSHOT) while NN_ENABLE is 1; 0 (default) sends none |

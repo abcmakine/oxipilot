@@ -103,6 +103,9 @@ pub struct Decoded {
     pub rc: Vec<RcInput>,
     /// Logged outputs.
     pub outputs: Vec<Outputs>,
+    /// Neural-network results with the time of the step that took them
+    /// (schema 32, ADR-0054).
+    pub nn_results: Vec<(Timestamp, core_types::nn::NnResult)>,
     /// Events, commands, parameter changes, notes.
     pub events: Vec<EventRow>,
     /// Parameter changes in log order: time, name, new value.
@@ -131,17 +134,21 @@ impl Decoded {
         }
         let ours = oxi_log::SCHEMA_VERSION;
         let n = self.counts.refused_frames;
-        Some(match self.schemas.iter().find(|&&v| v != ours) {
-            Some(v) => format!(
-                "the log is schema {v}, this build reads schema {ours} only: {n} records refused, not misread (read it with the build that wrote it)"
-            ),
-            None if self.bad_header => {
-                format!("a header of schema {ours} does not decode: {n} records after it refused")
-            }
-            None => format!(
-                "{n} records stand before any header, so their schema is not known: refused"
-            ),
-        })
+        Some(
+            match self.schemas.iter().find(|&&v| !oxi_log::reads_schema(v)) {
+                Some(v) => format!(
+                    "the log is schema {v}, this build reads schema {ours} only: {n} records refused, not misread (read it with the build that wrote it)"
+                ),
+                None if self.bad_header => {
+                    format!(
+                        "a header of schema {ours} does not decode: {n} records after it refused"
+                    )
+                }
+                None => format!(
+                    "{n} records stand before any header, so their schema is not known: refused"
+                ),
+            },
+        )
     }
 
     /// `LOG_MODE` of the first header (`None`: no header).
@@ -327,6 +334,7 @@ fn add_step(d: &mut Decoded, s: &LoggedStep, held: &mut bool, overloaded: &mut b
     d.baro.extend_from_slice(&s.baro);
     d.battery.extend_from_slice(&s.battery);
     d.esc_rpm.extend_from_slice(&s.esc_rpm);
+    d.nn_results.extend(s.nn_result.map(|r| (s.t, r)));
     d.mag.extend_from_slice(&s.mag);
     d.gnss.extend_from_slice(&s.gnss);
     d.rc.extend(s.rc);
@@ -824,6 +832,7 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
         }
         w.flush()?;
     }
+    write_nn_csv(d, dir, &mut files)?;
     let mut w = open(dir, "events.csv", &mut files)?;
     writeln!(w, "t_us,t_s,kind,detail")?;
     for e in &d.events {
@@ -838,6 +847,68 @@ pub fn write_csv(d: &Decoded, dir: &Path) -> io::Result<Vec<PathBuf>> {
     }
     w.flush()?;
     Ok(files)
+}
+
+/// The neural-network door's files (ADR-0054), only when the log has
+/// them: `nn_result.csv` (each result a step took) and `nn_ports.csv`
+/// (each port's status on every step where one was not off).
+fn write_nn_csv(d: &Decoded, dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+    use core_types::nn::{NN_OUT_MAX, NnPort, NnPortStatus};
+    let t0 = d.t0();
+    if !d.nn_results.is_empty() {
+        let mut w = open(dir, "nn_result.csv", files)?;
+        let mut head = String::from("t_us,t_s,port,len,seq,model_hash,ood");
+        for k in 0..NN_OUT_MAX {
+            let _ = write!(head, ",y{k}");
+        }
+        writeln!(w, "{head}")?;
+        for (t, r) in &d.nn_results {
+            let mut line = format!(
+                "{},{:.6},{},{},{},{:#010x},{}",
+                t.as_micros(),
+                secs(*t, t0),
+                r.port,
+                r.len,
+                r.seq,
+                r.model_hash,
+                r.ood
+            );
+            for y in r.y {
+                let _ = write!(line, ",{y}");
+            }
+            writeln!(w, "{line}")?;
+        }
+        w.flush()?;
+    }
+    let ports: Vec<&Outputs> = d
+        .outputs
+        .iter()
+        .filter(|o| o.nn.iter().any(|p| *p != NnPortStatus::OFF))
+        .collect();
+    if !ports.is_empty() {
+        let mut w = open(dir, "nn_ports.csv", files)?;
+        writeln!(w, "t_us,t_s,port,state,events,blend,term0,term1,term2,age")?;
+        for o in ports {
+            for (p, st) in NnPort::ALL.iter().zip(o.nn.iter()) {
+                writeln!(
+                    w,
+                    "{},{:.6},{:?},{:?},{},{},{},{},{},{}",
+                    o.state.t.as_micros(),
+                    secs(o.state.t, t0),
+                    p,
+                    st.state,
+                    st.events,
+                    st.blend,
+                    st.term[0],
+                    st.term[1],
+                    st.term[2],
+                    st.age
+                )?;
+            }
+        }
+        w.flush()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

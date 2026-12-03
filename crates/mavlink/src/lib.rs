@@ -189,6 +189,10 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         LoggingData::ID => Some(LoggingData::CRC_EXTRA),
         ComponentMetadata::ID => Some(ComponentMetadata::CRC_EXTRA),
         AutopilotVersion::ID => Some(AutopilotVersion::CRC_EXTRA),
+        #[cfg(feature = "nn")]
+        OxiNnSnapshot::ID => Some(OxiNnSnapshot::CRC_EXTRA),
+        #[cfg(feature = "nn")]
+        OxiNnResult::ID => Some(OxiNnResult::CRC_EXTRA),
         _ => None,
     }
 }
@@ -1570,6 +1574,10 @@ msg!(
 );
 
 pub mod logging;
+#[cfg(feature = "nn")]
+pub mod nn;
+#[cfg(feature = "nn")]
+pub use nn::{OxiNnResult, OxiNnSnapshot};
 mod traffic;
 pub use traffic::{
     AdsbVehicle, Callsign, Heard, MAV_TYPE_ADSB, PRESENCE_TIMEOUT_MS, Presence, Receiver,

@@ -159,3 +159,9 @@ battery = "PC0"
 current = "PC1"
 
 [log.dest.usb]  # no log flash PX4 knows of (the microSD has no schema yet): the log streams over USB (ADR-0028)
+
+# The neural-network door (ADR-0054 section 7) is not built for this board
+# yet: its image stays the one without it. Remove this table to make it
+# NN-capable with its MCU's budget.
+[nn]
+backend = "none"
