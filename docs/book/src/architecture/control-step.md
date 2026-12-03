@@ -125,8 +125,8 @@ of `Autopilot` unless a crate is named.
    |           Estimator::set_mag_cal(MAG_OFF_*, MAG_SCALE_*)
    |           armed during accel calibration -> AccelCalibration { ok: false }
    |           Estimator::set_accel_cal(ACC_OFF_*, ACC_SCALE_*)
- 3 estimate    Estimator::set_ground_hint; Estimator::update -> EstimatorDiverged,
-   |           HeadingReset; out.state = Estimator::state(t)
+ 3 estimate    Estimator::set_ground_hint; Estimator::update -> EstimatorDiverged { reason, count },
+   |           PositionReset, HeadingReset, CompassInconsistent; out.state = Estimator::state(t)
  3b comply     fence_input_from; Compliance::evaluate -> out.compliance; RemoteIdFailed
  4 rc          keep the newest RcInput and its time
  5 inputs      apply_params; upload_mission; handle_commands; rc_switches (fresh frame only)

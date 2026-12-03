@@ -5,7 +5,7 @@
 # the position, the velocity still fuses, so the position stays valid on
 # dead reckoning from it and PositionHold holds. Longer than the 7 s reset time: the estimator resets to the
 # wrong receiver at 27 s and back to the right one 7 s after the
-# glitch (two EstimatorDiverged); each reset moves the held point
+# glitch (two PositionReset); each reset moves the held point
 # with the estimate (D7b), so the vehicle does not lurch.
 # Measured: true drift 1.88 m over the whole run. Before D7c the
 # position was invalid 1 s after the jump, PositionHold fell back to AltHold
@@ -76,7 +76,7 @@ from_s = 11.01
 
 [[assert]]
 check = "events"
-event = "EstimatorDiverged"
+event = "PositionReset"
 min = 2
 max = 2
 

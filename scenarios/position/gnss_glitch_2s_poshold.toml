@@ -74,7 +74,7 @@ from_s = 11.01
 
 [[assert]]
 check = "events"
-event = "EstimatorDiverged"
+event = "PositionReset"
 min = 0
 max = 0
 

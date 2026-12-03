@@ -53,7 +53,9 @@ pub use compliance::{
     ComplianceConfig, ComplianceVerdict, FenceAction, GeofenceConfig, GeofenceVerdict,
     RemoteIdReport, RemoteIdStatus, TrafficServiceStatus,
 };
-pub use event::{Event, EventQueue, HopEnd, MagCalOutcome, RejectReason, SensorKind, Severity};
+pub use event::{
+    Event, EventQueue, HopEnd, MagCalOutcome, RejectReason, RestartReason, SensorKind, Severity,
+};
 pub use io::{Inputs, Outputs};
 pub use limits::*;
 pub use mission::{MissionError, MissionItem};

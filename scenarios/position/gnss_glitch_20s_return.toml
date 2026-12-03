@@ -100,7 +100,7 @@ to_s = 45.0
 
 [[assert]]
 check = "events"
-event = "EstimatorDiverged"
+event = "PositionReset"
 min = 2
 max = 2
 

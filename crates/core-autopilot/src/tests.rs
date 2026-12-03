@@ -452,7 +452,12 @@ fn run_still(a: &mut Autopilot, k0: u64, n: u64, gnss_n_m: f32) -> (u32, Outputs
                 ..Inputs::empty()
             },
         );
-        divergences += u32::from(events(&o).any(|e| e == Event::EstimatorDiverged));
+        divergences += u32::from(events(&o).any(|e| {
+            matches!(
+                e,
+                Event::EstimatorDiverged { .. } | Event::PositionReset { .. }
+            )
+        }));
         last = o;
     }
     (divergences, last)
@@ -623,16 +628,17 @@ fn arm_output_is_kept_while_the_clock_goes_backwards() {
 }
 
 #[test]
-fn estimator_divergence_produces_an_event() {
+fn a_gnss_position_reset_produces_one_event_and_no_restart() {
     let mut a = ap();
     let (divergences, o) = run_still(&mut a, 0, 3000, 0.0);
     assert_eq!(divergences, 0);
     assert!(o.state.flags.supports_position_control());
     // GNSS drifts 1 km and stays there: the gate rejects, after 7 s (PX4's
     // reset time, ADR-0037) the filter is reset to GNSS and this is
-    // reported as a single divergence event.
+    // reported as a single `PositionReset` (no restart).
     let (divergences, o) = run_still(&mut a, 3000, 8000, 1000.0);
     assert_eq!(divergences, 1);
+    assert_eq!(a.estimator.restarts(), 0);
     assert!((o.state.pos_ned_m.x - 1000.0).abs() < 5.0);
     assert!(o.state.is_finite());
 }
