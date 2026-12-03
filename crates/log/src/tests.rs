@@ -487,7 +487,7 @@ fn extra_bytes_are_a_schema_mismatch() {
     let n = write_outputs(&Outputs::safe(ts(1)), &mut buf).unwrap();
     let mut payload = single_frame(&buf[..n]).payload.to_vec();
     payload.push(0);
-    // With the neural-network door (schema 31) a byte after the record is
+    // With the neural-network door (schema 32) a byte after the record is
     // the start of the ports' status, which is then cut short.
     assert!(matches!(
         decode_outputs(&payload),

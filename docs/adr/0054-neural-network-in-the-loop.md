@@ -695,7 +695,7 @@ a later stage). Decision-log row DL-new-nna.
   behind the feature: the exhaustive matches in `oxi-log`, `report`,
   `sim-runner` and the firmware would break when the feature is unified
   into a build, and unconditional ones change every image.
-- **Log schema 31** (only with `oxi-log`'s `nn`): optional tails on
+- **Log schema 32** (only with `oxi-log`'s `nn`): optional tails on
   `STEP` (the result) and `OUTPUTS` (the ports' status when one is not
   off); such a build also reads 30. A `BLOCK` cannot carry a result; the
   firmware's writer puts such a step in a `STEP` record in NNb.

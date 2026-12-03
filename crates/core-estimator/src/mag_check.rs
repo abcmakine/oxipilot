@@ -17,7 +17,7 @@
 //!
 //! - **Inconsistent**: the innovation or the strength spread beyond what
 //!   noise gives, or the strength is outside any Earth field. The compass
-//!   is not believed for a reset until it proves itself again.
+//!   is neither fused nor allowed to reset until it proves itself again.
 //! - **Consistent, tested**: steady over a sweep of at least
 //!   [`TEST_SWEEP_RAD`]: the compass followed the turn, the estimate is the
 //!   one off. This also clears an earlier distrust.

@@ -24,7 +24,9 @@ serves air, land and sea vehicles - only measurement models change.
   and a drag model for multirotors). All fused as scalars with a
   Joseph-form update and an innovation gate.
 - **Health:** non-finite or implausible inputs never enter; a diverged
-  filter resets itself and the core sees the flags drop.
+  filter restarts itself, the core sees the flags drop, and the restart is
+  announced with its reason and count (see [On the ground without
+  GNSS](#on-the-ground-without-gnss-and-restarts)).
 - **Barometer in ground effect (HL1):** rotor wash near the ground raises
   the static pressure, so the barometer reads low, more with more thrust
   (Crazyflie bench, 2026-11-19: 0.8..1.2 m low at 25..29 %). The core
@@ -141,7 +143,7 @@ Two resets keep the filter running but move its estimate at once:
 
 | Reset | When | `Report` |
 |---|---|---|
-| Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m |
+| Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m; `Event::PositionReset { moved_m }` (until 2026-12-02 `EstimatorDiverged`) |
 | Heading to the compass | the compass refused for at least `mag_reset_after_us` (5 s) and believable then (see [Compass heading reset](#compass-heading-reset)), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped; `Event::HeadingReset { delta_deg }` |
 
 The vehicle did not move; the estimate did. So the core carries the delta
@@ -236,12 +238,95 @@ EKF-GSF emergency yaw reset): a compass turned and believed in
 flight still makes the position invalid within a second rather than being
 corrected. No event says "dead reckoning" yet.
 
+## On the ground without GNSS, and restarts
+
+Cube Orange, 2026-12-01 (CO16, `main` aa50ef2): turned hard by hand for
+70 s with no GNSS fix, at up to 670 deg/s, then put down. The on-board
+log streamed into the ground station's tlog (`logget --tlog`, LOG_MODE 1:
+IMU at 10 Hz, outputs at 1 Hz, events; not replayable) showed:
+
+- after the turning the estimate believed it moved at 10 m/s, and its
+  accelerometer bias had run to the old 2 m/s² limit (12 degrees of tilt
+  at rest);
+- at rest the zero-velocity update was refused by the innovation gate, so
+  the velocity kept growing on the tilt error, to 108 m/s, and at 143 s
+  the health check restarted the filter: `EstimatorDiverged`, which the
+  firmware did not send, so the restart was silent;
+- the yaw rate read -1.6 deg/s at rest (the raw gyro read +0.46): a gyro
+  bias learned wrong, which nothing observes without a compass.
+
+The causes and what changed (`rest.rs`; DL393), after PX4 EKF2:
+
+- **A hard turn is read as bias.** A MEMS gyro reads within about a
+  percent of the true rate; a hard turn hides that rotation as a tilt
+  error, and the fixed position then pushed it into the biases: in
+  simulation a gyro 1 % high, turned at up to 4 rad/s, put 4.6 deg/s into
+  the gyro bias (past the still test's 2.9, so the vehicle at rest never
+  counted as still) and 1.9 m/s² into the accelerometer bias.
+- **The accelerometer bias** is held within 0.4 m/s² (PX4
+  `EKF2_ABL_LIM`; it was 2.0) and not learned while the rate envelope is
+  over 3 rad/s or the specific force envelope over 25 m/s² (PX4
+  `EKF2_ABL_GYRLIM`, `EKF2_ABL_ACCLIM`, 0.5 s decay), nor, on the fixed
+  position, on an axis more than 15 degrees from the vertical (PX4
+  `updateIMUBiasInhibit`): the gains of those states are zeroed. The gyro
+  bias is not learned in a hard manoeuvre either (this project's: PX4's
+  gyro bias inhibit is a placeholder).
+- **Moved on the ground without GNSS** the fixed position is held at
+  0.5 m (PX4's value off the ground; it was the in-air 10 m), and when it
+  is refused the position goes back to the reference and the velocity to
+  zero (PX4 `resetFakePosFusion`). In the air nothing changed.
+- **At rest on the ground** the zero velocity is fused without a gate (PX4
+  `ZeroVelocityUpdate`); one the gate would have refused resets the
+  velocity to zero instead of shoving the attitude and the biases. Every
+  0.2 s the mean gyro is fused as the gyro bias, also without a gate (PX4
+  `ZeroGyroUpdate`), so a bias learned wrong is relearned at rest, about
+  z too. In the same window the mean specific force is gravity: a tilt
+  more than 3 degrees from the accelerometer's down (beyond the 2.3 a
+  bias at the limit can stand for) is turned onto it, with a tilt
+  uncertainty of 0.02 rad (`TILT_RESET_RAD`; this project's, where PX4
+  waits for its fake position, or fuses gravity when `EKF2_IMU_CTRL` asks
+  for it, off by default). Through the velocity alone the Cube took 50 s
+  for 13 degrees.
+- **Not chosen: a gyro scale term in the attitude variance.** Growing the
+  tilt variance with the rotation rate fixed the hand turning in
+  simulation but made a 4 rad/s roll read as an invalid attitude (the
+  tilt cut-off tests went to the failsafe): an aggressive flight would.
+- **Restarts are announced and counted.** `Report::restart` says which
+  health check failed (`RestartReason`: not finite, negative variance,
+  tilt, heading, velocity, position); `Estimator::restarts` counts them
+  across restarts; the core sends `Event::EstimatorDiverged { reason,
+  count }`, the firmware `ESTIMATOR RESTARTED #n: <reason>` (critical), and
+  a GNSS position reset, no restart, is now `Event::PositionReset {
+  moved_m }`. PX4 does not restart on large variances: it bounds them
+  (`constrainStateVariances`, 1e6 for velocity and position). The limits
+  here stay as restarts, now never silent.
+
+Tests (`tests/turned_by_hand.rs`):
+`turned_hard_by_hand_then_put_down_the_estimate_settles_at_once` (a gyro
+1 % high, 60 s at up to 4 rad/s and 3 m/s², then 5 s still: the
+accelerometer bias stayed within 0.4 m/s² where it reached 1.9, the tilt
+is within 2 degrees, the velocity under 0.3 m/s, no restart; the tilt
+during the turning is not held, as in PX4 without aiding),
+`at_rest_a_large_velocity_error_is_removed_not_refused` (10 m/s left over:
+before, it stayed),
+`a_gyro_bias_learned_wrong_is_relearned_at_rest_without_a_compass`
+(1.6 deg/s off: before, it stayed),
+`a_restart_is_reported_with_its_reason_and_counted`.
+
+**Open:** the yaw at rest is still moved a little by a GNSS position
+through the position's attitude coupling (seen in
+`a_distrusted_compass_is_not_fused_until_it_follows_a_turn`, which runs
+without GNSS). The fixed position in the air keeps its old behaviour.
+The fix is checked in simulation only; the bench check is the Cube's hand
+turning test.
+
 ## Gyro bias and calibration
 
 There is no stored gyro offset and no calibration step in the setup. The
 start-up (`accumulate_init` / `try_finish_init`) waits for a still window,
 takes the mean gyro reading as the bias `bg` and the filter tracks it from
-then on (limited to 0.2 rad/s). `State::gyro_rps` is the reading with the
+then on (limited to 0.2 rad/s), and relearns it at rest on the ground
+([zero rate update](#on-the-ground-without-gnss-and-restarts)). `State::gyro_rps` is the reading with the
 bias taken off; `State::gyro_bias_rps` is the bias.
 
 `Command::CalibrateGyro` (MAVLink `PREFLIGHT_CALIBRATION` param1 1, the
@@ -332,8 +417,11 @@ degrees when it was set down, from a heading that was right
   steady with hardly a turn is **untested consistent**.
 - **Distrust.** An inconsistent compass is distrusted
   (`Estimator::mag_distrusted`): no reset until a tested window clears it,
-  since a steady reading at rest says nothing about an offset. It still
-  fuses whenever it falls inside the gate, so it is never ignored.
+  since a steady reading at rest says nothing about an offset. Since
+  2026-12-02 it is also not fused (PX4's `mag_fault`): its samples only
+  feed the window until a turn it follows takes it back. Fused inside
+  the gate, such a compass still pulled the heading whenever its error
+  passed through zero.
 - **When a reset may happen.** A consistent window resets the heading to
   its **mean** innovation, only while the vehicle turns slower than 10
   degrees/s (`MAG_RESET_RATE_MAX_RPS`) or is at rest: never a snap in the

@@ -104,7 +104,7 @@ pub struct Decoded {
     /// Logged outputs.
     pub outputs: Vec<Outputs>,
     /// Neural-network results with the time of the step that took them
-    /// (schema 31, ADR-0054).
+    /// (schema 32, ADR-0054).
     pub nn_results: Vec<(Timestamp, core_types::nn::NnResult)>,
     /// Events, commands, parameter changes, notes.
     pub events: Vec<EventRow>,

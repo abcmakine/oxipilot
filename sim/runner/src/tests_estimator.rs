@@ -105,7 +105,7 @@ fn divergence_count(rec: &StepRecord) -> u32 {
         rec.outputs
             .events
             .iter()
-            .any(|(_, e)| e == Event::EstimatorDiverged),
+            .any(|(_, e)| matches!(e, Event::EstimatorDiverged { .. })),
     )
 }
 

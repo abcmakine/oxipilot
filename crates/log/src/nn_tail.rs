@@ -3,7 +3,7 @@
 //! build with the `nn` feature. A `STEP` payload ends with
 //! `Inputs::nn_result` when the step had one; an `OUTPUTS` payload ends
 //! with the five ports' status when any port is not off. A payload without
-//! the tail is schema 30's, so a log of a board without the door reads the
+//! the tail is schema 31's, so a log of a board without the door reads the
 //! same.
 //!
 //! ```text
@@ -159,7 +159,7 @@ mod tests {
                 .all(|(a, b)| a.to_bits() == b.to_bits())
         );
         assert_eq!(s.inputs().nn_result.map(|r| r.seq), Some(u32::MAX));
-        // Without a result: not one byte more than schema 30.
+        // Without a result: not one byte more than schema 31.
         let m = write_step(Timestamp::from_micros(5), &Inputs::empty(), &mut buf).unwrap();
         assert_eq!(m + 11 + 4 * NN_OUT_MAX, n);
         assert!(

@@ -100,6 +100,11 @@ const UPSIDE_DOWN: u32 = 23;
 const HEADING_RESET: u32 = 24;
 /// The compass was refused and found inconsistent: the heading was kept.
 const COMPASS_INCONSISTENT: u32 = 25;
+/// The estimator restarted: the reason code in `a`, the count (saturated
+/// at 255) in `b`.
+const ESTIMATOR_RESTART: u32 = 26;
+/// The estimator reset its position to GNSS; metres in the payload.
+const POSITION_RESET: u32 = 27;
 
 /// Queues the step's notices, in event order; called from the control
 /// interrupt. Never blocks: a full queue overwrites its oldest entry.
@@ -158,6 +163,10 @@ pub fn scan(o: &Outputs) {
             #[allow(clippy::cast_sign_loss, reason = "the i16's bits, read back as i16")]
             Event::HeadingReset { delta_deg } => HEADING_RESET << 16 | u32::from(delta_deg as u16),
             Event::CompassInconsistent => COMPASS_INCONSISTENT << 16,
+            Event::EstimatorDiverged { reason, count } => {
+                ESTIMATOR_RESTART << 16 | (reason as u32) << 8 | u32::from(count.min(255))
+            }
+            Event::PositionReset { moved_m } => POSITION_RESET << 16 | u32::from(moved_m),
             // Outcome in the top 4 bits of the payload, field mG below.
             Event::MagCalibration { outcome, field_mg } => {
                 MAG_CAL << 16 | (outcome as u32) << 12 | u32::from(field_mg.min(4095))
@@ -319,6 +328,16 @@ pub fn take() -> Option<StatusText> {
             #[allow(clippy::cast_possible_truncation, reason = "the i16's bits")]
             let delta = (v & 0xFFFF) as u16 as i16;
             let _ = write!(t, "heading reset to compass: {delta:+} deg");
+            severity::WARNING
+        }
+        ESTIMATOR_RESTART => {
+            #[allow(clippy::cast_possible_truncation, reason = "a reason code")]
+            let name = core_types::RestartReason::from_code(a as u8).map_or("?", |r| r.name());
+            let _ = write!(t, "ESTIMATOR RESTARTED #{b}: {name}");
+            severity::CRITICAL
+        }
+        POSITION_RESET => {
+            let _ = write!(t, "position reset to GNSS: {} m", v & 0xFFFF);
             severity::WARNING
         }
         COMPASS_INCONSISTENT => {

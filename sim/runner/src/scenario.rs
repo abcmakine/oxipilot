@@ -769,6 +769,7 @@ pub enum EventName {
     Impact,
     UpsideDown,
     CompassInconsistent,
+    PositionReset,
 }
 
 impl EventName {
@@ -781,7 +782,7 @@ impl EventName {
             Event::SensorRejected { .. } => Self::SensorRejected,
             Event::SensorTimeout { .. } => Self::SensorTimeout,
             Event::GeofenceBreach { .. } => Self::GeofenceBreach,
-            Event::EstimatorDiverged => Self::EstimatorDiverged,
+            Event::EstimatorDiverged { .. } => Self::EstimatorDiverged,
             Event::ActuatorSaturated => Self::ActuatorSaturated,
             Event::LoopOverrun { .. } => Self::LoopOverrun,
             Event::ParamRejected { .. } => Self::ParamRejected,
@@ -818,6 +819,7 @@ impl EventName {
             Event::Impact { .. } => Self::Impact,
             Event::UpsideDown => Self::UpsideDown,
             Event::CompassInconsistent => Self::CompassInconsistent,
+            Event::PositionReset { .. } => Self::PositionReset,
         }
     }
 }

@@ -117,18 +117,30 @@ fn a_steady_compass_never_shown_wrong_still_corrects_a_heading_at_rest() {
 }
 
 #[test]
-fn a_distrusted_compass_still_fuses_inside_the_gate() {
+fn a_distrusted_compass_is_not_fused_until_it_follows_a_turn() {
+    // PX4's `mag_fault`: a compass shown wrong is left out, not only kept
+    // from resetting the heading; a turn it follows takes it back.
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
     let mut est = Estimator::new(EstimatorConfig::default());
     sc.run(&mut est, 5000);
+    est.set_ground_hint(true);
     est.mag_distrusted = true;
-    // A small heading error is corrected by fusion, not by a reset.
+    // The bench without a GNSS fix (with one, the GNSS position moves the
+    // yaw a little at rest through the position's attitude coupling).
+    sc.gnss_off = true;
     est.nav.q = Quat::from_rotvec(Vec3::new(0.0, 0.0, 0.1))
         .compose(est.nav.q)
         .normalize();
     let mut seen = Seen::default();
     steps(&mut sc, &mut est, Vec3::ZERO, 5000, &mut seen);
     assert_eq!(seen.resets, 0);
+    let e = heading_error(&est, &sc.truth);
+    assert!(e > 0.09, "the distrusted compass moved the heading: {e}");
+    // Turned 140 degrees by hand: the compass follows, it is believed
+    // again and fuses.
+    steps(&mut sc, &mut est, Vec3::new(0.0, 0.0, 0.4), 6000, &mut seen);
+    steps(&mut sc, &mut est, Vec3::ZERO, 3000, &mut seen);
+    assert!(!est.mag_distrusted());
     let e = heading_error(&est, &sc.truth);
     assert!(e < 0.05, "{e}");
 }

@@ -1065,8 +1065,21 @@ impl Autopilot {
         }
         self.imu_lost = silent;
         self.imu_reported &= silent;
-        if rep.diverged {
-            out.events.push(t, Event::EstimatorDiverged);
+        if let Some(reason) = rep.restart {
+            // A restart is never silent: its reason and how many so far.
+            let count = u16::try_from(self.estimator.restarts()).unwrap_or(u16::MAX);
+            out.events
+                .push(t, Event::EstimatorDiverged { reason, count });
+        }
+        if let Some(d) = rep.pos_reset_ned_m {
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "clamped"
+            )]
+            let moved_m =
+                libm::roundf(libm::sqrtf(d.x * d.x + d.y * d.y).clamp(0.0, 65_535.0)) as u16;
+            out.events.push(t, Event::PositionReset { moved_m });
         }
         if rep.heading_reset {
             // Every reset is announced with its size: a jump is never silent.

@@ -66,10 +66,23 @@ pub enum Event {
         /// Index of the violated zone.
         zone: u8,
     },
-    /// The estimator lost convergence (covariance or residual test).
-    EstimatorDiverged,
+    /// The estimator failed its health check and started again from
+    /// nothing: the attitude, heading and position are re-initialised.
+    EstimatorDiverged {
+        /// Which check failed.
+        reason: RestartReason,
+        /// Restarts since power-up, this one included (saturates).
+        count: u16,
+    },
     /// Actuator saturation continues: the requested force cannot be produced.
     ActuatorSaturated,
+    /// The estimator reset its position (and velocity) to GNSS after a
+    /// long refusal; the filter kept running (until 2026-12-02 this was
+    /// reported as `EstimatorDiverged`).
+    PositionReset {
+        /// Horizontal distance the estimate moved, m (saturates).
+        moved_m: u16,
+    },
     /// The control loop missed its period.
     ///
     /// This is the real fault the SIH timing test catches: "the code is correct but
@@ -274,6 +287,57 @@ pub enum Event {
     UpsideDown,
 }
 
+/// Why the estimator started again. The numbers are part of the log
+/// schema.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
+pub enum RestartReason {
+    /// A state or covariance entry was not finite.
+    NotFinite = 0,
+    /// A variance went negative.
+    NegativeVariance = 1,
+    /// The tilt variance passed its limit.
+    Tilt = 2,
+    /// The heading variance passed its limit.
+    Heading = 3,
+    /// The velocity, or its variance, passed its limit.
+    Velocity = 4,
+    /// The position, or its variance, passed its limit.
+    Position = 5,
+}
+
+impl RestartReason {
+    /// Every reason, in code order.
+    pub const ALL: [Self; 6] = [
+        Self::NotFinite,
+        Self::NegativeVariance,
+        Self::Tilt,
+        Self::Heading,
+        Self::Velocity,
+        Self::Position,
+    ];
+
+    /// The reason of a code, if it is one.
+    #[must_use]
+    pub fn from_code(c: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| *o as u8 == c)
+    }
+
+    /// A short lower-case name for a status text.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NotFinite => "not finite",
+            Self::NegativeVariance => "negative variance",
+            Self::Tilt => "tilt",
+            Self::Heading => "heading",
+            Self::Velocity => "velocity",
+            Self::Position => "position",
+        }
+    }
+}
+
 /// Why a thrust hop ended. The numbers are part of the log schema.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -363,7 +427,8 @@ impl Event {
             | Self::HomeSetInAir => Severity::Warning,
             Self::SensorTimeout { .. }
             | Self::GeofenceBreach { .. }
-            | Self::EstimatorDiverged
+            | Self::EstimatorDiverged { .. }
+            | Self::PositionReset { .. }
             | Self::LoopOverrun { .. }
             | Self::TimeRegression { .. }
             | Self::RcLost
@@ -659,7 +724,13 @@ mod tests {
         q.push(Timestamp::ZERO, Event::ActuatorSaturated);
         assert!(q.has_at_least(Severity::Warning));
         assert!(!q.has_at_least(Severity::Critical));
-        q.push(Timestamp::ZERO, Event::EstimatorDiverged);
+        q.push(
+            Timestamp::ZERO,
+            Event::EstimatorDiverged {
+                reason: RestartReason::Velocity,
+                count: 1,
+            },
+        );
         assert!(q.has_at_least(Severity::Critical));
     }
 

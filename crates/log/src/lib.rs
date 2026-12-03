@@ -55,18 +55,17 @@ pub use wire::{DecodeError, UnknownParams};
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
 #[cfg(not(feature = "nn"))]
-pub const SCHEMA_VERSION: u16 = 30;
-/// Log schema version. Increased on every backward-incompatible change in the encoding.
-/// 31: the neural-network door (ADR-0054), only in a build with the `nn`
+pub const SCHEMA_VERSION: u16 = 31;
+/// 32: the neural-network door (ADR-0054), only in a build with the `nn`
 /// feature: a `STEP` payload may end with `Inputs::nn_result`, an
 /// `OUTPUTS` payload with the ports' status ([`nn_tail`]). Without them
-/// the records are schema 30's, which such a build also reads.
+/// the records are schema 31's, which such a build also reads.
 #[cfg(feature = "nn")]
-pub const SCHEMA_VERSION: u16 = 31;
+pub const SCHEMA_VERSION: u16 = 32;
 
 /// The schema before the neural-network door, read by a build with it.
 #[cfg(feature = "nn")]
-pub const SCHEMA_VERSION_WITHOUT_NN: u16 = 30;
+pub const SCHEMA_VERSION_WITHOUT_NN: u16 = 31;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.
@@ -286,7 +285,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         put_slice(w, input.esc_rpm);
         input.gcs_heartbeat.put(w);
         // Schema 31: the network's result, only when there is one (the
-        // record is otherwise schema 30's).
+        // record is otherwise schema 31's).
         #[cfg(feature = "nn")]
         if let Some(r) = input.nn_result {
             r.put(w);
@@ -579,7 +578,7 @@ mod owned {
         pub esc_rpm: Vec<EscRpmSample>,
         /// A ground-station heartbeat arrived (schema 22).
         pub gcs_heartbeat: bool,
-        /// A neural network's result (schema 31, ADR-0054).
+        /// A neural network's result (schema 32, ADR-0054).
         #[cfg(feature = "nn")]
         pub nn_result: Option<core_types::nn::NnResult>,
     }
