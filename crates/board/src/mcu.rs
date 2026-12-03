@@ -83,6 +83,10 @@ pub struct McuDef {
     /// 5), resolved and checked by [`crate::layout`].
     #[serde(default)]
     pub boot_layout: Option<BootLayoutDef>,
+    /// What the chip can give a neural network (`[nn]`, ADR-0054 section
+    /// 7); absent: nothing ([`crate::nn`]).
+    #[serde(default)]
+    pub nn: Option<crate::nn::NnBudget>,
 }
 
 /// Ways a chip's ROM loader can be entered ([`RomLoaderDef::entry`]).

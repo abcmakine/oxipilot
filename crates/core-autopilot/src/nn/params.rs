@@ -43,3 +43,41 @@ oxi_params::group! {
         pub hover_hash: i32 = 0 as "NN_HOVER_HASH", range -2147483648..=2147483647, flags [DISARMED_ONLY];
     }
 }
+
+oxi_params::group! {
+    /// Neural network: the platform's side (stage NNb/NNc): which result
+    /// instance feeds each port, the on-board runner and the companion
+    /// link. Read by the firmware and `sim-runner`, never by the step.
+    pub struct NnPlatformParams in "Neural network", class MULTIROTOR {
+        /// Monitor port: the result instance it takes, 0 (default) the on-board runner, 1 a companion over MAVLink (OXI_NN_RESULT)
+        pub mon_src: i32 = 0 as "NN_MON_SRC", range 0..=1;
+        /// Rate feedforward port: the result instance it takes (0 on-board runner, 1 companion)
+        pub rate_ff_src: i32 = 0 as "NN_RATE_FF_SRC", range 0..=1;
+        /// Rate set-point residual port: the result instance it takes (0 on-board runner, 1 companion)
+        pub rate_sp_src: i32 = 0 as "NN_RATE_SP_SRC", range 0..=1;
+        /// Acceleration residual port: the result instance it takes (0 on-board runner, 1 companion)
+        pub acc_src: i32 = 0 as "NN_ACC_SRC", range 0..=1;
+        /// Hover-thrust correction port: the result instance it takes (0 on-board runner, 1 companion)
+        pub hover_src: i32 = 0 as "NN_HOVER_SRC", range 0..=1;
+        /// The on-board runner's rate (the reference runner on the NN executor, result instance 0); 0 stops it
+        pub run_hz: i32 = 50 as "NN_RUN_HZ", range 0..=1000, unit "Hz";
+        /// The port the on-board runner's results are for (0 monitor, 1 rate feedforward, 2 rate set-point residual, 3 acceleration residual, 4 hover thrust)
+        pub run_port: i32 = 0 as "NN_RUN_PORT", range 0..=4;
+        /// The on-board runner's input 0: an index of the observation vector (default 4, RATE_X)
+        pub run_in0: i32 = 4 as "NN_RUN_IN0", range 0..=63;
+        /// The on-board runner's input 1: an index of the observation vector (default 5, RATE_Y)
+        pub run_in1: i32 = 5 as "NN_RUN_IN1", range 0..=63;
+        /// The on-board runner's input 2: an index of the observation vector (default 6, RATE_Z)
+        pub run_in2: i32 = 6 as "NN_RUN_IN2", range 0..=63;
+        /// The on-board runner's input 3: an index of the observation vector (default 26, MOTOR_0)
+        pub run_in3: i32 = 26 as "NN_RUN_IN3", range 0..=63;
+        /// The on-board runner's input 4: an index of the observation vector (default 34, BAT_V)
+        pub run_in4: i32 = 34 as "NN_RUN_IN4", range 0..=63;
+        /// The on-board runner's input 5: an index of the observation vector (default 35, BAT_A)
+        pub run_in5: i32 = 35 as "NN_RUN_IN5", range 0..=63;
+        /// The most of the time the on-board runner may take, over its own last second (it skips a turn above it)
+        pub duty_max: i32 = 50 as "NN_DUTY_MAX", range 1..=90, unit "%";
+        /// Rate of the observation vector sent to a companion over MAVLink (OXI_NN_SNAPSHOT) while NN_ENABLE is 1; 0 (default) sends none
+        pub tx_hz: i32 = 0 as "NN_TX_HZ", range 0..=250, unit "Hz";
+    }
+}

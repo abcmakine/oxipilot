@@ -79,12 +79,15 @@ use core_types::{Inputs, Outputs, Vec3};
 
 use crate::Autopilot;
 use crate::nn::params::NnParams;
+pub use port::Tally;
 use port::{Port, PortConfig, Tick};
 
 /// The ports' state, in the order of `NnPort::ALL`.
 #[derive(Clone, Debug)]
 pub struct Nn {
     ports: [Port; NN_PORTS],
+    /// What each port did with its results (for the platform's status).
+    tally: [Tally; NN_PORTS],
     /// `NN_ENABLE` was 1 on the last step (a change to 0 resets the ports).
     on: bool,
     /// The torque the last step commanded (the observation vector).
@@ -106,6 +109,14 @@ impl Nn {
                 Port::new(accel::SPEC),
                 Port::new(hover::SPEC),
             ],
+            tally: [Tally {
+                ok: 0,
+                foreign: 0,
+                shape: 0,
+                stale: 0,
+                nonfinite: 0,
+                ood: 0,
+            }; NN_PORTS],
             on: false,
             last_torque: Vec3::ZERO,
             position_control: false,
@@ -156,6 +167,18 @@ impl Default for Nn {
     }
 }
 
+/// The outputs a result for port `p` carries (`NnResult::len`).
+#[must_use]
+pub const fn port_len(p: NnPort) -> u8 {
+    match p {
+        NnPort::Monitor => monitor::SPEC.len,
+        NnPort::RateFeedforward => rate_ff::SPEC.len,
+        NnPort::RateSetpointResidual => rate_residual::SPEC.len,
+        NnPort::AccelerationResidual => accel::SPEC.len,
+        NnPort::HoverThrust => hover::SPEC.len,
+    }
+}
+
 /// A port's runtime settings from the `NN` group.
 fn config(p: &NnParams, port: NnPort) -> PortConfig {
     #[allow(
@@ -180,12 +203,19 @@ fn config(p: &NnParams, port: NnPort) -> PortConfig {
 impl Autopilot {
     /// The ports' step (before control): each port takes this step's
     /// result if it is its own, and its status goes into `out.nn`. With
-    /// `NN_ENABLE` 0 this is one branch and every port reports off.
+    /// `NN_ENABLE` 0 this is one branch (the ports' code is out of line)
+    /// and every port reports off.
+    #[inline]
     pub(crate) fn nn_ports(&mut self, input: &Inputs<'_>, out: &mut Outputs) {
+        if self.params.nn.enable == 1 || self.nn.on {
+            self.nn_ports_on(input, out);
+        }
+    }
+
+    #[inline(never)]
+    fn nn_ports_on(&mut self, input: &Inputs<'_>, out: &mut Outputs) {
         if self.params.nn.enable != 1 {
-            if self.nn.on {
-                self.nn = Nn::new();
-            }
+            self.nn = Nn::new();
             return;
         }
         self.nn.on = true;
@@ -203,18 +233,32 @@ impl Autopilot {
                 flying: armed && !self.landed,
                 result: result.filter(|r| r.port == p as u8),
             };
-            out.nn[i] = self.nn.ports[i].step(&config(&self.params.nn, p), &tick);
+            out.nn[i] =
+                self.nn.ports[i].step(&config(&self.params.nn, p), &tick, &mut self.nn.tally[i]);
         }
     }
 
     /// What the observation vector needs of this step's outputs (after
     /// control); nothing with `NN_ENABLE` 0.
+    #[inline]
     pub(crate) fn nn_record(&mut self, out: &Outputs) {
-        if self.params.nn.enable != 1 {
-            return;
+        if self.nn.on {
+            self.nn.last_torque = out.demanded_wrench.torque_nm;
+            self.nn.position_control = out.control_mode == core_types::ControlMode::PositionControl;
         }
-        self.nn.last_torque = out.demanded_wrench.torque_nm;
-        self.nn.position_control = out.control_mode == core_types::ControlMode::PositionControl;
+    }
+
+    /// What port `p` did with its results since `NN_ENABLE` went to 1
+    /// (zero while it is 0), for the platform's status line.
+    #[must_use]
+    pub fn nn_tally(&self, p: NnPort) -> Tally {
+        self.nn.tally[p as usize]
+    }
+
+    /// Whether the door ran in the last step (`NN_ENABLE` 1).
+    #[must_use]
+    pub const fn nn_on(&self) -> bool {
+        self.nn.on
     }
 
     /// What a port adds this step (`None`: nothing), for tests and

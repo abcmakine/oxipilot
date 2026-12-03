@@ -88,6 +88,10 @@ oxi_params::table! {
         /// Neural network (ADR-0054).
         #[cfg(feature = "nn")]
         pub nn: crate::nn::params::NnParams,
+        /// Neural network, the platform's side: sources, the on-board
+        /// runner, the companion link (ADR-0054 NNb, NNc).
+        #[cfg(feature = "nn")]
+        pub nn_platform: crate::nn::params::NnPlatformParams,
     }
 }
 
@@ -498,9 +502,9 @@ mod tests {
         // GYRO_RPM_MIN (the gyro's RPM notch), which the image predates;
         // with the plane class (ADR-0052) also FW_AIRFRAME, the three
         // FW_TRIM_* and FRAME_CLASS; with the neural-network door
-        // (ADR-0054) the 17 NN_* parameters.
+        // (ADR-0054) the 32 NN_* parameters.
         let plane = if cfg!(feature = "plane") { 5 } else { 0 };
-        let nn = if cfg!(feature = "nn") { 17 } else { 0 };
+        let nn = if cfg!(feature = "nn") { 32 } else { 0 };
         assert_eq!(Params::COUNT, 134 + plane + nn);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());

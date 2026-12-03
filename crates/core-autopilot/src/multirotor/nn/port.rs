@@ -144,8 +144,62 @@ pub struct Port {
 /// Why a result is not taken.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Refused {
+    /// Another model's hash.
     Model,
+    /// Not the port's length.
     Shape,
+    /// Older than the port's maximum age, or a `seq` in the future.
+    Stale,
+    /// A non-finite output.
+    NonFinite,
+    /// Out of distribution, at a port that refuses it.
+    Ood,
+}
+
+/// What a port did with the results it was given, counted since `NN_ENABLE`
+/// went to 1 (wrapping): for the platform's status line, not logged (the
+/// log has each result and each port's state).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Tally {
+    /// Taken.
+    pub ok: u32,
+    /// Refused: another model's hash.
+    pub foreign: u32,
+    /// Refused: not the port's length.
+    pub shape: u32,
+    /// Refused: too old, or from the future.
+    pub stale: u32,
+    /// Refused: a non-finite output.
+    pub nonfinite: u32,
+    /// Refused: out of distribution (in-loop ports).
+    pub ood: u32,
+}
+
+impl Tally {
+    /// The sum of two tallies (every port's, for one line).
+    #[must_use]
+    pub const fn plus(self, o: Self) -> Self {
+        Self {
+            ok: self.ok.wrapping_add(o.ok),
+            foreign: self.foreign.wrapping_add(o.foreign),
+            shape: self.shape.wrapping_add(o.shape),
+            stale: self.stale.wrapping_add(o.stale),
+            nonfinite: self.nonfinite.wrapping_add(o.nonfinite),
+            ood: self.ood.wrapping_add(o.ood),
+        }
+    }
+
+    fn count(&mut self, r: Result<(), Refused>) {
+        let n = match r {
+            Ok(()) => &mut self.ok,
+            Err(Refused::Model) => &mut self.foreign,
+            Err(Refused::Shape) => &mut self.shape,
+            Err(Refused::Stale) => &mut self.stale,
+            Err(Refused::NonFinite) => &mut self.nonfinite,
+            Err(Refused::Ood) => &mut self.ood,
+        };
+        *n = n.wrapping_add(1);
+    }
 }
 
 impl Port {
@@ -192,19 +246,24 @@ impl Port {
         r: &NnResult,
         cfg: &PortConfig,
         tick: &Tick<'_>,
-    ) -> Result<[f32; NN_TERM_MAX], Option<Refused>> {
+    ) -> Result<[f32; NN_TERM_MAX], Refused> {
         if r.model_hash != cfg.hash {
-            return Err(Some(Refused::Model));
+            return Err(Refused::Model);
         }
         let n = usize::from(self.spec.len);
         if r.len != self.spec.len || n > NN_TERM_MAX || n == 0 {
-            return Err(Some(Refused::Shape));
+            return Err(Refused::Shape);
         }
         let fresh =
             Self::age(tick.seq, r.seq).is_some_and(|a| a <= self.spec.max_age(tick.loop_hz));
-        if !fresh || !r.y[..n].iter().all(|v| v.is_finite()) || (self.spec.refuse_ood && r.ood > 0)
-        {
-            return Err(None);
+        if !fresh {
+            return Err(Refused::Stale);
+        }
+        if !r.y[..n].iter().all(|v| v.is_finite()) {
+            return Err(Refused::NonFinite);
+        }
+        if self.spec.refuse_ood && r.ood > 0 {
+            return Err(Refused::Ood);
         }
         let mut y = [0.0; NN_TERM_MAX];
         y[..n].copy_from_slice(&r.y[..n]);
@@ -238,8 +297,9 @@ impl Port {
         }
     }
 
-    /// One step; the port's status for `Outputs::nn`.
-    pub fn step(&mut self, cfg: &PortConfig, tick: &Tick<'_>) -> NnPortStatus {
+    /// One step; the port's status for `Outputs::nn`. What it did with
+    /// this step's result is counted in `tally`.
+    pub fn step(&mut self, cfg: &PortConfig, tick: &Tick<'_>, tally: &mut Tally) -> NnPortStatus {
         let mode = if (0..=2).contains(&cfg.mode) {
             cfg.mode
         } else {
@@ -258,7 +318,9 @@ impl Port {
         // 1. The incoming result.
         let mut refused = false;
         if let Some(r) = tick.result {
-            match self.check(r, cfg, tick) {
+            let verdict = self.check(r, cfg, tick);
+            tally.count(verdict.map(|_| ()));
+            match verdict {
                 Ok(y) => {
                     // Not over a newer one (results out of order).
                     let newer = self.last.is_none_or(|(seq, _)| {
@@ -271,7 +333,7 @@ impl Port {
                 }
                 Err(why) => {
                     refused = true;
-                    if why == Some(Refused::Model) && !self.mismatch_said {
+                    if why == Refused::Model && !self.mismatch_said {
                         self.mismatch_said = true;
                         events |= port_events::MODEL_MISMATCH;
                     }

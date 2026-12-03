@@ -293,3 +293,18 @@ the class's name.
 | `NN_HOVER_MODE` | int32 | 0 | 0 .. 2 | - | yes | multirotor | Hover-thrust correction port (added to the hover-thrust estimate, bound 0.05): 0 (default) off, 1 shadow, 2 active |
 | `NN_HOVER_GAIN` | float | 1 | 0 .. 1 | - | no | multirotor | Hover-thrust correction port: fraction of its hard bound that applies |
 | `NN_HOVER_HASH` | int32 | 0 | -2147483600 .. 2147483600 | - | yes | multirotor | Hover-thrust correction port: the model hash whose results it takes |
+| `NN_MON_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Monitor port: the result instance it takes, 0 (default) the on-board runner, 1 a companion over MAVLink (OXI_NN_RESULT) |
+| `NN_RATE_FF_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Rate feedforward port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_RATE_SP_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Rate set-point residual port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_ACC_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Acceleration residual port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_HOVER_SRC` | int32 | 0 | 0 .. 1 | - | no | multirotor | Hover-thrust correction port: the result instance it takes (0 on-board runner, 1 companion) |
+| `NN_RUN_HZ` | int32 | 50 | 0 .. 1000 | Hz | no | multirotor | The on-board runner's rate (the reference runner on the NN executor, result instance 0); 0 stops it |
+| `NN_RUN_PORT` | int32 | 0 | 0 .. 4 | - | no | multirotor | The port the on-board runner's results are for (0 monitor, 1 rate feedforward, 2 rate set-point residual, 3 acceleration residual, 4 hover thrust) |
+| `NN_RUN_IN0` | int32 | 4 | 0 .. 63 | - | no | multirotor | The on-board runner's input 0: an index of the observation vector (default 4, RATE_X) |
+| `NN_RUN_IN1` | int32 | 5 | 0 .. 63 | - | no | multirotor | The on-board runner's input 1: an index of the observation vector (default 5, RATE_Y) |
+| `NN_RUN_IN2` | int32 | 6 | 0 .. 63 | - | no | multirotor | The on-board runner's input 2: an index of the observation vector (default 6, RATE_Z) |
+| `NN_RUN_IN3` | int32 | 26 | 0 .. 63 | - | no | multirotor | The on-board runner's input 3: an index of the observation vector (default 26, MOTOR_0) |
+| `NN_RUN_IN4` | int32 | 34 | 0 .. 63 | - | no | multirotor | The on-board runner's input 4: an index of the observation vector (default 34, BAT_V) |
+| `NN_RUN_IN5` | int32 | 35 | 0 .. 63 | - | no | multirotor | The on-board runner's input 5: an index of the observation vector (default 35, BAT_A) |
+| `NN_DUTY_MAX` | int32 | 50 | 1 .. 90 | % | no | multirotor | The most of the time the on-board runner may take, over its own last second (it skips a turn above it) |
+| `NN_TX_HZ` | int32 | 0 | 0 .. 250 | Hz | no | multirotor | Rate of the observation vector sent to a companion over MAVLink (OXI_NN_SNAPSHOT) while NN_ENABLE is 1; 0 (default) sends none |

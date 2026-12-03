@@ -477,6 +477,8 @@ pub(crate) fn install_ctrl(
         mag_seen: 0,
         rpm_seen: 0,
         gcs_seen: 0,
+        #[cfg(feature = "nn")]
+        nn: nn::Feed::new(),
         param_rx: params::CHANGES.subscribe(),
         cmd_rx: COMMANDS.subscribe(),
         since_table: table_every,

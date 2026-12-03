@@ -43,6 +43,7 @@ oxi-osd = { version = "0.0.1", path = "../osd" }
 oxi-hal = { version = "0.0.1", path = "../hal" }
 platform-embassy = { version = "0.0.1", path = "../platform-embassy" }
 core-math = { version = "0.0.1", path = "../core-math" }
+core-nn = { version = "0.0.1", path = "../core-nn", optional = true }  # the reference runner, NN-capable images only
 libm = "0.2"
 critical-section = "1.2.0"
 
@@ -52,7 +53,7 @@ critical-section = "1.2.0"
 oxi-board = { path = "../board", features = ["std"] }
 
 [features]
-default = ["mcu-stm32f405", "class-multirotor"]
+default = ["mcu-stm32f405", "class-multirotor", "nn"]
 # The MCU family (ADR-0033 Decision 1): one feature per MCU table
 # (`mcu/<name>.toml`), exactly one enabled. Each names the table's
 # `embassy_chip` and its `family`; build.rs refuses a build where the
@@ -74,6 +75,13 @@ class-multirotor = []
 # multirotor code is still compiled into every build (a plane-only build
 # is a later stage).
 class-plane = ["core-autopilot/plane"]
+# The neural-network door (ADR-0054, stage NNb): the core's NN contract,
+# the NN topics, the NN executor and its runner, the companion messages.
+# Set by tools/fw-build.sh when the board's [nn] budget (its MCU table's,
+# lowered by the board file) is above zero; build.rs refuses a build where
+# the feature and the files disagree. Without it the image is the one built
+# before the door, byte for byte. The default board (GEPRC F405) has it.
+nn = ["core-types/nn", "core-autopilot/nn", "oxi-log/nn", "oxi-mavlink/nn", "dep:core-nn"]
 # Tiered capability profiles (plan §5.5); the driver tiers went with
 # ADR-0047 DM2.
 tier2 = []

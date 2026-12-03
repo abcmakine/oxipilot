@@ -5,7 +5,7 @@
 
 use core_types::nn::{NN_OUT_MAX, NN_TERM_MAX, NnPortState, NnResult, port_events};
 
-use super::port::{Bound, DECAY_S, Port, PortConfig, PortSpec, Tick};
+use super::port::{Bound, DECAY_S, Port, PortConfig, PortSpec, Tally, Tick};
 
 const HZ: f32 = 1000.0;
 const DT: f32 = 1.0 / HZ;
@@ -60,6 +60,7 @@ fn run(
                 flying,
                 result: r.as_ref(),
             },
+            &mut Tally::default(),
         );
     }
     (st, seq)
@@ -116,6 +117,7 @@ fn clamped_at(spec: &PortSpec, gain: f32) {
                 flying: true,
                 result: Some(&r),
             },
+            &mut Tally::default(),
         );
         if !spec.actuates() {
             assert_eq!(st.term[0], 1.0e3, "the monitor's score is the raw value");
@@ -243,6 +245,7 @@ pub fn a_saturated_port_latches_until_disarm(spec: &PortSpec) {
             flying: false,
             result: None,
         },
+        &mut Tally::default(),
     );
     let (st, _) = run(&mut p, &cfg(0.0), seq + 1, 10, true, &|s| {
         Some(result(spec, s - 1, 0.0))
@@ -300,6 +303,7 @@ pub fn another_model_is_ignored(spec: &PortSpec) {
                 flying: true,
                 result: Some(&r),
             },
+            &mut Tally::default(),
         );
         if st.events & port_events::MODEL_MISMATCH != 0 {
             assert!(first.is_none(), "said once");

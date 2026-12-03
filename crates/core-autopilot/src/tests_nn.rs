@@ -234,3 +234,56 @@ fn the_snapshot_is_the_last_step_in_si_units() {
     assert!(o.x[s::RATE_X].is_finite());
     assert!(o.x[s::HOVER_THRUST].is_finite());
 }
+
+#[test]
+fn a_shadow_monitor_judges_results_on_the_ground_and_counts_each_refusal() {
+    // The bench case: disarmed, landed, the monitor in shadow. It reports
+    // its state and age and counts what it took and why it refused,
+    // without acting.
+    let mut a = Autopilot::new(Config::sitl());
+    set(&mut a, "NN_ENABLE", 1);
+    set(&mut a, "NN_MON_MODE", 1);
+    set(&mut a, "NN_MON_HASH", HASH);
+    let idle = rc8(1000, 1000);
+    step(&mut a, 0, idle, None);
+    let score = |a: &Autopilot, v: f32| {
+        let mut r = result(a, NnPort::Monitor, v);
+        r.len = crate::nn::port_len(NnPort::Monitor);
+        r
+    };
+    let r = score(&a, 0.5);
+    let o = step(&mut a, 1, idle, Some(r));
+    assert!(!a.mode().allows_armed());
+    assert_eq!(o.nn[0].state, NnPortState::Shadow);
+    assert_eq!(o.nn[0].age, 1);
+    assert_eq!(o.nn[0].term[0], 0.5, "the score is visible");
+    assert!(
+        a.nn_port_applied(NnPort::Monitor).is_none(),
+        "shadow never acts"
+    );
+    let mut foreign = score(&a, 0.5);
+    foreign.model_hash ^= 1;
+    step(&mut a, 2, idle, Some(foreign));
+    let mut stale = score(&a, 0.5);
+    stale.seq = stale.seq.wrapping_sub(10_000);
+    step(&mut a, 3, idle, Some(stale));
+    let r = score(&a, f32::NAN);
+    step(&mut a, 4, idle, Some(r));
+    let mut short = score(&a, 0.5);
+    short.len = 2;
+    step(&mut a, 5, idle, Some(short));
+    let t = a.nn_tally(NnPort::Monitor);
+    assert_eq!(
+        (t.ok, t.foreign, t.stale, t.nonfinite, t.shape),
+        (1, 1, 1, 1, 1)
+    );
+    // A result for another port is not the monitor's.
+    let r = result(&a, NnPort::HoverThrust, 0.0);
+    step(&mut a, 6, idle, Some(r));
+    assert_eq!(a.nn_tally(NnPort::Monitor).ok, 1);
+    // NN_ENABLE 0 clears the counts.
+    set(&mut a, "NN_ENABLE", 0);
+    step(&mut a, 7, idle, None);
+    assert_eq!(a.nn_tally(NnPort::Monitor), crate::nn::Tally::default());
+    assert!(!a.nn_on());
+}

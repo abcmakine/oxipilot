@@ -19,6 +19,7 @@
 //! - [`norm`]: input clamp and normalisation, output scale.
 //! - [`model`]: a whole network ([`Mlp`]) and its forward pass.
 //! - [`hash`]: the model's identity, as the log header will carry it.
+//! - [`pass`]: a forward pass one layer at a time (a task yields between).
 //! - [`testkit`]: `model_tests!`, the tests every generated model gets.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -39,6 +40,7 @@ pub mod hash;
 pub mod model;
 pub mod models;
 pub mod norm;
+pub mod pass;
 pub mod testkit;
 
 pub use activation::Activation;

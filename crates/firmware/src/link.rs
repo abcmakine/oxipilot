@@ -43,6 +43,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
     // hundred bytes a second.
     let stream = !radio && log::stream_selected();
     let mut tx = log::StreamTx::new();
+    // The observation vector to a companion (ADR-0054 NNc).
+    #[cfg(feature = "nn")]
+    let mut nn_tx = nn::LinkTx::new();
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
@@ -85,8 +88,14 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
             // With the stream the loop turns every few milliseconds to
             // send it; the telemetry keeps its 40 ms pace by the clock.
             let now = embassy_time::Instant::now();
-            let due = !stream || now >= next_tick;
-            if due && stream {
+            // Sending snapshots to a companion turns the loop as often as
+            // the stream does: the telemetry is paced by the clock then too.
+            #[cfg(feature = "nn")]
+            let paced = stream || nn_tx.active();
+            #[cfg(not(feature = "nn"))]
+            let paced = stream;
+            let due = !paced || now >= next_tick;
+            if due && paced {
                 next_tick = if now > next_tick + TELEMETRY_TICK {
                     now + TELEMETRY_TICK
                 } else {
@@ -167,6 +176,17 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     // valid (40 B a frame).
                     add(7, &|b, s| encode(&h, s, VEHICLE, b), &mut seq);
                 }
+                #[cfg(feature = "nn")]
+                let nn_line = (tick % 50 == 42 && nn::on()).then(|| {
+                    let mut t = TextBuf { b: [0; 50], n: 0 };
+                    nn::text(&mut t, (tick / 50) % nn::LINES);
+                    StatusText {
+                        severity: severity::INFO,
+                        text: Text50(t.b),
+                    }
+                });
+                #[cfg(not(feature = "nn"))]
+                let nn_line: Option<StatusText> = None;
                 if let Some(st) = notices::take() {
                     // An arm refusal or a mode change at once, not in the 1 Hz
                     // rotation; only the rotation's text slot gives way, never
@@ -189,6 +209,10 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     // B7a: every 2 s, between the rotation's lines, while
                     // disarmed and an arm request would be refused.
                     let st = notices::prearm_text(code);
+                    add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                } else if let Some(st) = nn_line {
+                    // The neural-network door's lines (ADR-0054), every
+                    // 2 s in turn, while NN_ENABLE is 1.
                     add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
                 } else if !radio && tick % 25 == 18 && (usb_show > 0 || tick % 375 == 18) {
                     // The USB receive lines (bench 2026-11-21), one a second
@@ -428,6 +452,14 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     broken = true;
                 }
             }
+            // The observation vector to a companion, at NN_TX_HZ.
+            #[cfg(feature = "nn")]
+            if !broken && let Some(m) = nn_tx.due() {
+                let mut b = [0u8; MAX_FRAME_LEN];
+                let n = encode(&m, seq, VEHICLE, &mut b);
+                seq = seq.wrapping_add(1);
+                broken = write(&mut class, &b[..n]).await.is_err();
+            }
             // ADS-B traffic after the telemetry, a bounded number per pass;
             // what the ring dropped meanwhile is lost (the next reports
             // are newer).
@@ -495,6 +527,8 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
             // read whatever this loop is doing; ending the wait here
             // cancels nothing in the USB driver.
             let poll_ms = if streaming || stream { 5 } else { 40 };
+            #[cfg(feature = "nn")]
+            let poll_ms = nn_tx.poll_ms(poll_ms);
             let now_ms = embassy_time::Instant::now().as_millis();
             if let Ok(n) = embassy_time::with_timeout(
                 embassy_time::Duration::from_millis(poll_ms),
@@ -835,6 +869,11 @@ pub(crate) async fn handle_frame(f: &Frame, radio: bool, class: &mut Transport, 
         let _ = RADIO_UP_FRAMES.fetch_add(1, Ordering::Relaxed);
     } else {
         USB_RX.frames.fetch_add(1, Ordering::Relaxed);
+    }
+    // A companion's result (ADR-0054 NNc): result instance 1.
+    #[cfg(feature = "nn")]
+    if nn::companion_frame(f) {
+        return;
     }
     if let Some(c) = f.parse::<CommandLong>() {
         handle_command(&c, class, seq).await;
