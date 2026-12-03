@@ -3,7 +3,10 @@
 
 **Status:** Proposed (2026-12-03), by a worker session for the
 coordinator; decision-log row DL-new. Docs only, no code. The owner
-decides the open questions in section 10. Builds on ADR-0002 (the loop
+decides the open questions in section 10. The owner (2026-12-03):
+kept as a decision for later, not coded for now; the vehicle profile
+(section 4.5) stays in it as an option. Section 12 compares the plan
+with PX4 for when the topic is taken up again. Builds on ADR-0002 (the loop
 outside the executor), ADR-0003 (the core sees no hardware), ADR-0010
 (the HAL surface), ADR-0026 (the step's machine code), ADR-0031 (OxiBus)
 and ADR-0049 (gates over every board file). Fills the placeholder crate
@@ -487,3 +490,24 @@ that runs on a board is seen on the board before it merges (DL303).
 - **Raw sensor bytes (feeding the drivers simulated register reads).**
   Would exercise the drivers, but needs a simulated chip per driver and
   bus timing over USB that a desktop OS cannot give.
+
+## 12. Comparison with PX4
+
+Written 2026-12-03 for when the topic is taken up again. PX4 here means
+its HITL as its user guide describes it; the reads are logged in
+`docs/clean-room-policy.md`.
+
+| Topic | PX4 | This ADR | Difference |
+|---|---|---|---|
+| How HIL is switched on | The parameter `SYS_HITL` on the flight firmware; the start-up script then starts the simulated drivers and keeps the real outputs off | A separate image (feature `hil`) with no output driver compiled (4.1, 4.2) | Stricter: a stale parameter cannot bring the motor pins back; the cost is a separate image to load |
+| The set-up | The flight controller in the vehicle, wired as it flies, the vehicle on the bench as if live | The board profile (desk, USB only) first; the vehicle profile as an option (4.5) | The vehicle profile matches PX4; the board profile is ours |
+| Motor outputs | Disabled in HITL | Not compiled, checked on the binary | Same result, enforced at build instead of at start-up |
+| Timing | No lock-step in HITL (lock-step is SITL's), real time | No lock-step; the host sends ahead by a fixed delay `D`, 5 ms (5.2) | Same base; our margin is explicit |
+| Messages | `HIL_SENSOR`, `HIL_GPS`, `HIL_ACTUATOR_CONTROLS` (`common.xml`) | The same, plus `BATTERY_STATUS` in the board profile (3) | Same contract, so other simulators can speak to the board |
+| Battery | Simulated on the board | Board profile: the host's pack model; vehicle profile: the real pack (4.5) | Either way is possible (open question 3) |
+| Remote ID | Its arming check is off by default | `RID_REQUIRED` 0 on the bench | Same result |
+| Mount rotation | The simulator sends body-frame data; the board rotation stays zero in HITL | Left out at first (open question 6) | Same |
+| Ground station | Connects through the simulator, which forwards | `sim-runner` forwards (open question 7) | Same |
+| A pack connected | No refusal; the guide says to remove the propellers | Board profile: refused above 2.5 V (4.4); vehicle profile: allowed | Stricter in the board profile |
+| Ground station display | No HIL-specific view | A HIL banner in OxiDeck from the heartbeat flag, later a start button (open question 5) | Ours is extra |
+| Physics on the MCU | SIH (`SYS_HITL` 2) | Rejected for now, on the validation list (section 11) | PX4 has it; we do not yet |
