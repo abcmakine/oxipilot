@@ -195,6 +195,13 @@ impl<const N: usize> BlockWriter<N> {
     /// [`EncodeError::TooLarge`] when time went backwards or the block
     /// would exceed the frame length limit.
     pub fn push(&mut self, t: Timestamp, i: &Inputs<'_>) -> Result<(), EncodeError> {
+        // A block's mask has no free bit for a network's result: such a
+        // step goes in a `STEP` frame (ADR-0054; the firmware's writer
+        // does that in stage NNb).
+        #[cfg(feature = "nn")]
+        if i.nn_result.is_some() {
+            return Err(EncodeError::TooLarge);
+        }
         let cap = self
             .out
             .len()

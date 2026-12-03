@@ -121,6 +121,13 @@ impl<'a> Reader<'a> {
         Ok(b)
     }
 
+    /// Whether every byte was read (a record's optional tail, schema 31).
+    #[cfg(feature = "nn")]
+    #[must_use]
+    pub const fn at_end(&self) -> bool {
+        self.pos >= self.buf.len()
+    }
+
     /// Returns an error if unread bytes are left.
     ///
     /// # Errors
@@ -290,6 +297,17 @@ macro_rules! wire_struct {
             }
             fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
                 Ok(Self { $( $f: Wire::get(r)?, )* })
+            }
+        }
+    };
+    // Fields encoded in order; the rest (not in this record) from `$rest`.
+    ($t:ident { $($f:ident),* $(,)? } .. $rest:expr) => {
+        impl Wire for $t {
+            fn put(&self, w: &mut Writer<'_>) {
+                $( self.$f.put(w); )*
+            }
+            fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+                Ok(Self { $( $f: Wire::get(r)?, )* ..$rest })
             }
         }
     };
@@ -581,6 +599,7 @@ wire_struct!(ComplianceVerdict {
     max_speed_mps,
     max_alt_m
 });
+#[cfg(not(feature = "nn"))]
 wire_struct!(Outputs {
     actuators,
     state,
@@ -593,6 +612,22 @@ wire_struct!(Outputs {
     rate_sp_rps,
     height_m
 });
+// The ports' status is the record's optional tail (`crate::nn_tail`).
+#[cfg(feature = "nn")]
+wire_struct!(
+    Outputs {
+        actuators,
+        state,
+        mode,
+        control_mode,
+        demanded_wrench,
+        compliance,
+        events,
+        step_duration,
+        rate_sp_rps,
+        height_m
+    }..Outputs::default()
+);
 
 wire_enum!(GnssFixType {
     NoFix = 0,

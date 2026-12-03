@@ -168,7 +168,7 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         return Err(ReplayError::NoHeader);
     }
     if let Some(log) = LogHeader::schema_of(first.payload)
-        && log != oxi_log::SCHEMA_VERSION
+        && !oxi_log::reads_schema(log)
     {
         return Err(ReplayError::OtherSchema { log });
     }
@@ -359,6 +359,9 @@ pub fn compare(logged: &Outputs, actual: &Outputs, tol: f32) -> Vec<(&'static st
         step_duration: _,
         rate_sp_rps: _,
         height_m: _,
+        // The neural-network ports' status (ADR-0054; replay is built with
+        // the door, `oxi-log`'s `nn`).
+        nn: _,
     } = logged;
 
     let mut d = Vec::new();
@@ -383,6 +386,7 @@ pub fn compare(logged: &Outputs, actual: &Outputs, tol: f32) -> Vec<(&'static st
     exact!("control_mode", control_mode);
     exact!("events", events);
     exact!("compliance", compliance);
+    exact!("nn", nn);
     exact!("actuators.motor_count", actuators.motor_count);
     exact!("actuators.servo_count", actuators.servo_count);
     exact!("actuators.saturation", actuators.saturation);
