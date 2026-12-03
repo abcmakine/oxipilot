@@ -2,7 +2,7 @@
 # ADR-0054: Neural networks: an open door in the loop
 
 **Status:** Proposed (2026-12-02, rewritten 2026-12-03), by a worker
-session for the coordinator; decision-log row DL-new. Stages in section
+session for the coordinator; decision-log row DL-new-adr. Stages in section
 13; NN1 (the reference runner `core-nn` and `tools/nngen`) is built as
 a prototype for review, the rest is plan. Holds ADR-0002 (the step is
 not async), ADR-0003 (the core cannot see the HAL), ADR-0006 (bit-exact
