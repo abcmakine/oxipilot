@@ -1,318 +1,269 @@
-# Add a neural network
+# Connect a neural network
 
 > **Status.** ADR-0054 (`docs/adr/0054-neural-network-in-the-loop.md`,
-> Proposed). Stage NN1 exists: `crates/core-nn`, `tools/nngen`,
-> `tools/nn-train/golden.py` and the example model `models/example-mlp/`;
-> the walkthrough's steps 1 to 4 are real commands. Everything marked
-> *(planned, NNx)* is the design of a later stage, not code yet; each
-> stage updates this page.
+> Proposed). What exists today is the optional reference runner (stage
+> NN1): `crates/core-nn`, `tools/nngen`, `tools/nn-train/golden.py` and
+> the example model `models/example-mlp/`; its commands below are real.
+> Everything marked *(planned, NNx)* is the design of a later stage, not
+> code yet; each stage updates this page.
 
-A network in Oxipilot is a small fixed-size MLP (`core-nn`) attached to
-a classical vehicle at a named **insertion point**. The classical path
-always runs; the network adds a bounded term, a score, or (much later)
-a whole mode. A network that is missing, late, out of range or too big
-for the board is `None`, and `None` is the vehicle as it flies without
-one. Read [Life of a control step](../architecture/control-step.md) and
-[Timing](../architecture/timing.md) first.
-
-```text
-              step k (TIM6, synchronous, bounded)
-  state ──> fill snapshot ──> [ run or fetch model ] ──> result (seq, age)
-                                                            │
-  classical term ───────────────────────────────┐           ▼
-                                                ├──> + clamp(bound) -> slew -> x blend
-                                                ▼
-                                       allocator -> output check -> motors
-```
-
-## Where things go
-
-| You write | Path |
-|---|---|
-| the trained model, exported | `models/<name>/model.json` (format `oxipilot-mlp-1`, below); ONNX *(planned, NN1b)* |
-| reference inputs and the trainer's outputs | `models/<name>/golden.json` |
-| the one registration line *(planned, NN3)* | `crates/core-autopilot/src/nn/<point>.rs` |
-| behaviour tests of your own, if any *(planned, NN3)* | `crates/core-autopilot/src/nn/tests.rs` |
-
-| `nngen` writes (never edit) | Path |
-|---|---|
-| the generated model | `crates/core-nn/src/models/<module>.rs` |
-| its module line | `crates/core-nn/src/models/mod.rs` |
-| its test line, `model_tests!(<module>);` | `crates/core-nn/tests/models.rs` |
-
-`<name>` is lower case letters, digits, `-` and `_`, starting with a
-letter; `<module>` is the same with `-` as `_` (`example-mlp` gives
-`example_mlp`).
-
-The format, one JSON file any trainer can write:
+Oxipilot does not decide which network you connect or what it is for.
+It gives you a **door**: a standard observation vector out, a bounded
+result in, through the OxiBus topics every other task already uses
+(ADR-0031). The classical vehicle always flies; your network adds a
+bounded term or a score on top of it. A result that is missing, late,
+out of range or non-finite is `None`, and `None` is the vehicle as it
+flies without a network. Read [Life of a control step](../architecture/control-step.md)
+and [Timing](../architecture/timing.md) first.
 
 ```text
-{ "format": "oxipilot-mlp-1", "name": "<name>",
-  "origin": "where the training data came from", "licence": "licence of the weights",
-  "inputs":  [ { "name": "gyro_x", "unit": "rad/s", "mean": 0, "scale": 0.5, "min": -6, "max": 6 }, ... ],
-  "outputs": [ { "name": "score_a", "unit": "1", "scale": 0.5, "offset": 0.5 }, ... ],
-  "layers":  [ { "activation": "relu", "weights": [[w per input] per output], "bias": [b per output] }, ... ] }
+ control core, every step                         your network, anywhere
+ state ──> NN_SNAPSHOT (observation vector) ────> a task, another core, an NPU,
+                                                   a companion computer, SITL
+ Inputs::nn_result <── NN_RESULT (port, seq, hash, y) <──┘
+       │
+ classical term ──> + clamp(bound) -> slew -> x blend ──> allocator -> output check -> motors
 ```
 
-An input (raw SI units) is clamped to `min..max`, the range of the
-training data, and counted as out of distribution if it was outside;
-then it becomes `(x - mean) * scale`. An output is
-`y * scale + offset`. Activations: `identity`, `relu`, `hardtanh`.
-`weights` is PyTorch's `Linear.weight` (one row per output).
-`golden.json` is `{ "inputs": [[...], ...], "outputs": [[...], ...] }`,
-raw units both, 1 to 256 pairs.
+## The door
 
-## First network in 15 minutes
+- **`NN_SNAPSHOT`** *(planned, NNa/NNb)*: published by the control step
+  after `step`, one per step. Fields: `schema`, `len`, `seq` (the step
+  counter), `t_us`, `flags`, `x: [f32; 64]` in raw SI units.
+- **`NN_RESULT`** *(planned, NNa/NNb)*: published by whoever computes.
+  Fields: `port`, `len`, `seq` (of the snapshot it was computed from),
+  `model_hash`, `ood` (inputs outside the training range),
+  `y: [f32; 8]` in SI units.
+- The step reads the result with `latest()` and never waits for it. A
+  result is ignored when it is older than its port's maximum age, from
+  the future, from another model than the one expected at boot, of the
+  wrong length, non-finite, or (in-loop ports) out of distribution.
+- Two sources (say a firmware task and a companion) are two result
+  instances; the board file chooses one at boot, and `boardlint` refuses
+  two writers of one instance.
+- A board that places no NN task builds the same image, byte for byte,
+  as a build without the NN code (`hotpath`, `size`).
 
-```text
- 1 export      2 golden      3 generate     4 test      5 register     6 fly in SITL
- (any tool)    (trainer or   (nngen)        (cargo)     (1 line,       (shadow,
-               golden.py)                               planned NN3)   planned NN3)
-```
+## The observation vector
 
-**Try the example first** (1 minute): the repository already has one
-model, `models/example-mlp/` (6 inputs, 8 hidden, 2 outputs, 64 MACs;
-demonstration weights, not trained).
+One vector for every network, versioned by `schema`; your model picks
+the indices it needs (listed in its own metadata) and owns its
+normalisation. Schema 1 *(planned, NNa; the exact index table lands with
+it)*:
+
+| Group | Signals | Unit |
+|---|---|---|
+| Attitude | quaternion w, x, y, z | 1 |
+| Rates | body rates; rate set point; rate error | rad/s |
+| Attitude set point | quaternion | 1 |
+| Acceleration | body acceleration | m/s² |
+| Navigation | velocity error, position error (NaN when unknown) | m/s, m |
+| Commands | collective, torque per axis, motor commands | normalised 0..1, -1..1 |
+| Power | battery voltage, current | V, A |
+| Vibration | band energies from the existing filters | (rad/s)² |
+| Model | hover-thrust estimate | normalised |
+| Flags (in `flags`) | armed, mode, landed, failsafe, overloaded, a validity bit per group | bits |
+
+Signals are only ever appended. An unknown value is `NaN` with its
+validity bit clear. A model built for a newer schema than the image is
+refused at boot. At most 64 inputs and 8 outputs.
+
+## The ports
+
+A port is where a result may act. Its bound, slew limit and maximum age
+are constants in the core; a parameter can lower them, never raise
+them. No port reaches the motors: every term enters before the
+allocator and the output check.
+
+| Port | Effect | Hard bound | Slew | Max age at 1 kHz | Execution models |
+|---|---|---|---|---|---|
+| Monitor | score: events, text, log; pre-arm refusal under `NN_STRICT` 1 | no actuation | - | 200 steps | sync, split, async, companion |
+| Rate feedforward | + torque per axis after the PID | 0.10 | 1.0 /s | 2 steps | sync (async only if it delivers in time) |
+| Rate set-point residual | + `rate_sp_rps` | 0.5 rad/s | 10 rad/s² | 5 steps | sync, split, async |
+| Acceleration residual | + acceleration set point | 1.5 m/s² horizontal, 0.15 x hover vertical | 10 m/s³ | 20 steps | sync, split, async, companion |
+| Hover-thrust correction | + hover-thrust estimate | ±0.05 | 0.05 /s | 200 steps | sync, split, async, companion |
+
+The maximum age is what decides where your network can run: a companion
+round trip of several ms is fine for a monitor, useless for rate
+feedforward.
+
+For every additive port, in order: the classical term is computed; your
+term is clamped, slew-limited and multiplied by the blend `b` (0 to 1
+over `NN_RAMP_S` after the first valid result); on `None` the last term
+decays to zero over 0.1 s; on a plausibility fault (at the bound or
+slew-limited for 0.5 s, stale or ood over 10 % of a second, disagreement
+with a classical estimate) it is zero at once and latched off until
+disarm. Parameters *(planned, NNa)*: `NN_<PORT>_MODE` (0 off by default,
+1 shadow, 2 advisory, 3 active), `NN_<PORT>_GAIN`, `NN_RAMP_S`,
+`NN_STRICT` (0: problems drop the port and say why; 1: they refuse
+arming).
+
+## Path 1: a Python network on the simulator *(planned, NNc)*
+
+The recommended first path: no firmware, no Rust.
+
+1. Run the SITL with its MAVLink link:
+
+   ```text
+   cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550
+   ```
+
+   (This command exists today; carrying the snapshot and result messages
+   over it is NNc.)
+2. Your client (any language) receives the decimated snapshot message,
+   runs the network, and sends the result back with the same `seq`, your
+   `port` and `model_hash`.
+3. Set `NN_<PORT>_MODE` to 1 (shadow) and watch the logged term and age;
+   then 3 (active) at a small `NN_<PORT>_GAIN`.
+
+The same client then talks to a real board over USB or a radio link
+(companion computer); only ports with a maximum age of 20 steps and more
+accept it.
+
+## Path 2: in the firmware with the reference runner
+
+`core-nn` runs a small dense MLP (ReLU, hard-tanh, identity) in plain
+Rust, bit for bit the same on the host and the board. Using it is
+optional: your own runtime can publish `NN_RESULT` just as well.
+
+**Try the example** (exists today):
 
 ```text
 cargo run -p nngen -- --check            # the generated files are current
-cargo test -p core-nn --test models      # model_tests!(example_mlp): 6 tests
+cargo test -p core-nn --test models      # model_tests!(example_mlp)
 ```
 
-Then your own:
+**Your own model** (exists today up to the test):
 
-1. **Export** (5 minutes). From PyTorch, a `Sequential` of `Linear`,
-   `ReLU` and `Hardtanh` layers, with the input statistics of the
-   training data (`mean`, `std`, `lo`, `hi` per input). A few lines of
-   your own until `tools/nn-train/export.py` arrives *(planned, NN1b,
-   with ONNX)*:
+1. Export `models/<name>/model.json` (format `oxipilot-mlp-1`):
+
+   ```text
+   { "format": "oxipilot-mlp-1", "name": "<name>",
+     "origin": "where the training data came from", "licence": "licence of the weights",
+     "inputs":  [ { "name": "gyro_x", "unit": "rad/s", "mean": 0, "scale": 0.5, "min": -6, "max": 6 }, ... ],
+     "outputs": [ { "name": "score_a", "unit": "1", "scale": 0.5, "offset": 0.5 }, ... ],
+     "layers":  [ { "activation": "relu", "weights": [[w per input] per output], "bias": [b per output] }, ... ] }
+   ```
+
+   An input is clamped to `min..max` (counted as ood if outside), then
+   becomes `(x - mean) * scale`; an output is `y * scale + offset`.
+   `weights` is PyTorch's `Linear.weight`. The observation indices the
+   model reads join this file in NNa *(planned)*. An example export from
+   PyTorch (yours to keep outside the repository; training is not part
+   of Oxipilot):
 
    ```python
    import json, torch
    acts = {torch.nn.ReLU: "relu", torch.nn.Hardtanh: "hardtanh"}
-   mods = list(net)
-   layers = []
+   mods, layers = list(net), []
    for k, m in enumerate(mods):
        if isinstance(m, torch.nn.Linear):
            nxt = mods[k + 1] if k + 1 < len(mods) else None
            layers.append({"activation": acts.get(type(nxt), "identity"),
                           "weights": m.weight.tolist(), "bias": m.bias.tolist()})
-   model = {"format": "oxipilot-mlp-1", "name": "my-model",
-            "origin": "SITL logs of 2026-12-02, sim-runner --log", "licence": "BSD-3-Clause",
-            "inputs": [{"name": n, "unit": u, "mean": m, "scale": 1 / s, "min": a, "max": b}
-                       for n, u, m, s, a, b in zip(names, units, mean, std, lo, hi)],
-            "outputs": [{"name": "score", "unit": "1", "scale": 1.0, "offset": 0.0}],
-            "layers": layers}
-   json.dump(model, open("models/my-model/model.json", "w"), indent=1)
    ```
 
-   A `Hardtanh` must have its default range `-1..1`.
-
-2. **Golden vectors** (2 minutes). Best: 32 inputs from your data and
-   the trainer's outputs for them, in raw units (normalise and
-   de-normalise as above), written as `golden.json`. Without them, the
-   framework-independent reference pass writes them from `model.json`:
+   ONNX input to `nngen` is *(planned, NNd)*.
+2. Golden vectors `models/<name>/golden.json`
+   (`{ "inputs": [[...]], "outputs": [[...]] }`, raw units, 1 to 256
+   pairs): from your trainer, or from the independent reference pass:
 
    ```text
-   python tools/nn-train/golden.py models/my-model --count 32
+   python tools/nn-train/golden.py models/<name> --count 32
    ```
 
-3. **Generate** (1 minute):
+3. Generate and test:
 
    ```text
-   cargo run -p nngen -- models/my-model
+   cargo run -p nngen -- models/<name>
+   cargo test -p core-nn --test models <module>
+   cargo run -p nngen -- --check
    ```
 
-   It refuses a shape that does not chain, a non-finite value, an
+   `nngen` refuses a shape that does not chain, a non-finite value, an
    unknown activation, a missing origin or licence, or a golden output
-   the Rust model does not reproduce; otherwise it prints the MACs,
-   parameters and weight bytes, and writes the model file and the two
-   lists.
+   the Rust model does not reproduce; it prints MACs, parameters and
+   weight bytes. Commit the model folder with the generated
+   `crates/core-nn/src/models/<module>.rs` and the two list lines.
+4. Run it in an execution model *(planned, NNb)*: synchronous in the
+   step if its MACs fit the board's per-step budget, split across steps,
+   or as a task on the NN executor (below).
 
-4. **Test** (2 minutes):
+## Placing it on a board *(planned, NNb)*
 
-   ```text
-   cargo test -p core-nn --test models my_model   # golden, NaN, same bits, ood, hash, MACs
-   cargo run -p nngen -- --check                   # what a reviewer runs
-   ```
+- **Budget.** `[nn]` in the MCU table: `step_macs_per_ms`,
+  `window_bytes`, `backend`; a board file may only lower them. A port
+  whose source does not fit is off at boot with `NN off: budget`.
+- **The task.** An NN task is listed in `crates/firmware/tasks.toml`
+  (it reads `NN_SNAPSHOT`, publishes `NN_RESULT`, `movable = true`) and
+  placed by the board file's `[placement]`.
+- **One core (F405, H743).** Never on the I/O executor: it is
+  cooperative, and a long inference would hold RC (a failsafe), GNSS and
+  MAVLink. The task gets its own interrupt executor on a free `swi` of
+  the MCU table, below the I/O executor (`0x70`) and above the thread-mode
+  log writer; it yields between layers or chunks, keeps under its duty
+  cycle and pauses while `system_overloaded` is set. The F405 table needs
+  a second free `swi` for this (NNb).
+- **Another core (H757, symmetric chips).** The step stays on the
+  control core; the task runs on another core over the `Smp` or `Shm`
+  lane, polling on its own timer or woken by the chip's doorbell.
 
-   Commit the model folder and the three generated files together.
+## Networks that need a time window
 
-5. **Register** *(planned, NN3)*. One line in the insertion point's
-   file, for example `crates/core-autopilot/src/nn/monitor.rs`:
+- **The task keeps the window, the step does not.** A topic has depth
+  `N`; each reader has its own cursor and a loss count. Your task reads
+  every snapshot (or every k-th) and keeps the window in its own RAM. A
+  loss count above 0 marks the window incomplete; your model's metadata
+  says whether it may run with a gap.
+- **Window RAM is a budget:** `window_bytes` in `[nn]`. Example: 2 s x
+  100 Hz x 16 signals x 4 B = 12.8 KB, fine on an H7, tight on an F405.
+- **No buffer at all:** a recurrent model (a GRU state, running
+  statistics) carries history in its state. It is reset on arm, on a
+  mode change and on a gap. Replay stays bit-exact because the result is
+  a logged input; `replay --nn-recompute` *(planned, NNa)* rebuilds the
+  snapshot sequence and re-runs your model on the host.
+- **Use the slow features:** band energies and the hover-thrust
+  estimate are already in the vector, so a window model can run at a
+  low rate.
+- **Companion bandwidth:** 921600 baud is about 90 KB/s; the raw vector
+  at 1 kHz is 256 KB/s. The companion gets a decimated snapshot (for
+  example 100 Hz x 32 floats = 12.8 KB/s) and keeps the window. For
+  full-rate data it can read the USB flight-log stream (ADR-0028) with
+  the `crates/log` and `logdec` decoders, aligned by step `seq`, and
+  send the result back over MAVLink. That stream is the boot's log
+  destination (`LOG_DEST` = USB), so it needs a USB cable and that boot
+  writes no flash log: your companion holds the only copy.
+- **Train on what the board sees:** extract training features from
+  `.oxl` logs through replay, with the same function that builds the
+  vector on board *(planned, NNa)*.
+- **Ports:** window models fit the monitor, acceleration-residual and
+  hover-thrust ports, not rate feedforward.
 
-   ```rust,ignore
-   pub type Model = core_nn::models::my_model::Model;
-   ```
+## Testing and replay
 
-6. **Fly it in SITL, in shadow** *(planned, NN3)*. The scenario
-   `scenarios/nn-monitor-shadow.toml` hovers with
-   `params = { NN_MONITOR_MODE = 1 }`:
+- `model_tests!` (exists): golden outputs match the trainer, non-finite
+  input gives `None`, two runs give the same bits, ood is counted, the
+  hash is the tables' hash, `MACS` is right.
+- `port_tests!` *(planned, NNa)*: bound, slew, stale ramp-out over
+  0.1 s, other model ignored, port off equals no network bit for bit,
+  latch until disarm.
+- A scenario that injects a stale, an out-of-bound and a non-finite
+  result must show the classical flight continuing; a SITL run with
+  logged results replays with `--tol 0` *(planned, NNa)*.
+- Gates: `bash tools/ci/gates.sh core` for the core side; `hotpath`
+  asks for a baseline only on a board that places an NN task.
+- On a real board the coordinator benches first (DL303): step time with
+  the network absent and present, RC and MAVLink latency, then shadow,
+  then active at a small gain.
 
-   ```text
-   cargo run --release -p sim-runner -- --scenario scenarios/nn-monitor-shadow.toml \
-       --log target/nn.oxl
-   cargo run --release -p logdec -- --nn target/nn.oxl     # score, age, ood per step
-   cargo run --release -p replay -- target/nn.oxl          # still bit-exact
-   ```
+## What the autopilot guarantees, and what it refuses
 
-That is the whole path. A real model differs only in step 1 (real data
-and training). Going active, a new insertion point and the board come
-next, in the steps below; they are the design of NN2 to NN7.
-
-## Steps
-
-Only step 6 and the `model_tests!` rows of step 9 exist today (NN1);
-the other steps are the design of NN2 to NN7.
-
-1. **Choose the insertion point.** One of the table in ADR-0054
-   section 2.2. Start at the lowest authority that answers your
-   question:
-
-   | You want | Point | Can act? |
-   |---|---|---|
-   | to detect a bad prop, vibration, a bad tune | Monitor | events and texts; under `NN_STRICT` 1 a pre-arm refusal |
-   | to correct a rate-loop error the PID leaves | Rate feedforward | yes, at most 10 % torque |
-   | to correct the attitude loop | Rate set-point residual | yes, at most 0.5 rad/s |
-   | to cancel wind or drag (Neural-Fly) | Acceleration residual | yes, at most 1.5 m/s² (after Phase D) |
-   | to replace the controller | NN flight mode | its own ADR (NN8) |
-
-   An estimator pre-filter is shadow only: everything downstream trusts
-   the estimate. A point that exists needs only the registration line;
-   a new point is a new file `crates/core-autopilot/src/nn/<point>.rs`,
-   its `point_tests!(<point>);` line in `nn/tests.rs`, its parameters,
-   and an amendment of ADR-0054 section 2.2 with its bound, rate limit
-   and maximum age.
-
-2. **Define the snapshot** (new point only). The point's file declares
-   the input count `I` and fills `NnSnapshot<I>` at one place in the
-   step, after the estimator, from state the step already has (state,
-   rate error, motor commands, battery, band energies): `seq`, `t_us`
-   and `x` in **raw SI units**, in the order `model.json` lists. The
-   model must not read anything else: no `Autopilot`, no `Inputs`, no
-   parameters. If you need a value the step does not have, add it to
-   the step first, as any feature would. Normalisation is not your
-   code: `nngen` puts the mean, scale and range of `model.json` into the model.
-
-3. **Define the output** (new point only). `NnResult<O>`: `seq` of the
-   snapshot, `model_hash`, `ood` (inputs clamped), `y: [f32; O]` in SI
-   units. The point turns `Option<NnResult<O>>` into its term with the
-   shared code in `nn/blend.rs`:
-
-   ```rust,ignore
-   let r = self.fresh(seq_now, MAX_AGE_STEPS);     // None if stale, other model, ood, non-finite
-   let term = self.shape(r, BOUND, SLEW_PER_S, dt); // clamp, slew, blend, ramp-out, latch
-   tau += term;                                     // the classical tau is already computed
-   ```
-
-4. **Set the bounds.** The hard bound, slew limit and maximum age are
-   `const`s in the point's file (ADR-0054 section 2.2 gives the
-   ceilings); `NN_<POINT>_GAIN` scales the bound down, never up. Pick
-   the maximum age from the dynamics the point acts on, not from what
-   the board can deliver: 2 steps for rate feedforward at 1 kHz, about
-   20 for an acceleration residual, 200 for a monitor.
-
-5. **Choose the execution model for the target tiers.** `nngen` prints
-   the model's MACs and the choice per MCU table; the boot makes the
-   same choice from the board's budget (`step_macs_per_ms x period_ms`
-   from `[nn]` in the MCU table or the board file). Check that it
-   reaches every board you care about:
-
-   ```text
-   MACs <= step budget                    -> (a) sync in the step, age 0
-   widest chunk <= budget, n-1 <= max age -> (b) split, one chunk per step, age n-1
-   async backend (task, core, NPU)        -> (c) result as Inputs::nn_result, age varies
-   companion and max age >= link latency  -> (d) over MAVLink, age several ms
-   otherwise                              -> off, "NN off: budget"
-   ```
-
-   | Tier | Example | 1 kHz step budget *(est.)* | Typical model |
-   |---|---|---|---|
-   | Low | F405 | ~500 MACs | 12-16-16-4 in (a); 16-32-32-4 in (b) |
-   | Mid | H743 | ~5000 MACs | 13-64-64-4 in (a) |
-   | High | dual core, NPU, companion | async | anything; age decides the point |
-
-   A rate feedforward that only fits as (c) or (d) on a board is off on
-   that board: its age limit is 2 steps. Design so that the small board
-   loses the feature, never the flight.
-
-6. **Generate the model.** As in the walkthrough: export to
-   `models/<name>/` (the origin and licence lines are required; never
-   commit third-party pretrained weights), run
-   `cargo run -p nngen -- models/<name>`, add the registration line.
-   `cargo run -p nngen -- --check` regenerates every model in memory
-   and fails on a difference; a host test of `nngen` runs the same
-   check, so `bash tools/ci/gates.sh quick` catches a stale model.
-
-7. **Wire the parameters** (new point only). `NN_<POINT>_MODE` (0 off,
-   1 shadow, 2 advisory, 3 active; default 0) and `NN_<POINT>_GAIN` as
-   field lines in the `NN` group ([Add a parameter](add-parameter.md)),
-   then `paramgen`. Bring a point up in this order on every vehicle:
-   shadow (logged, no effect), advisory, active at a small gain.
-
-8. **Events and texts.** The points use `NnEngaged`, `NnFallback` and
-   `NnHealthScore` with their point code; a new reason is a new tag
-   ([Add an event or a reject reason](add-event-or-reason.md)) and a
-   line in `firmware/src/notices.rs`.
-
-9. **Tests.** The safety tests come from the templates and are not
-   written by hand (`model_tests!` exists since NN1; `point_tests!` is
-   *planned, NN6*, and the chunked test *NN2*):
-
-   | Template | Test | What it shows |
-   |---|---|---|
-   | `model_tests!` | golden | the Rust model gives the trainer's outputs |
-   | `model_tests!` | non-finite | NaN or infinity in any input gives `None` |
-   | `model_tests!` | same bits | two runs give the same bits |
-   | `model_tests!` | ood | an input outside its training range is counted |
-   | `model_tests!` | hash | the stored `HASH` is the hash of the tables |
-   | `model_tests!` | sizes | `MACS` is the model's cost |
-   | NN2 | split equals whole | (b) after `n` steps gives the same bits as (a) |
-   | `point_tests!` | bound | an output of 1e6 gives exactly the bound, `-1e6` the negative bound |
-   | `point_tests!` | slew | a step in the output reaches the term no faster than the slew limit |
-   | `point_tests!` | stale | a result older than the maximum age is ignored and the term decays to zero in 0.1 s |
-   | `point_tests!` | other model | a result with another `model_hash` is ignored |
-   | `point_tests!` | fallback | with the point off, `Outputs` equal those of a build without it, bit for bit |
-   | `point_tests!` | latch | a plausibility fault holds the point off until disarm |
-
-   Add behaviour tests of your own (the score rises on a damaged-prop
-   log) and, for an in-loop point, a scenario in `scenarios/` that
-   injects a stale, an out-of-bound and a non-finite result in flight
-   and expects the classical flight to continue. A SITL run with the
-   point active must replay with `--tol 0`; with (c), the logged
-   `nn_result` is what replay feeds.
-
-10. **Run the gates and accept baselines.** `bash tools/ci/gates.sh core`
-    for the core part. A point reachable from the step adds `infer` or
-    `Pass::run` to the step's code once: `hotpath` asks for each board's
-    baseline; rewrite it with `HOTPATH_WRITE=1 bash tools/ci/gates.sh
-    hotpath` and give the reason in the PR. A new model with the same
-    layer sizes changes only flash data; other sizes change the loop
-    bounds and the baseline again. `size` checks the weights (4 B per
-    parameter) on every board; a board too small leaves the model out
-    with `[nn] exclude` in its board file.
-
-11. **Bench it** (the coordinator's, with the owner's word; a worker
-    reports when its gates pass, DL303). Disarmed first: the step timer
-    (status slots 1, 6, 14) with the point in shadow against the same
-    build with it off; the difference is the model's cost and must fit
-    the board's budget with margin. Then the load line (slot 16) stays
-    under the arm limit. Then a flight in shadow, `logdec --nn` on the
-    log: the score or term, its age and ood count. Only then active, at
-    a small gain, tethered or in a cage for an in-loop point.
-
-## Gates that catch a miss
-
-| Miss | Caught by |
+| Guarantees | Refuses |
 |---|---|
-| A shape, value or activation the core cannot run | `nngen` |
-| The Rust model differs from the trainer's | `nngen` (golden), `test` (`model_tests!`) |
-| Generated model edited by hand or stale | `test` (the `nngen` host test runs `--check`) |
-| `f64`, allocation or panic in `core-nn` | `nostd`, `forbidden`, `lint` |
-| A point without its safety tests | review: the `point_tests!` line is part of a new point |
-| The step's code grew | `hotpath` |
-| The image does not fit | `size` |
-| Replay diverges | `jsbsim` (`--tol 0`), your replay test |
-| Parameter page | `docs` |
-| Model too slow on the real board | only the bench (step 11) |
-| Model wrong for this airframe | the arming check (strict) or the pre-arm line (hobby) |
+| the classical path runs every step | a result older than the port's maximum age |
+| your term never exceeds the port's hard bound | a result from another model hash or schema |
+| a lost source ramps out over 0.1 s, a fault latches off | non-finite or out-of-distribution output (in-loop ports) |
+| the step never waits for your network | two writers of one result instance |
+| replay is bit-exact (results are logged inputs) | an NN task on the I/O executor |
+| a board without NN pays nothing | a budget above the MCU's; arming under `NN_STRICT` 1 with a mismatch |
+| | a full controller or a motor output (that needs its own ADR) |
