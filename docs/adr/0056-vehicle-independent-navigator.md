@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0056: Navigation: a vehicle-independent navigator
 
-**Status:** Proposed (2026-12-04), by a worker session for the
-coordinator; decision-log row DL-new. Docs only, no code. The owner
-decides the open questions in section 10. Starts what the owner asked
+**Status:** Accepted (2026-12-04). Written by a worker session for the
+coordinator (decision-log row DL-new); the owner accepted the
+recommendations of section 10 on 2026-12-04 with two conditions, written
+as sections 7a and 7b: every stage is tested strictly in simulation, and
+every choice is documented and can be changed later (row DL-new-navown). Starts what the owner asked
 for on 2026-12-04 ("lay the foundations of navigation") while the plane
 class (ADR-0052) is being built. ADR-0052 section 10 leaves the plane's
 navigation (Position, Return, Mission, Land, geofence) to "its own ADR
@@ -256,6 +258,59 @@ NV1 first; NV2 needs NV1; NV3 and NV4 need NV2 and can run side by side
 (different files). NV5 waits for the owner's answer. NV6 and NV7 wait for
 FW8 and the plane navigation ADR.
 
+## 7a. Testing in simulation (the owner's condition)
+
+No stage merges on the host tests alone. Each stage that changes what the
+vehicle flies adds scenarios before its code change and keeps them:
+
+- **Bit-identical where nothing should change.** NV1 and NV2 record the
+  logs of every existing scenario and of the new mission scenarios first;
+  the stage merges only when they are byte-equal (`replay` tolerance
+  zero).
+- **Every navigator path flown.** For each kind of the triplet and each
+  owned behaviour (mission with each item type, Return from each phase,
+  Land at a point, hold/loiter, mission take-off, geofence reaction) at
+  least one scenario, on the own plant and in the `jsbsim` gate.
+- **Faults, not only the good path.** Each behaviour is also flown with:
+  GNSS loss and return during it, a wrong heading (ADR-0037 bounds), wind
+  and gusts, RC loss, low battery, a geofence breach during a mission and
+  during Return, a mission upload while flying, a mission with an
+  unreachable or invalid item, a mode change in the middle of every
+  phase.
+- **Seeds and limits.** Every scenario of a stage runs over several seeds
+  of noise and wind; the expectations are numeric (track error, arrival
+  radius, landing distance from the target, time to complete), written in
+  the scenario file, and a stage that loosens one says why in its PR.
+- **Each class.** The multirotor scenarios from NV1; the plane's on the
+  FW4 plant and in JSBSim from NV6; the same scenario file format.
+- **Board check.** A stage that changes the step is benched on a board
+  for its step time and load (DL303) before the merge; the flights come
+  after the simulation is green.
+
+## 7b. Documented and changeable later (the owner's condition)
+
+Every choice of section 10 and every number of the navigator can be
+changed later without a redesign:
+
+- **Numbers are parameters**, not constants in code: acceptance and
+  loiter radii, Return height, the descent and loiter steps, speeds,
+  the progress check's limits (one `group!` per module, ADR-0043; the
+  defaults written with their reason).
+- **Class differences are the `NavProfile` table** (section 4): a class
+  changes its behaviour by its table entry, not by code in the
+  navigator.
+- **Choices are selectable where PX4 makes them selectable**: the Return
+  type is a parameter with today's direct return as its first value
+  (more values added by NV7 and later), the take-off behaviour outside a
+  mission likewise; a later change is a new value, not a rewrite.
+- **The documentation travels with the code.** A new book page
+  `subsystems/navigation.md` (from NV1) says what the navigator owns,
+  draws the flow, lists every parameter and profile field with its
+  effect, and has a "how to change it" part: a new item type, a new
+  Return type, a new class profile, a slower rate. Each stage updates it
+  in the same PR, and each decision gets its decision-log row with the
+  reason, so a later change knows what it is changing.
+
 ## 8. Comparison with PX4
 
 PX4's `src/modules/navigator/` was read for its structure only (headers,
@@ -290,7 +345,13 @@ the mode list, the triplet message; logged in `docs/clean-room-policy.md`).
 - The navigator runs at the loop rate; its cost on the F405 is measured
   in NV2 (`hotpath`).
 
-## 10. Open questions for the owner
+## 10. Open questions for the owner: answered
+
+The owner, 2026-12-04, after the comparison with PX4 (section 8):
+"kabul ediyorum ama bunlar simde sıkı şekilde test edilmeli" and
+"iyi dökümante edilip daha sonra değiştirilebilmeli". Every
+recommendation below is the decision; sections 7a and 7b are the
+conditions.
 
 1. **A Hold mode?** PX4 has Hold (`AUTO_LOITER`) as a mode of its own;
    we have PositionHold, a pilot mode. A plane cannot "hold" a point
