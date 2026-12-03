@@ -174,6 +174,7 @@ fn main() {
             ),
         ),
     };
+    let text = with_cpu_statics(&table, &mcu, &text);
     // The board image's address for the platform layer
     // (`platform_embassy::board`), from the same layout.
     let text = format!("{text}\n__oxi_board_image = {image:#010x};\n");
@@ -438,6 +439,39 @@ fn generated_memory_x(
         // the data in RAM.
         let _ = writeln!(t, "_stack_end = ORIGIN({top});");
     }
+    t
+}
+
+/// The `[[memory]]` region marked `cpu_statics` (DL401) added to
+/// `memory.x`: its line in the MEMORY block, and an output section there
+/// that takes the CPU-only statics (input sections `.bss.oxi_cpu.*`, see
+/// `src/log.rs`). It is inserted before cortex-m-rt's `.bss`, so its
+/// pattern is matched first; cortex-m-rt does not zero it, the start-up
+/// does (`src/handover.rs`, `__soxi_cpu_bss..__eoxi_cpu_bss`). Without
+/// such a region those statics fall into `.bss` like any other and the
+/// two symbols are equal: nothing to zero, the link is as before.
+fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String {
+    let Some(r) = table.memory.iter().find(|m| m.cpu_statics) else {
+        return format!("{text}\n__soxi_cpu_bss = 0;\n__eoxi_cpu_bss = 0;\n");
+    };
+    let end = text
+        .find("MEMORY")
+        .and_then(|m| text[m..].find('}').map(|c| m + c))
+        .unwrap_or_else(|| panic!("mcu/{mcu}.toml: memory.x has no MEMORY block"));
+    let mut t = String::from(&text[..end]);
+    let _ = writeln!(
+        t,
+        "  {} : ORIGIN = {:#010x}, LENGTH = {:#x}  /* cpu_statics */",
+        r.name, r.origin, r.length
+    );
+    t.push_str(&text[end..]);
+    let _ = write!(
+        t,
+        "\nSECTIONS\n{{\n  .oxi_cpu_bss (NOLOAD) : ALIGN(4)\n  {{\n    \
+         __soxi_cpu_bss = .;\n    *(.bss.oxi_cpu.*);\n    . = ALIGN(4);\n    \
+         __eoxi_cpu_bss = .;\n  }} > {}\n}}\nINSERT BEFORE .bss;\n",
+        r.name
+    );
     t
 }
 

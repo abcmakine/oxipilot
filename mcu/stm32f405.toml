@@ -404,10 +404,10 @@ verified = false
 
 # --- Schema S1 (ADR-0033 BC7b) ---
 #
-# Source: stm32-metapac 21.0.0, STM32F405RG (see [mcu]). Data only: the
-# F405 firmware does not read these sections yet (BC7c turns them into
-# constants with the values its code has today), so they cannot change the
-# F405 binary.
+# Source: stm32-metapac 21.0.0, STM32F405RG (see [mcu]). Data only, but
+# for CCMRAM's `cpu_statics`: the F405 firmware does not read the other
+# sections yet (BC7c turns them into constants with the values its code
+# has today).
 
 # Memory regions. The metadata splits the flash into three linker regions
 # (64 K, 64 K, 896 K); one region here, its sectors are [flash]. `dma`:
@@ -426,6 +426,10 @@ kind = "ram"
 origin = 0x10000000
 length = 0x10000
 dma = []
+# The firmware's CPU-only statics (the log's frame and stream rings, DL401):
+# the generated memory.x adds this region, the start-up zeroes it. Its clock
+# (RCC_AHB1ENR.CCMDATARAMEN) is on at reset and OxiBoot leaves it on.
+cpu_statics = true
 verified = false
 
 [[memory]]

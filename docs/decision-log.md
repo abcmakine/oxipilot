@@ -463,3 +463,4 @@ marked "not used" was not used on `main` when the log was split
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
 | DL400 | 2026-12-03 | Owner | HIL (ADR-0055) kept as a decision, not coded for now; optional vehicle profile (HL8, motors still off); PX4 comparison in the ADR |
+| DL401 | 2026-12-03 | Worker session | F405: CPU-only zero-initialised statics (`log::RING`, `log::STREAM`) in the CCM RAM through `[[memory]] cpu_statics`, zeroed in `__pre_init`; stack room 19 -> 43 KB |
