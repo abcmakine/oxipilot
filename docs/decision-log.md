@@ -465,3 +465,4 @@ marked "not used" was not used on `main` when the log was split
 | DL400 | 2026-12-03 | Owner | HIL (ADR-0055) kept as a decision, not coded for now; optional vehicle profile (HL8, motors still off); PX4 comparison in the ADR |
 | DL401 | 2026-12-03 | Worker session | F405: CPU-only zero-initialised statics (`log::RING`, `log::STREAM`) in the CCM RAM through `[[memory]] cpu_statics`, zeroed in `__pre_init`; stack room 19 -> 43 KB |
 | DL-new | 2026-12-04 | Worker session | ADR-0052 FW4: the plane plant in the SITL (layout table equal to the core's, trainer and flying wing), hand launch, `--vehicle plane`, Manual scenarios |
+| DL-new-pitchsign | 2026-12-04 | Coordinator | Plane pitch stick: forward is nose down, as on the multirotor and in PX4 (FW2 had it reversed) |

@@ -78,7 +78,7 @@ A new layout is one entry and its tests, no control code:
 | Mode | The plane's outputs |
 |---|---|
 | Disarmed | motor stopped, surfaces at their trim |
-| Manual, Stabilize, AltHold, PositionHold | the sticks: roll, pitch, yaw demands plus the trims, the throttle stick the motor. Every pilot mode flies as Manual until Stabilize is built (FW5) |
+| Manual, Stabilize, AltHold, PositionHold | the sticks: roll, pitch, yaw demands plus the trims (pitch stick forward is nose down, as on the multirotor), the throttle stick the motor. Every pilot mode flies as Manual until Stabilize is built (FW5) |
 | Mission, Return, Land, the safety override | motor stopped, surfaces at their trim: the plane glides as trimmed (the failsafe circle is FW5) |
 
 The multirotor's control step, landing detection and crash guards do not

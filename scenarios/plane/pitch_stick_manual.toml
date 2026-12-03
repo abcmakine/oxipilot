@@ -7,11 +7,8 @@
 # down; the pull raises it well above the horizon without stalling, the
 # push puts it well below the glide. Roll is not touched by either.
 #
-# The stick: the core's plane Manual (FW2) takes the pitch channel above
-# centre as a pitch-up demand (`d.pitch += stick`), where its multirotor
-# takes it as a nose-down one; the PR of FW4 asks which one the plane
-# keeps. This file checks the demand's sign end to end, whichever the
-# stick's convention becomes.
+# The stick: forward (above centre) is nose down and back is nose up, as
+# on the multirotor and in PX4.
 
 [scenario]
 name = "plane_pitch_stick_manual"
@@ -45,7 +42,7 @@ speed_mps = 11.0
 [[events]]
 t_s = 11.0
 kind = "rc"
-sticks = [1500, 1600, 1000, 1500]
+sticks = [1500, 1400, 1000, 1500]  # stick back: pitch up
 
 [[events]]
 t_s = 12.0
@@ -55,7 +52,7 @@ sticks = [1500, 1500, 1000, 1500]
 [[events]]
 t_s = 14.0
 kind = "rc"
-sticks = [1500, 1400, 1000, 1500]
+sticks = [1500, 1600, 1000, 1500]  # stick forward: pitch down
 
 [[events]]
 t_s = 15.0
