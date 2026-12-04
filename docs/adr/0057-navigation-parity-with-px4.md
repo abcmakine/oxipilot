@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0057: Navigation: parity with PX4's capabilities
 
-**Status:** Proposed (2026-12-04), by the coordinator. The owner, on
+**Status:** Accepted (2026-12-04). Written by the coordinator; the owner
+accepted the five recommendations of section 6 the same day ("planı
+uygulamaya başlayabilirsin"). The owner, on
 2026-12-04, after a capability comparison with PX4 that set test maturity
 aside: "navigasyon özelliklerimizi PX4'ün yeteneklerini de kapsayacak
 şekilde genişletmeliyiz". This ADR is the plan for that; the owner decides
@@ -130,7 +132,10 @@ ADR-0056 go on in their own order between these.
 | Geofence | no backup fence | backup fence 20 m beyond | the 2026-11-21 review, F2 |
 | Mission altitude over terrain | not offered by PX4's missions (its guide) | not taken either | parity; terrain-relative height only in the position modes (NP11) |
 
-## 6. Open questions for the owner
+## 6. Open questions for the owner: answered
+
+The owner, 2026-12-04: "planı uygulamaya başlayabilirsin". Every
+recommendation below is the decision.
 
 1. **Plan capacity and storage.** PX4 keeps plans on an SD card, with
    room for thousands of items. *Recommendation:* the size per MCU from
