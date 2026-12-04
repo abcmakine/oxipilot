@@ -336,7 +336,7 @@ the class's name.
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
 |---|---|---|---|---|---|---|---|
 | `NN_ENABLE` | int32 | 0 | 0 .. 1 | - | yes | multirotor | The neural-network door: 0 (default) off, the step does nothing for it beyond one branch and every port reports off; 1 the ports follow their own NN_*_MODE |
-| `NN_STRICT` | int32 | 0 | 0 .. 1 | - | no | multirotor | What a network problem (a model mismatch) does: 0 (default) drops the port and says why; 1 also refuses arming (the refusal is stage NNb; today 1 acts as 0) |
+| `NN_STRICT` | int32 | 0 | 0 .. 1 | - | no | multirotor | What a network problem does: 0 (default) drops the port and says why (NN off: ...); 1 also refuses arming while a port in active mode is not fed, is fed by another model or over its budget |
 | `NN_RAMP_S` | float | 1 | 0.1 .. 10 | s | no | multirotor | Time an engaged port's blend takes from 0 to 1 after its first valid result in flight |
 | `NN_MON_MODE` | int32 | 0 | 0 .. 2 | - | no | multirotor | Monitor port: 0 (default) off, 1 shadow, 2 active (a score for the log and the ground station; it never actuates) |
 | `NN_MON_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Monitor port: the model whose results it takes, as the low 24 bits of the network's hash (a MAVLink parameter is a float, exact to 2^24); any other is refused |

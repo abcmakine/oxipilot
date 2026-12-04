@@ -490,3 +490,5 @@ marked "not used" was not used on `main` when the log was split
 | DL425 | 2026-12-04 | Worker session | NP1: one mission protocol for board and SITL in `oxi_report::plans`, types 0, 1, 2; `AUTOPILOT_VERSION` announces the mission, fence and rally bits |
 | DL426 | 2026-12-04 | Worker session | ADR-0052 FW8: the plane's AltHold, an energy controller without airspeed (pitch on the height, throttle around `FW_THR_TRIM` plus the climb's energy, climb and pitch capped at low throttle), and launch detection off by default |
 | DL427 | 2026-12-04 | Worker session | ADR-0052 FW8: the JSBSim plane profile adds launch detection and an AltHold hold and climb; the gate's wing run is 72 s |
+| DL428 | 2026-12-04 | Worker session | ADR-0054: `NN_STRICT` 1 refuses an arm for an active port that is not fed, fed by another model or over its budget (`NnModelMismatch`, `NnBudget`, `NnNoSource`); 0, shadow and off never refuse |
+| DL429 | 2026-12-04 | Worker session | ADR-0054 NNe part: the per-port boot check in the core over the image's runner and budget; the firmware routes no result to a failing port and says `NN off: <port> <why>` once |

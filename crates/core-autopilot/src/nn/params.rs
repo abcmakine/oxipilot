@@ -9,7 +9,7 @@ oxi_params::group! {
     pub struct NnParams in "Neural network", class MULTIROTOR {
         /// The neural-network door: 0 (default) off, the step does nothing for it beyond one branch and every port reports off; 1 the ports follow their own NN_*_MODE
         pub enable: i32 = 0 as "NN_ENABLE", range 0..=1, flags [DISARMED_ONLY];
-        /// What a network problem (a model mismatch) does: 0 (default) drops the port and says why; 1 also refuses arming (the refusal is stage NNb; today 1 acts as 0)
+        /// What a network problem does: 0 (default) drops the port and says why (NN off: ...); 1 also refuses arming while a port in active mode is not fed, is fed by another model or over its budget
         pub strict: i32 = 0 as "NN_STRICT", range 0..=1;
         /// Time an engaged port's blend takes from 0 to 1 after its first valid result in flight
         pub ramp_s: f32 = 1.0 as "NN_RAMP_S", range 0.1..=10.0, unit "s";

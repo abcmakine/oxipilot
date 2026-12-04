@@ -66,11 +66,13 @@ macro_rules! port_tests {
 }
 
 pub mod accel;
+pub mod boot;
 pub mod hover;
 pub mod monitor;
 pub mod port;
 pub mod rate_ff;
 pub mod rate_residual;
+mod strict;
 #[cfg(test)]
 mod testkit;
 
@@ -79,6 +81,7 @@ use core_types::{Inputs, Outputs, Vec3};
 
 use crate::Autopilot;
 use crate::nn::params::NnParams;
+use boot::{NnOff, NnPlatform};
 pub use port::Tally;
 use port::{Port, PortConfig, Tick};
 
@@ -95,6 +98,9 @@ pub struct Nn {
     /// The last step ran under position control (the position error is
     /// known).
     pub(crate) position_control: bool,
+    /// What the platform can feed the ports with (the boot check);
+    /// `None`: not told, nothing is checked.
+    platform: Option<NnPlatform>,
 }
 
 impl Nn {
@@ -120,6 +126,7 @@ impl Nn {
             on: false,
             last_torque: Vec3::ZERO,
             position_control: false,
+            platform: None,
         }
     }
 
@@ -215,7 +222,9 @@ impl Autopilot {
     #[inline(never)]
     fn nn_ports_on(&mut self, input: &Inputs<'_>, out: &mut Outputs) {
         if self.params.nn.enable != 1 {
+            let platform = self.nn.platform;
             self.nn = Nn::new();
+            self.nn.platform = platform;
             return;
         }
         self.nn.on = true;
@@ -253,6 +262,22 @@ impl Autopilot {
     #[must_use]
     pub fn nn_tally(&self, p: NnPort) -> Tally {
         self.nn.tally[p as usize]
+    }
+
+    /// The platform tells what it can feed the ports with (once, at boot):
+    /// from then on [`Self::nn_off`] checks each port against it, and
+    /// under `NN_STRICT` 1 an active port that fails refuses arming.
+    pub fn set_nn_platform(&mut self, platform: NnPlatform) {
+        self.nn.platform = Some(platform);
+    }
+
+    /// Why port `p` is off at boot (ADR-0054 section 6a), against the
+    /// platform's facts and the parameters now; `None`: it can be fed, or
+    /// the platform did not say what it carries.
+    #[must_use]
+    pub fn nn_off(&self, p: NnPort) -> Option<NnOff> {
+        let platform = self.nn.platform?;
+        boot::check(p, &self.params, &platform, self.config.loop_rate_hz)
     }
 
     /// Whether the door ran in the last step (`NN_ENABLE` 1).

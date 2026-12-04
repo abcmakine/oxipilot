@@ -79,7 +79,7 @@ pub fn sys_status(h: &Health) -> SysStatus {
 }
 
 /// Every [`RejectReason`], so a code (`reason as u32`) maps back.
-const REASONS: [RejectReason; 29] = [
+const REASONS: [RejectReason; 32] = [
     RejectReason::EstimatorNotReady,
     RejectReason::ModeUnsupportedForVehicle,
     RejectReason::MissingSensorForMode,
@@ -109,6 +109,9 @@ const REASONS: [RejectReason; 29] = [
     RejectReason::NoEscRpm,
     RejectReason::NoGroundStation,
     RejectReason::NoPosition,
+    RejectReason::NnModelMismatch,
+    RejectReason::NnBudget,
+    RejectReason::NnNoSource,
 ];
 
 /// The reason whose code (`reason as u32`) is `code`.
@@ -174,6 +177,9 @@ pub fn reason_text(code: u32, platform: PlatformContext) -> &'static str {
         Some(RejectReason::NoEscRpm) => "no ESC rpm reply (MOT_BIDIR 1)",
         Some(RejectReason::NoGroundStation) => "no ground station heartbeat",
         Some(RejectReason::NoPosition) => "no position (ARM_POS_REQ 0)",
+        Some(RejectReason::NnModelMismatch) => "NN model mismatch (NN_STRICT 1)",
+        Some(RejectReason::NnBudget) => "NN over budget or late (NN_STRICT 1)",
+        Some(RejectReason::NnNoSource) => "NN port has no result (NN_STRICT 1)",
         None => "?",
     }
 }
