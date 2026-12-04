@@ -12,15 +12,17 @@
 //! `memory.x` the RAM is printed and not checked (the image's own linker
 //! script places it and refuses what does not fit).
 //!
+//! `--stack` (needs a `memory.x`) also prints the room the stack has after
+//! the static data and fails when it is under `STACK_MIN_B`.
+//!
 //! Exit status: 0 fits, 1 over a limit, 2 a usage or input error.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sizecheck::{region_length, sections, usage};
+use sizecheck::{STACK_MIN_B, region_length, sections, stack_room, usage};
 
-const USAGE: &str =
-    "usage: sizecheck --elf E (--memory-x M | --mcu T --region R [--memory-x M]) [--label L]";
+const USAGE: &str = "usage: sizecheck --elf E (--memory-x M | --mcu T --region R [--memory-x M]) [--label L] [--stack]";
 
 fn fail(msg: &str) -> ExitCode {
     eprintln!("sizecheck: {msg}");
@@ -29,8 +31,13 @@ fn fail(msg: &str) -> ExitCode {
 
 fn main() -> ExitCode {
     let (mut elf, mut memx, mut mcu, mut region, mut label) = (None, None, None, None, None);
+    let mut stack = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
+        if a == "--stack" {
+            stack = true;
+            continue;
+        }
         let slot = match a.as_str() {
             "--elf" => &mut elf,
             "--memory-x" => &mut memx,
@@ -94,6 +101,20 @@ fn main() -> ExitCode {
     };
 
     let mut over = false;
+    let mut stack_text = String::new();
+    if stack {
+        let Some(m) = &memory_x else {
+            return fail("--stack needs a --memory-x");
+        };
+        let Some(room) = stack_room(m, used.ram) else {
+            return fail("the memory.x has no stack region, or the static RAM does not fit it");
+        };
+        stack_text = format!("   stack {room} / min {STACK_MIN_B} B");
+        if room < STACK_MIN_B {
+            over = true;
+            eprintln!("sizecheck: {label}: stack room under its minimum: {room} < {STACK_MIN_B}");
+        }
+    }
     let ram = match ram_max {
         Some(max) => {
             over |= used.ram > max;
@@ -103,7 +124,7 @@ fn main() -> ExitCode {
     };
     over |= used.flash > flash_max;
     println!(
-        "{label}: flash {} / {flash_max} B ({} B free)   {ram}",
+        "{label}: flash {} / {flash_max} B ({} B free)   {ram}{stack_text}",
         used.flash,
         i128::from(flash_max) - i128::from(used.flash)
     );

@@ -512,7 +512,9 @@ gate_size() {
     # its flash and static RAM are measured against the FLASH and RAM
     # regions of the memory.x its build.rs generated from the MCU table
     # (FLASH is the firmware slot of the [boot_layout], or the board's
-    # app offset; the stack is not counted). There is no budget in this
+    # app offset; the stack is not counted in the RAM figure). It also checks
+    # that the stack keeps at least sizecheck's STACK_MIN_B after the static
+    # data. There is no budget in this
     # script: the limit is the region. A board whose MCU has no firmware
     # feature yet is reported, not failed.
     section "firmware size (every board, its MCU's regions)"
@@ -527,8 +529,8 @@ gate_size() {
         nofeature) echo "$board: no firmware feature for its MCU yet (not built)" ;;
         failed) fail "size: the firmware does not build for $board" ;;
         ok)
-            "$tool" --elf "${FW_ELF[$board]}" --memory-x "${FW_MEMX[$board]}" --label "$board" ||
-                fail "size: $board does not fit its MCU's regions"
+            "$tool" --elf "${FW_ELF[$board]}" --memory-x "${FW_MEMX[$board]}" --label "$board" --stack ||
+                fail "size: $board does not fit its MCU's regions, or its stack has too little room"
             ;;
         esac
     done

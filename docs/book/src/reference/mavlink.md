@@ -213,6 +213,36 @@ The `CRC_EXTRA` field lists, in this order (type, name, array length):
 `uint8_t len`, `uint8_t ood`. A client in the Python standard library is
 in the guide [Connect a neural network](../guides/add-neural-network.md).
 
+## Hardware in the loop (`HIL_SENSOR`, `HIL_GPS`, `HIL_ACTUATOR_CONTROLS`)
+
+The `common.xml` messages PX4's HITL simulators speak (ADR-0055, stage
+HL1, `crates/mavlink/src/hil.rs`). The types are always compiled; the
+parser validates their frames only with the crate feature `hil`, which
+no image turns on yet, so today every image drops a HIL frame as an
+unknown message. From HL4 every image has it, and the parameter
+`SYS_HITL` (planned, read at boot) decides whether a frame is taken:
+with 0 (the default) every HIL frame is dropped; with 1 the simulator's
+sensors replace the board's, the real outputs stay off and the board
+sends its commands back; the heartbeat's `base_mode` then carries
+`MAV_MODE_FLAG_HIL_ENABLED` (32, `mode_flag::HIL_ENABLED`).
+
+| Message | Id | `CRC_EXTRA` | Payload | Direction |
+|---|---|---|---|---|
+| `HIL_ACTUATOR_CONTROLS` | 93 | 47 | 81 | vehicle to simulator, every control step; `time_usec` the step's board time, `controls[16]` the mixer's outputs (-1..1, motors 0..1), `mode` the `MAV_MODE_FLAG` bits (armed: 128), `flags` 0 (no lock-step) |
+| `HIL_SENSOR` | 107 | 108 | 64 + extension `id` | simulator to vehicle; body frame (FRD): specific force m/s², rate rad/s, field gauss, pressure hPa, temperature °C; `fields_updated` says which are new (bits 0..2 accel, 3..5 gyro, 6..8 mag, 9 absolute pressure, 10 differential, 11 pressure altitude, 12 temperature, 31 reset); `time_usec` is the board time the sample belongs to |
+| `HIL_GPS` | 113 | 124 | 36 + extensions `id`, `yaw` | simulator to vehicle; `lat`/`lon` 1e-7 degree, `alt` mm above mean sea level, `vn`/`ve`/`vd` cm/s, `fix_type` 3 for 3D |
+
+Wire order (the `CRC_EXTRA` field lists, extensions excluded):
+`HIL_ACTUATOR_CONTROLS`: `uint64_t time_usec`, `uint64_t flags`,
+`float controls[16]`, `uint8_t mode`; `HIL_SENSOR`: `uint64_t
+time_usec`, `float` `xacc` `yacc` `zacc` `xgyro` `ygyro` `zgyro` `xmag`
+`ymag` `zmag` `abs_pressure` `diff_pressure` `pressure_alt`
+`temperature`, `uint32_t fields_updated`; `HIL_GPS`: `uint64_t
+time_usec`, `int32_t` `lat` `lon` `alt`, `uint16_t` `eph` `epv` `vel`,
+`int16_t` `vn` `ve` `vd`, `uint16_t cog`, `uint8_t` `fix_type`
+`satellites_visible`. The tests lay a frame of each out by hand at these
+offsets and compare it with the encoder's.
+
 ## Radio transport (MAVLink in CRTP)
 
 A board with a `syslink` port (the Crazyflie, ADR-0024 D4) runs the same
