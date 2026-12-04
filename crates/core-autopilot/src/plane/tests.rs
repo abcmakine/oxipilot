@@ -95,8 +95,8 @@ fn manual_sticks_drive_the_surfaces_and_the_throttle_the_motor() {
     assert!(o.actuators.motors[0] > 0.99);
     assert!(s[0] > 0.99 && s[1] < -0.99, "{s:?}");
     assert!(s[2].abs() < 1e-6 && s[3].abs() < 1e-6);
-    // Pitch up: elevator trailing edge up; right yaw: rudder right.
-    let o = step(&mut a, 502, rc(1500, 2000, 1500, 2000, 2000, 1000));
+    // Stick back is pitch up: elevator trailing edge up; right yaw: rudder right.
+    let o = step(&mut a, 502, rc(1500, 1000, 1500, 2000, 2000, 1000));
     let s = o.actuators.servos;
     assert!(s[2] < -0.99 && s[3] > 0.99, "{s:?}");
 }
@@ -109,7 +109,8 @@ fn a_second_airframe_flies_from_its_table_entry_alone() {
     assert_eq!((o.actuators.motor_count, o.actuators.servo_count), (1, 2));
     let s = o.actuators.servos;
     assert!(s[0] > 0.99 && s[1] < -0.99, "{s:?}");
-    let o = step(&mut a, 502, rc(1500, 2000, 1500, 1500, 2000, 1000));
+    // Stick back is pitch up: both elevons trailing edge up.
+    let o = step(&mut a, 502, rc(1500, 1000, 1500, 1500, 2000, 1000));
     let s = o.actuators.servos;
     assert!(s[0] < -0.99 && s[1] < -0.99, "{s:?}");
 }

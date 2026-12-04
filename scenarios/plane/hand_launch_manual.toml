@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW4: the first flight of a plane as the owner will fly it, on
+# the SITL's own plane plant (the 1 kg conventional trainer). Manual, the
+# only plane mode until FW5: the sticks go through the airframe's mixer
+# to the surfaces and the throttle to the motor, no sensor takes part.
+# Held in the hand at 1.8 m, armed at 5 s, throttle to 70 % at 5.5 s,
+# thrown at 11 m/s at 6 s (a 0.2 s push the accelerometer sees), surfaces
+# neutral. The plant's trim climbs it out at 11..14 m/s, the angle of
+# attack well below the 14° stall, wings level (the plant is symmetric).
+
+[scenario]
+name = "plane_hand_launch_manual"
+description = "Plane, Manual: hand launch at 70 % throttle, surfaces neutral, climbs out wings level below the stall"
+vehicle = "plane"
+duration_s = 30.0
+seed = 401
+initial_alt_m = 1.8
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Manual"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1700, 1500]
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[assert]]
+check = "mode"
+equals = "Manual"
+from_s = 5.4
+
+# Held still in the hand until the throw.
+[[assert]]
+check = "max_alt_m"
+min = 1.79
+max = 1.81
+to_s = 5.99
+
+# It never comes down after the throw: it sinks a little, then climbs.
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+
+[[assert]]
+check = "min_alt_m"
+min = 1.0
+from_s = 6.0
+
+[[assert]]
+check = "max_alt_m"
+min = 30.0
+from_s = 6.0
+
+[[assert]]
+check = "max_alpha_deg"
+max = 8.0
+from_s = 6.3
+
+[[assert]]
+check = "min_airspeed_mps"
+min = 9.0
+from_s = 6.3
+
+[[assert]]
+check = "max_pitch_deg"
+max = 30.0
+from_s = 6.0
+
+[[assert]]
+check = "max_roll_deg"
+max = 1.0
+from_s = 6.0
+
+[[assert]]
+check = "min_roll_deg"
+min = -1.0
+from_s = 6.0
+
+[[assert]]
+check = "max_motor_cmd"
+min = 0.69
+max = 0.71
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

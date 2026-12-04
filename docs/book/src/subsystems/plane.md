@@ -2,9 +2,11 @@
 # The plane (fixed wing)
 
 The second vehicle class (ADR-0052). What is built today is stage FW2:
-the plane in the core, flying Manual on the host. Stabilize, the plane's
-failsafe circle, its simulation plant and the first board (the SpeedyBee
-F4 Wing) are later stages; nothing of the plane has run on a board yet.
+the plane in the core, flying Manual on the host, and stage FW4: its
+simulation plant, on which Manual is flown in the SITL
+([the plants](../architecture/validation.md#the-plants)). Stabilize, the
+plane's failsafe circle and the first board (the SpeedyBee F4 Wing) are
+later stages; nothing of the plane has run on a board yet.
 
 The classes after it (rover and boats, sub, VTOL) and where their files
 will go are on [Vehicle classes](vehicle-classes.md).
@@ -76,7 +78,7 @@ A new layout is one entry and its tests, no control code:
 | Mode | The plane's outputs |
 |---|---|
 | Disarmed | motor stopped, surfaces at their trim |
-| Manual, Stabilize, AltHold, PositionHold | the sticks: roll, pitch, yaw demands plus the trims, the throttle stick the motor. Every pilot mode flies as Manual until Stabilize is built (FW5) |
+| Manual, Stabilize, AltHold, PositionHold | the sticks: roll, pitch, yaw demands plus the trims (pitch stick forward is nose down, as on the multirotor), the throttle stick the motor. Every pilot mode flies as Manual until Stabilize is built (FW5) |
 | Mission, Return, Land, the safety override | motor stopped, surfaces at their trim: the plane glides as trimmed (the failsafe circle is FW5) |
 
 The multirotor's control step, landing detection and crash guards do not

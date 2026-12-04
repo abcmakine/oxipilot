@@ -11,6 +11,61 @@ Plan §6.5 names four tools. Status:
 | **HIL** (`platform-hil`) | Real MCU, host physics over a link | Crate exists, not yet used |
 | **Bench on hardware** | Drivers, timing, storage on a real board | GEPRC F405; boot bench and step timing reported over MAVLink |
 
+## The plants
+
+The SITL's vehicles are ours, `no_std` and deterministic, in
+`sim/vehicles` on the rigid body of `sim/physics`.
+
+- **Multirotors** (`QuadX`): the frame table of every `FRAME_TYPE`
+  (`sim_vehicles::frames`, equal to the core's, a test compares them),
+  thrust in the square of the motor speed with a first-order lag and a
+  command delay, rotor reaction torque, linear drag. Two parameter sets:
+  the 2 kg quad X (the default) and the 30 g brushed nano.
+- **Planes** (`Plane`, ADR-0052 FW4): lift linear in the angle of attack
+  up to the stall angle, then falling over the next 10° towards a flat
+  plate's `sin 2α`; drag `cd0 + k·CL²`, CL held at its stall value past
+  the stall, with the flat plate's `sin²α` added there; surface moments
+  proportional to the deflection and the dynamic pressure; static pitch
+  and yaw stability, roll from sideslip, and damping in roll, pitch and
+  yaw written without dividing by the airspeed; propeller thrust along
+  the nose with a first-order lag, falling linearly with the forward
+  airspeed to zero at the pitch speed. Which servo moves what is a
+  layout table (`sim_vehicles::plane::airframes`): the core's airframe
+  table in plant form, roll, pitch and yaw per unit deflection, one entry
+  per `FW_AIRFRAME` (conventional, flying wing, V-tail); a test compares
+  every entry with the core's. A new layout is a table entry, a new
+  plane a parameter set (`PlaneParams::trainer_1kg`, the 1 kg
+  conventional trainer: trimmed glide near 11 m/s at 3°, stall at 14°;
+  `flying_wing_800g`: elevons, stall at 12°, weak yaw stability). These
+  are rules-of-thumb values, not a measured airframe; JSBSim (FW7) is the
+  independent check.
+
+The core is told only what a board tells it: the frame code, or for a
+plane `FRAME_CLASS` 1 and the layout's `FW_AIRFRAME`; nothing of the
+plant's mass, size or coefficients (ADR-0030).
+
+**Hand launch.** A plane in a scenario (`vehicle = "plane"` or
+`"flying_wing"`) starts held still at `initial_alt_m`, so the core arms
+and calibrates as in a hand; a `launch` event (`speed_mps`) pushes it
+level along its nose to that speed over 0.2 s, which the accelerometer
+sees as a real throw (an instant velocity step made the estimator reset
+its position), then lets it go. `sim-runner --vehicle plane` (or
+`flying-wing`) is the free run: thrown at 12 m/s from `--alt` (20 m by
+default), the core disarmed, the surfaces at trim: a glide down. The
+quad stays the default.
+
+**Plane checks.** `max_pitch_deg`, `min_pitch_deg`, `max_roll_deg`,
+`min_roll_deg` (the true attitude, signed), and for a plane
+`max_alpha_deg`, `max_airspeed_mps`, `min_airspeed_mps` (a quad has no
+air data: the check has no measurement and fails). The scenarios in
+`scenarios/plane/` fly Manual only: a hand launch at 70 % throttle that
+climbs out, a neutral glide from 40 m that settles and lands about 380 m
+out at a 1.2 m/s sink, a pitch and a roll stick that move the plane the
+demanded way, full pitch-up held that stalls it (the angle of attack far
+past 14°, the nose falling through the horizon), and the flying wing's
+launch, glide and roll. Stabilize and the plane's failsafes come with
+FW5 on this plant.
+
 ## Determinism
 
 Everything random in the core comes from one seed in `Config`

@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW4: the plant stalls past its stall angle. The 1 kg trainer
+# glides from 80 m, motor off, at about 3° angle of attack; at 11 s the
+# pitch stick goes to full pitch-up and stays there. The nose rises, the
+# airspeed bleeds off, the angle of attack goes far past the 14° stall,
+# the lift collapses and the nose drops through the horizon (the stall
+# break); held full up, the plane mushes down stalled, losing height much
+# faster than the glide's 1.2 m/s.
+
+[scenario]
+name = "plane_stall_full_up_manual"
+description = "Plane, Manual glide, full pitch-up held: past the stall angle the lift collapses and the nose drops"
+vehicle = "plane"
+duration_s = 22.0
+seed = 405
+initial_alt_m = 80.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Manual"
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1000, 1000, 1500]  # stick full back: full pitch-up
+
+# Gliding, unstalled, before.
+[[assert]]
+check = "max_alpha_deg"
+max = 5.0
+from_s = 9.0
+to_s = 11.0
+
+# Past the stall angle, by far.
+[[assert]]
+check = "max_alpha_deg"
+min = 20.0
+from_s = 11.0
+to_s = 14.0
+
+[[assert]]
+check = "min_airspeed_mps"
+max = 6.0
+from_s = 11.0
+to_s = 14.0
+
+# The zoom, then the break: the nose falls through the horizon though the
+# stick is still full up.
+[[assert]]
+check = "max_pitch_deg"
+min = 30.0
+from_s = 11.0
+to_s = 13.0
+
+[[assert]]
+check = "min_pitch_deg"
+max = -15.0
+from_s = 13.0
+to_s = 16.0
+
+# Stalled, it comes down far faster than it glided (73 m at 11 s).
+[[assert]]
+check = "min_alt_m"
+max = 50.0
+from_s = 11.0
+
+# Symmetric plant, symmetric stall: no wing drop.
+[[assert]]
+check = "max_roll_deg"
+max = 0.5
+
+[[assert]]
+check = "min_roll_deg"
+min = -0.5
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

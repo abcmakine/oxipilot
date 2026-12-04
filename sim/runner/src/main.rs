@@ -2,7 +2,7 @@
 //! SITL runner command-line tool.
 //!
 //! ```text
-//! sim-runner [--duration S] [--seed N] [--alt M] [--log FILE]
+//! sim-runner [--duration S] [--seed N] [--alt M] [--log FILE] [--vehicle quad|plane|flying-wing]
 //! sim-runner --scenario FILE|DIR [--log FILE]
 //! sim-runner --external ADDR [--log FILE] [--expect-hover]
 //! sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast]
@@ -17,6 +17,12 @@
 //! (e.g. `127.0.0.1:9002`) and flies the built-in profile: arm →
 //! 5 m in PositionHold → hold 15 s → descend → disarm. `--expect-hover` exits with
 //! code 1 if the criteria are not met (CI gate).
+//!
+//! `--vehicle plane` (the 1 kg conventional trainer) or `flying-wing`
+//! (ADR-0052 FW4) flies the plane plant in the free run: thrown level at
+//! 12 m/s from `--alt` (20 m if not given), the core disarmed, so the
+//! surfaces rest at their trim and it glides down. The quad stays the
+//! default and is unchanged.
 //!
 //! The flags give a single free run. `--scenario` runs a TOML scenario
 //! file (or all `.toml` files in a directory) and reports the
@@ -33,7 +39,7 @@ use std::time::Instant;
 use sim_runner::{Sim, SimConfig, external, mavlink_link, scenario};
 
 const USAGE: &str =
-    "usage: sim-runner [--duration S] [--seed N] [--alt M] [--log FILE] [--log-out-every N]
+    "usage: sim-runner [--duration S] [--seed N] [--alt M] [--log FILE] [--log-out-every N] [--vehicle quad|plane|flying-wing]
        sim-runner --scenario FILE|DIR [--log FILE]
        sim-runner --external ADDR [--log FILE] [--expect-hover]
        sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast]";
@@ -62,10 +68,13 @@ fn parse() -> Result<Args, String> {
     let mut fast = false;
     let mut duration_given = false;
     let mut free_flags = false;
+    let mut alt_given = false;
+    let mut plane = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().ok_or_else(|| format!("missing value for {a}"));
-        free_flags |= matches!(a.as_str(), "--duration" | "--seed" | "--alt");
+        free_flags |= matches!(a.as_str(), "--duration" | "--seed" | "--alt" | "--vehicle");
+        alt_given |= a == "--alt";
         duration_given |= a == "--duration";
         match a.as_str() {
             "--duration" => {
@@ -88,6 +97,14 @@ fn parse() -> Result<Args, String> {
                 mavlink = Some(val()?.parse().map_err(|e| format!("--mavlink: {e}"))?);
             }
             "--fast" => fast = true,
+            "--vehicle" => {
+                plane = match val()?.as_str() {
+                    "quad" => None,
+                    "plane" => Some(sim_vehicles::plane::PlaneParams::trainer_1kg()),
+                    "flying-wing" => Some(sim_vehicles::plane::PlaneParams::flying_wing_800g()),
+                    v => return Err(format!("--vehicle: quad, plane or flying-wing, not {v}")),
+                };
+            }
             "-h" | "--help" => return Err(USAGE.into()),
             _ => return Err(format!("unknown argument: {a}\n{USAGE}")),
         }
@@ -101,6 +118,16 @@ fn parse() -> Result<Args, String> {
     if external.is_some() && (free_flags || scenario.is_some()) {
         return Err("--external can only be combined with --log and --expect-hover".into());
     }
+    if plane.is_some() && mavlink.is_some() {
+        return Err("--vehicle plane and flying-wing are for the free run".into());
+    }
+    if plane.is_some() {
+        cfg.plane = plane;
+        cfg.initial_speed_mps = PLANE_THROW_MPS;
+        if !alt_given {
+            cfg.initial_alt_m = PLANE_ALT_M;
+        }
+    }
     Ok(Args {
         log_out_every,
         cfg,
@@ -113,6 +140,11 @@ fn parse() -> Result<Args, String> {
         duration_given,
     })
 }
+
+/// The free run's plane: thrown at this speed, m/s ...
+const PLANE_THROW_MPS: f32 = 12.0;
+/// ... from this height when `--alt` is not given, m.
+const PLANE_ALT_M: f32 = 20.0;
 
 fn main() -> ExitCode {
     let a = match parse() {

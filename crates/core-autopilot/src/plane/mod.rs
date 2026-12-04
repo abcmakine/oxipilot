@@ -68,7 +68,9 @@ impl Autopilot {
         if drive(self.mode) == Drive::Sticks {
             let stick = |axis| self.stick(axis).unwrap_or(0.0);
             d.roll += stick(RC_ROLL);
-            d.pitch += stick(RC_PITCH);
+            // Stick forward (above centre) is nose down, as on the
+            // multirotor and in PX4; the demand is positive nose up.
+            d.pitch -= stick(RC_PITCH);
             d.yaw += stick(RC_YAW);
             if !self.kill_switch_on() {
                 d.throttle = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));

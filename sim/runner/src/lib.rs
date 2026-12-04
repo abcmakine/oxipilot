@@ -73,6 +73,15 @@ pub struct SimConfig {
     pub baro_wash: BaroWash,
     /// Motor vibration on the accelerometer; off by default.
     pub imu_vibration: ImuVibration,
+    /// A plane plant in place of the quad (ADR-0052 FW4); `None`
+    /// (default): the quad of `quad`.
+    pub plane: Option<sim_vehicles::plane::PlaneParams>,
+    /// The body starts held still at its initial height (a hand, a
+    /// launcher) until [`Sim::launch`]; off by default.
+    pub held: bool,
+    /// Speed along the body's nose at the start, m/s (a plane thrown at
+    /// once); 0 by default.
+    pub initial_speed_mps: f32,
 }
 
 /// Motor vibration on the accelerometer (HL3): what a soft-mounted IMU on
@@ -157,6 +166,9 @@ impl Default for SimConfig {
             floor_tilt_rad: [0.0; 2],
             baro_wash: BaroWash::default(),
             imu_vibration: ImuVibration::default(),
+            plane: None,
+            held: false,
+            initial_speed_mps: 0.0,
         }
     }
 }
@@ -181,6 +193,8 @@ pub struct StepRecord {
     pub att_sp: Option<core_types::Quat>,
     /// What the motors applied in this step (body frame, N and N·m).
     pub wrench: sim_physics::Wrench,
+    /// The plane's air data after the step; `None` for the quad.
+    pub air: Option<sim_vehicles::plane::AirData>,
 }
 
 /// Run summary.
@@ -209,6 +223,13 @@ pub struct Sim {
     cfg: SimConfig,
     body: BodyState,
     quad: QuadX,
+    /// The plane plant, which flies in place of `quad` when present.
+    plane: Option<sim_vehicles::plane::Plane>,
+    /// The body is held still until [`Sim::launch`].
+    held: bool,
+    /// A throw in progress: the hand's acceleration (NED, m/s²) and the
+    /// time it still pushes, s.
+    throw: Option<(V3, f32)>,
     sensors: SensorSuite,
     ap: Autopilot,
     period_us: u64,
@@ -255,6 +276,9 @@ const GCS_HEARTBEAT_PERIOD_US: u64 = 1_000_000;
 
 /// Battery monitor sample period (10 Hz, a typical ADC task rate).
 const BATTERY_PERIOD_US: u64 = 100_000;
+
+/// How long a hand throw ([`Sim::launch`]) pushes, s.
+pub const THROW_S: f32 = 0.2;
 
 /// RC frame period (50 Hz, the lower bound of SBUS/CRSF).
 const RC_PERIOD_US: u64 = 20_000;
@@ -335,11 +359,16 @@ impl Sim {
             cfg.quad.spin_reversed,
         );
         model.frame = frame;
+        let vehicle = cfg
+            .plane
+            .as_ref()
+            .and_then(plane::core_vehicle)
+            .unwrap_or(core_vehicle::Vehicle::Multirotor(model));
         let mut ap_cfg = Config {
             loop_rate_hz: cfg.rate_hz,
             rng_seed: cfg.seed,
             compliance: cfg.compliance,
-            vehicle: core_vehicle::Vehicle::Multirotor(model),
+            vehicle,
             ..Config::sitl()
         };
         if let Some(p) = cfg.params {
@@ -363,6 +392,9 @@ impl Sim {
                 );
             }
         }
+        if let Some(p) = &cfg.plane {
+            plane::set_class_params(&mut ap_cfg.params, p);
+        }
         if let Some(hz) = cfg.gyro_lpf_hz {
             let _ = ap_cfg.params.set(
                 &core_types::ParamId::from_name("GYRO_LPF_HZ"),
@@ -370,16 +402,21 @@ impl Sim {
                 false,
             );
         }
+        let att = sim_physics::Quat::from_euler(cfg.floor_tilt_rad[0], cfg.floor_tilt_rad[1], 0.0);
         Self {
             body: BodyState {
-                att: sim_physics::Quat::from_euler(
-                    cfg.floor_tilt_rad[0],
-                    cfg.floor_tilt_rad[1],
-                    0.0,
-                ),
+                att,
+                vel_ned_mps: if cfg.initial_speed_mps == 0.0 {
+                    V3::ZERO
+                } else {
+                    att.rotate(V3::new(cfg.initial_speed_mps, 0.0, 0.0))
+                },
                 ..BodyState::at_altitude(cfg.initial_alt_m)
             },
             quad: QuadX::new(cfg.quad),
+            plane: cfg.plane.map(sim_vehicles::plane::Plane::new),
+            held: cfg.held,
+            throw: None,
             sensors: SensorSuite::new(cfg.seed, cfg.origin),
             ap: Autopilot::new(ap_cfg),
             period_us: (1e6 / cfg.rate_hz) as u64,
@@ -516,6 +553,33 @@ impl Sim {
     /// Vehicle model (e.g. to start the motors at hover speed in a test).
     pub fn vehicle_mut(&mut self) -> &mut QuadX {
         &mut self.quad
+    }
+
+    /// The plane plant, when it flies in place of the quad.
+    #[must_use]
+    pub const fn plane(&self) -> Option<&sim_vehicles::plane::Plane> {
+        self.plane.as_ref()
+    }
+
+    /// Throws the held body: the hand pushes it along its nose, level and
+    /// without turning, to `speed_mps` over [`THROW_S`], then lets it go
+    /// (the accelerometer sees the push, as a real throw's). A body already
+    /// free is not touched.
+    pub fn launch(&mut self, speed_mps: f32) {
+        if self.held && speed_mps.is_finite() && speed_mps >= 0.0 {
+            self.held = false;
+            let nose = self.body.att.rotate(V3::new(1.0, 0.0, 0.0));
+            self.throw = Some((nose * (speed_mps / THROW_S), THROW_S));
+            self.body.on_ground = false;
+        }
+    }
+
+    /// Motors of the plant that flies.
+    fn motor_count(&self) -> usize {
+        self.plane.as_ref().map_or_else(
+            || sim_vehicles::frames::geometry(self.quad.params.frame).len(),
+            sim_vehicles::plane::Plane::motor_count,
+        )
     }
 
     /// Pins the motor commands independently of the core (`None`:
@@ -668,7 +732,7 @@ impl Sim {
         let mut r = self.sensors.sample(t_us, &self.body, &env);
         // The motors as last commanded: the wash (with its lag) and the
         // vibration (both off by default).
-        let n = sim_vehicles::frames::geometry(self.quad.params.frame).len();
+        let n = self.motor_count();
         let m = &self.last_outputs.actuators.motors[..n];
         #[allow(clippy::cast_precision_loss, reason = "at most 8 motors")]
         let cmd = if n > 0 {
@@ -791,15 +855,40 @@ impl Sim {
         };
 
         let m = &outputs.actuators.motors;
-        let n = sim_vehicles::frames::geometry(self.quad.params.frame).len();
+        let n = self.motor_count();
         let mut cmd = [0.0f32; 8];
         cmd[..n].copy_from_slice(&m[..n]);
         let cmd = self.motor_override.unwrap_or(cmd);
-        let wrench = self.quad.update(&cmd[..n], &self.body, &env, dt);
-        if let Some(b) = self.battery.as_mut() {
-            b.update(&self.quad.motor_speeds()[..n], dt);
-        }
-        let info = sim_physics::step(&mut self.body, &self.quad.body_params(), &env, &wrench, dt);
+        let (wrench, body_params) = if let Some(p) = self.plane.as_mut() {
+            let w = p.update(&cmd[..n], &outputs.actuators.servos, &self.body, &env, dt);
+            if let Some(b) = self.battery.as_mut() {
+                b.update(&p.motor_speeds()[..n], dt);
+            }
+            (w, p.body_params())
+        } else {
+            let w = self.quad.update(&cmd[..n], &self.body, &env, dt);
+            if let Some(b) = self.battery.as_mut() {
+                b.update(&self.quad.motor_speeds()[..n], dt);
+            }
+            (w, self.quad.body_params())
+        };
+        let info = if self.held {
+            // In the hand: still, the accelerometer reads gravity only.
+            self.body.vel_ned_mps = V3::ZERO;
+            self.body.omega_body_rps = V3::ZERO;
+            self.body.accel_ned_mps2 = V3::ZERO;
+            sim_physics::StepInfo::default()
+        } else if let Some((a, left)) = self.throw {
+            // The hand's push: it carries the weight and sets the attitude.
+            self.body.accel_ned_mps2 = a;
+            self.body.vel_ned_mps += a * dt;
+            self.body.pos_ned_m += self.body.vel_ned_mps * dt;
+            self.body.omega_body_rps = V3::ZERO;
+            self.throw = (left - dt > dt * 0.5).then_some((a, left - dt));
+            sim_physics::StepInfo::default()
+        } else {
+            sim_physics::step(&mut self.body, &body_params, &env, &wrench, dt)
+        };
 
         self.k += 1;
         StepRecord {
@@ -815,6 +904,10 @@ impl Sim {
                 self.ap.attitude_setpoint()
             },
             wrench,
+            air: self
+                .plane
+                .as_ref()
+                .map(|_| sim_vehicles::plane::air_data(&self.body, &env)),
         }
     }
 
@@ -939,6 +1032,7 @@ fn to_mag(r: MagReading) -> MagSample {
 
 pub mod external;
 pub mod mavlink_link;
+pub mod plane;
 pub mod scenario;
 pub mod watchdog;
 
@@ -960,6 +1054,8 @@ mod tests_flight;
 mod tests_mission;
 #[cfg(test)]
 mod tests_nano;
+#[cfg(test)]
+mod tests_plane;
 #[cfg(test)]
 mod tests_takeoff;
 #[cfg(test)]

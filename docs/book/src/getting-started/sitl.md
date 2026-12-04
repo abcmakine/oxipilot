@@ -10,6 +10,7 @@ cargo run --release -p sim-runner -- --alt 10 --duration 3            # one flig
 cargo run --release -p sim-runner -- --duration 3 --log target/u.oxl # with an input-complete log
 cargo run --release -p replay -- target/u.oxl                         # re-run the log in the core
 cargo run --release -p sim-runner -- --scenario scenarios             # TOML regression scenarios
+cargo run --release -p sim-runner -- --vehicle plane --duration 30    # the plane plant gliding (or flying-wing)
 bash tools/ci/gates.sh jsbsim                                       # flight in JSBSim (venv: target/simvenv)
 ```
 

@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW4: a pitch demand in Manual pitches the plant the right way,
+# through the whole chain (stick, the core's airframe mixer, the elevator
+# servo, the plant's table and its moment). The 1 kg trainer glides from
+# 80 m, motor off; a 20 % pitch-up stick for 1 s at 11 s, then a 20 %
+# pitch-down stick for 1 s at 14 s. The glide holds its nose about 5°
+# down; the pull raises it well above the horizon without stalling, the
+# push puts it well below the glide. Roll is not touched by either.
+#
+# The stick: forward (above centre) is nose down and back is nose up, as
+# on the multirotor and in PX4.
+
+[scenario]
+name = "plane_pitch_stick_manual"
+description = "Plane, Manual glide: a pitch-up demand pitches up below the stall, a pitch-down demand pitches down"
+vehicle = "plane"
+duration_s = 18.0
+seed = 403
+initial_alt_m = 80.0
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Manual"
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1400, 1000, 1500]  # stick back: pitch up
+
+[[events]]
+t_s = 12.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 14.0
+kind = "rc"
+sticks = [1500, 1600, 1000, 1500]  # stick forward: pitch down
+
+[[events]]
+t_s = 15.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+# Before: the glide's nose-down attitude.
+[[assert]]
+check = "max_pitch_deg"
+max = -3.0
+from_s = 9.0
+to_s = 11.0
+
+# The pull: nose up above the horizon, the angle of attack below the 14°
+# stall.
+[[assert]]
+check = "max_pitch_deg"
+min = 8.0
+from_s = 11.0
+to_s = 12.5
+
+[[assert]]
+check = "max_alpha_deg"
+max = 12.0
+from_s = 11.0
+to_s = 12.5
+
+# The push: nose well below the glide.
+[[assert]]
+check = "min_pitch_deg"
+max = -20.0
+from_s = 14.0
+to_s = 15.5
+
+[[assert]]
+check = "max_roll_deg"
+max = 0.5
+
+[[assert]]
+check = "min_roll_deg"
+min = -0.5
+
+[[assert]]
+check = "no_touchdown"
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

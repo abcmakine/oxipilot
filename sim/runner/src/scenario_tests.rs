@@ -603,3 +603,29 @@ fn a_dead_motor_in_the_air_shows_in_the_tilt_check() {
     );
     assert!(r.passed(), "{r}");
 }
+
+#[test]
+fn a_plane_vehicle_is_held_and_a_launch_needs_its_speed() {
+    let sc = parse(
+        "[scenario]\nname = \"p\"\nvehicle = \"flying_wing\"\nduration_s = 1.0\n\
+         [[events]]\nt_s = 0.5\nkind = \"launch\"\nspeed_mps = 11.0\n",
+    )
+    .unwrap();
+    let c = sc.scenario.sim_config();
+    assert!(c.held && c.plane.is_some_and(|p| p.airframe.code == 1));
+    assert!(!scenario_from("").unwrap().scenario.sim_config().held);
+    for body in [
+        "kind = \"launch\"",
+        "kind = \"launch\"\nspeed_mps = 80.0",
+        "kind = \"rc_off\"\nspeed_mps = 10.0",
+    ] {
+        let e = scenario_from(&format!("[[events]]\nt_s = 1.0\n{body}\n")).unwrap_err();
+        assert!(e.contains("speed_mps"), "{body:?}: {e}");
+    }
+}
+
+#[test]
+fn the_plane_checks_have_no_measurement_on_a_quad() {
+    let r = run_body("[[assert]]\ncheck = \"max_alpha_deg\"\nmax = 10.0\n");
+    assert!(!r.passed(), "a quad has no angle of attack");
+}
