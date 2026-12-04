@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0056 NV1: a mission ending in Return. Armed on the ground in
+# Stabilize, the ground station uploads a take-off to 8 m, a waypoint
+# 25 m east at 10 m and a Return, then starts it. RTL_RETURN_ALT is 12 m,
+# so Return climbs from the waypoint's 10 m before it comes home, waits
+# over home and lands. Nobody touches the sticks.
+
+[scenario]
+name = "mission_takeoff_waypoint_return"
+description = "Mission from the ground: take-off, a waypoint, Return; climbs to 12 m, comes home, lands within 3 m of the take-off point, disarms"
+vehicle = "quad_x_2kg"
+duration_s = 120.0
+seed = 562
+wind_ned_mps = [0.0, 1.5, 0.0]
+params = { RTL_RETURN_ALT = 12.0 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 4.0
+kind = "mission"
+items = [
+  { item = "takeoff", alt_m = 8.0 },
+  { item = "waypoint", north_m = 0.0, east_m = 25.0, alt_m = 10.0 },
+  { item = "return" },
+]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "mission_start"
+
+[[assert]]
+check = "events"
+event = "MissionAccepted"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "MissionItemStarted"
+min = 3
+max = 3
+
+[[assert]]
+check = "events"
+event = "ReturnStalled"
+max = 0
+
+[[assert]]
+check = "max_home_dist_m"
+min = 23.0
+max = 30.0
+
+# Return's height, not the waypoint's.
+[[assert]]
+check = "max_alt_m"
+min = 11.5
+max = 13.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 7.0
+to_s = 30.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 3.0
+from_s = 7.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 7.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

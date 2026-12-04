@@ -71,6 +71,17 @@
 //!                               # (gcs_link_up starts it)
 //!
 //! [[events]]
+//! t_s = 4.0
+//! kind = "mission"              # the ground station uploads a mission;
+//! items = [                     # waypoints north/east of the simulation
+//!   { item = "takeoff", alt_m = 8.0 },          # origin, m; heights
+//!   { item = "waypoint", north_m = 20.0, east_m = 0.0, alt_m = 10.0,
+//!     hold_s = 1.0, accept_radius_m = 1.5 },   # above home (the last
+//!   { item = "land" },                          # two optional, 0)
+//! ]                             # (or { item = "return" })
+//! # then command = "mission_start" runs it from its first item
+//!
+//! [[events]]
 //! t_s = 6.0
 //! kind = "launch"               # a plane (vehicle = "plane" or
 //! speed_mps = 11.0              # "flying_wing") is held still at its
@@ -99,7 +110,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use core_types::{
-    Command, ComplianceConfig, Event, FenceAction, FlightMode, GeofenceConfig, ParamValue, Severity,
+    Command, ComplianceConfig, Event, FenceAction, FlightMode, GeofenceConfig, MissionItem,
+    ParamValue, Severity,
 };
 use serde::Deserialize;
 use sim_physics::V3;
@@ -396,7 +408,7 @@ impl Vehicle {
 }
 
 /// `[[events]]` entry.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaultEvent {
     /// Time of application, s. Applied before the first step at or after
@@ -455,6 +467,102 @@ pub struct FaultEvent {
     /// Throw speed along the nose, m/s (`launch` only).
     #[serde(default)]
     pub speed_mps: Option<f32>,
+    /// The mission's items, in order (`mission` only).
+    #[serde(default)]
+    pub items: Option<Vec<MissionEntry>>,
+}
+
+/// A mission item of a `mission` event, as a ground station would upload
+/// it; a waypoint is given north and east of the simulation origin and
+/// turned into latitude and longitude at the upload.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(tag = "item", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MissionEntry {
+    /// `MissionItem::Takeoff`: climb in place to `alt_m` above home.
+    Takeoff {
+        /// Height above home, m.
+        alt_m: f32,
+    },
+    /// `MissionItem::Waypoint`.
+    Waypoint {
+        /// North of the simulation origin, m.
+        north_m: f32,
+        /// East of the simulation origin, m.
+        east_m: f32,
+        /// Height above home, m.
+        alt_m: f32,
+        /// Wait after arriving, s (default 0).
+        #[serde(default)]
+        hold_s: f32,
+        /// Arrival radius, m (default 0: the core's default).
+        #[serde(default)]
+        accept_radius_m: f32,
+    },
+    /// `MissionItem::Land`: land where it is.
+    Land,
+    /// `MissionItem::ReturnToLaunch`.
+    Return,
+}
+
+/// Earth radius of the simulated GNSS receiver, m (`sim_sensors`).
+const EARTH_RADIUS_M: f32 = 6_378_137.0;
+
+impl MissionEntry {
+    /// The core's item; a waypoint's position as the simulated receiver
+    /// would report that point (the same spherical conversion).
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "offsets within 10 km, as the simulated receiver"
+    )]
+    fn item(self, origin: &GeoOrigin) -> MissionItem {
+        match self {
+            Self::Takeoff { alt_m } => MissionItem::Takeoff { alt_m },
+            Self::Waypoint {
+                north_m,
+                east_m,
+                alt_m,
+                hold_s,
+                accept_radius_m,
+            } => {
+                let rad_to_1e7deg = 180.0 / core::f32::consts::PI * 1e7;
+                let lat0_rad = origin.lat_1e7 as f32 * 1e-7 * core::f32::consts::PI / 180.0;
+                let dlat = north_m / EARTH_RADIUS_M * rad_to_1e7deg;
+                let dlon = east_m / (EARTH_RADIUS_M * lat0_rad.cos()) * rad_to_1e7deg;
+                MissionItem::Waypoint {
+                    lat_1e7: origin.lat_1e7.saturating_add(dlat.round() as i32),
+                    lon_1e7: origin.lon_1e7.saturating_add(dlon.round() as i32),
+                    alt_m,
+                    hold_s,
+                    accept_radius_m,
+                }
+            }
+            Self::Land => MissionItem::Land,
+            Self::Return => MissionItem::ReturnToLaunch,
+        }
+    }
+
+    /// Whether the values are finite and within what a scenario needs
+    /// (the core checks the rest at the upload).
+    fn valid(self) -> bool {
+        match self {
+            Self::Takeoff { alt_m } => finite_in(alt_m, 0.0, 1000.0),
+            Self::Waypoint {
+                north_m,
+                east_m,
+                alt_m,
+                hold_s,
+                accept_radius_m,
+            } => {
+                finite_in(north_m, -10_000.0, 10_000.0)
+                    && finite_in(east_m, -10_000.0, 10_000.0)
+                    && finite_in(alt_m, -1000.0, 1000.0)
+                    && finite_in(hold_s, 0.0, 3600.0)
+                    && finite_in(accept_radius_m, 0.0, 1000.0)
+            }
+            Self::Land | Self::Return => true,
+        }
+    }
 }
 
 /// A ground-station command a scenario can send.
@@ -475,6 +583,8 @@ pub enum CommandName {
     SetMode,
     /// `Command::ReturnToLaunch`.
     Return,
+    /// `Command::MissionStart` from the first item.
+    MissionStart,
 }
 
 /// Event kind.
@@ -500,6 +610,8 @@ pub enum EventKind {
     RcOff,
     /// A held plane is thrown at `speed_mps` along its nose.
     Launch,
+    /// The ground station uploads `items` as the mission.
+    Mission,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -1065,6 +1177,15 @@ impl FaultEvent {
         if launch && !self.speed_mps.is_some_and(|v| finite_in(v, 0.0, 50.0)) {
             return Err("launch: speed_mps within 0..50".into());
         }
+        let mission = self.kind == EventKind::Mission;
+        if self.items.is_some() != mission {
+            return Err("items go with kind = \"mission\" (and it requires them)".into());
+        }
+        if let Some(items) = &self.items
+            && (items.is_empty() || !items.iter().all(|i| i.valid()))
+        {
+            return Err("mission: at least one item, every value finite and in range".into());
+        }
         let rc = self.kind == EventKind::Rc;
         if self.sticks.is_some() != rc {
             return Err("sticks go with kind = \"rc\" (and it requires them)".into());
@@ -1139,13 +1260,14 @@ impl FaultEvent {
                 | EventKind::MotorFault
                 | EventKind::Rc
                 | EventKind::RcOff
-                | EventKind::Launch,
+                | EventKind::Launch
+                | EventKind::Mission,
                 ..,
             ) => Ok(()),
         }
     }
 
-    fn apply(&self, sim: &mut Sim) {
+    fn apply(&self, sim: &mut Sim, origin: &GeoOrigin) {
         let target = match (self.kind, self.target) {
             (EventKind::Command, _) => {
                 let c = match self.command {
@@ -1166,6 +1288,7 @@ impl FaultEvent {
                         None => return,
                     },
                     Some(CommandName::Return) => Command::ReturnToLaunch,
+                    Some(CommandName::MissionStart) => Command::MissionStart { from_item: 0 },
                     // Validation rejects this.
                     None => return,
                 };
@@ -1182,6 +1305,11 @@ impl FaultEvent {
             }
             (EventKind::Launch, _) => {
                 sim.launch(self.speed_mps.unwrap_or(0.0));
+                return;
+            }
+            (EventKind::Mission, _) => {
+                let items = self.items.as_deref().unwrap_or(&[]);
+                sim.upload_mission(items.iter().map(|i| i.item(origin)).collect());
                 return;
             }
             (EventKind::GcsLinkUp, _) => {
@@ -1250,7 +1378,8 @@ impl FaultEvent {
                 | EventKind::MotorFault
                 | EventKind::Rc
                 | EventKind::RcOff
-                | EventKind::Launch,
+                | EventKind::Launch
+                | EventKind::Mission,
                 _,
             ) => {}
         }
@@ -1970,7 +2099,7 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
     for k in 0..steps {
         let t_us = k * sim.period_us;
         while next < sc.events.len() && event_us[next] <= t_us {
-            sc.events[next].apply(&mut sim);
+            sc.events[next].apply(&mut sim, &cfg.origin);
             next += 1;
         }
         let rec = sim.step();

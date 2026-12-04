@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0056 NV1: a mission flown from the ground, the navigator's first
+# scenario. Armed on the ground in Stabilize, the ground station uploads a
+# take-off to 8 m, a waypoint 20 m north at 10 m (1 s hold), one 20 m
+# north and 20 m east at 10 m, and a Land; then starts it. Nobody touches
+# the sticks. Light wind, so the waypoints' arrival radius matters.
+
+[scenario]
+name = "mission_takeoff_waypoints_land"
+description = "Mission from the ground: take-off, two waypoints, Land where it is; disarms on the ground near the last waypoint"
+vehicle = "quad_x_2kg"
+duration_s = 90.0
+seed = 561
+wind_ned_mps = [1.5, 0.5, 0.0]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 4.0
+kind = "mission"
+items = [
+  { item = "takeoff", alt_m = 8.0 },
+  { item = "waypoint", north_m = 20.0, east_m = 0.0, alt_m = 10.0, hold_s = 1.0, accept_radius_m = 1.5 },
+  { item = "waypoint", north_m = 20.0, east_m = 20.0, alt_m = 10.0, accept_radius_m = 1.5 },
+  { item = "land" },
+]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "mission_start"
+
+[[assert]]
+check = "events"
+event = "MissionAccepted"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+# Every item started, once.
+[[assert]]
+check = "events"
+event = "MissionItemStarted"
+min = 4
+max = 4
+
+[[assert]]
+check = "mode"
+equals = "Mission"
+from_s = 5.6
+to_s = 20.0
+
+[[assert]]
+check = "max_alt_m"
+min = 9.0
+max = 11.5
+
+# It went out to the second waypoint (28 m from home).
+[[assert]]
+check = "max_home_dist_m"
+min = 25.0
+max = 32.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 7.0
+to_s = 25.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 7.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
