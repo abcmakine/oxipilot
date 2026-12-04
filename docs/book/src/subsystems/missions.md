@@ -49,7 +49,9 @@ that carries its fields without loss (`oxi_report::plans::staging`), so
 the room is one typed buffer and a mission upload is handed to the core
 as it is. RAM: two mission-sized buffers (24 B an item), the fence (16 B)
 and the rally points (12 B): about 13 KB on the F405 (GEPRC: 38 KB left
-for the stack, 32 KB required), 49 KB on the H7.
+for the stack, 32 KB required), 49 KB on the H7. Since NP6 the core's
+copy of the fence adds 24 B an item (1.5 KB on the F405: the GEPRC keeps
+36244 B for the stack; 3 KB on the H7).
 
 ## Kept across a reboot
 

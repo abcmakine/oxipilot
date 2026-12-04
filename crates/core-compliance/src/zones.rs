@@ -47,6 +47,10 @@ impl FencePoint {
     };
 }
 
+/// Storage lent to a [`FencePlan`]: one point per item, its length the
+/// capacity.
+pub type Storage<'s> = &'s mut [FencePoint];
+
 /// Why a fence plan was not taken.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlanError {
@@ -112,7 +116,7 @@ impl<'s> FencePlan<'s> {
     }
 
     /// Takes `storage` as the plan's room; the plan is then empty.
-    pub fn lend(&mut self, storage: &'s mut [FencePoint]) {
+    pub fn lend(&mut self, storage: Storage<'s>) {
         self.points = storage;
         self.count = 0;
         self.zones = false;
@@ -175,6 +179,7 @@ impl<'s> FencePlan<'s> {
     /// Works the local positions out for the estimator's origin
     /// (`(0, 0)`: none yet), when it differs from the last one: once per
     /// origin, a pass over the items.
+    #[inline(never)]
     pub fn place(&mut self, origin_lat_1e7: i32, origin_lon_1e7: i32) {
         let o = (origin_lat_1e7, origin_lon_1e7);
         if o == (0, 0) {

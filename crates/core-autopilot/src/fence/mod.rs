@@ -22,7 +22,7 @@ impl Autopilot {
     /// from the MCU table (`[plans] fence`) and calls this once, before the
     /// first step; the plan is then empty. Without it only an empty plan is
     /// taken.
-    pub fn lend_fence_storage(&mut self, storage: &'static mut [core_compliance::FencePoint]) {
+    pub fn lend_fence_storage(&mut self, storage: core_compliance::zones::Storage<'static>) {
         self.fence_plan.lend(storage);
     }
 
@@ -42,6 +42,7 @@ impl Autopilot {
     /// Where the vehicle stands against the fence plan's zones: placed
     /// for the estimator's origin, measured where the vehicle is and,
     /// with `GF_PREDICT`, where it would stop.
+    #[inline(never)]
     pub(crate) fn fence_plan_distance(&mut self, st: &core_types::State) -> PlanDistance {
         self.fence_plan.place(st.origin_lat_1e7, st.origin_lon_1e7);
         if !self.fence_plan.has_zones() {
