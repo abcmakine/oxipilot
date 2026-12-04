@@ -20,8 +20,14 @@ impl Autopilot {
     /// (`Event::TiltCutoff`). Arming needs the vehicle within 30 degrees and
     /// a valid estimate, and the timer starts again at every step under the
     /// limit or without an attitude, so neither the estimator's start nor a
-    /// single wrong sample can reach it.
+    /// single wrong sample can reach it. A plane's bank is not a tilt to
+    /// cut: the cut-off does not run for one (ADR-0052 FW5).
     pub(crate) fn supervise_tilt(&mut self, t: Timestamp, att_ok: bool, events: &mut EventQueue) {
+        #[cfg(feature = "plane")]
+        if self.is_plane() {
+            self.tilt_since = None;
+            return;
+        }
         if !self.tilt_cutoff_acts(t) || !att_ok {
             self.tilt_since = None;
             return;

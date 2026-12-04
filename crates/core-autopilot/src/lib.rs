@@ -513,6 +513,9 @@ pub struct Autopilot {
     /// Normalised collective asked of the mixer on the last step.
     last_collective_sp: f32,
     last_actuators: ActuatorSet,
+    /// The plane's controller state (ADR-0052 FW5).
+    #[cfg(feature = "plane")]
+    plane: plane::PlaneState,
     last_sat: SaturationFlags,
     rc: Option<RcInput>,
     rc_t: Option<Timestamp>,
@@ -731,6 +734,8 @@ impl Autopilot {
             last_collective: 0.0,
             last_collective_sp: 0.0,
             last_actuators: config.vehicle.safe_state(),
+            #[cfg(feature = "plane")]
+            plane: plane::PlaneState::new(),
             last_sat: SaturationFlags::default(),
             rc: None,
             rc_t: None,

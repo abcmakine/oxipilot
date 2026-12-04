@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The plane through `Autopilot::step` (ADR-0052 FW2): Manual on the
+//! The plane through `Autopilot::step` (ADR-0052 FW2, FW5): Manual on the
 //! airframe table, the safe state with the trims, the kill switch, the
-//! output check, and a mode it cannot fly yet.
+//! output check, Stabilize's direction of each surface and the failsafe's
+//! motor. How well it flies is the SITL's (`scenarios/plane/`).
 
 use core_types::{
     Event, FlightMode, ImuSample, Inputs, ParamId, ParamValue, RcInput, RejectReason, SensorId,
@@ -69,6 +70,13 @@ fn armed(a: &'static Airframe) -> Autopilot {
     ap
 }
 
+/// As [`armed`], in `mode`.
+fn armed_in(a: &'static Airframe, mode: FlightMode) -> Autopilot {
+    let mut ap = armed(a);
+    ap.mode = mode;
+    ap
+}
+
 #[test]
 fn disarmed_the_motor_is_stopped_and_the_surfaces_rest_at_their_trim() {
     let mut a = plane_on(&CONVENTIONAL);
@@ -88,7 +96,7 @@ fn disarmed_the_motor_is_stopped_and_the_surfaces_rest_at_their_trim() {
 
 #[test]
 fn manual_sticks_drive_the_surfaces_and_the_throttle_the_motor() {
-    let mut a = armed(&CONVENTIONAL);
+    let mut a = armed_in(&CONVENTIONAL, FlightMode::Manual);
     // Right roll, full throttle.
     let o = step(&mut a, 501, rc(2000, 1500, 2000, 1500, 2000, 1000));
     let s = o.actuators.servos;
@@ -104,7 +112,7 @@ fn manual_sticks_drive_the_surfaces_and_the_throttle_the_motor() {
 #[test]
 fn a_second_airframe_flies_from_its_table_entry_alone() {
     // The flying wing: no code of its own, the same Manual mixes elevons.
-    let mut a = armed(&FLYING_WING);
+    let mut a = armed_in(&FLYING_WING, FlightMode::Manual);
     let o = step(&mut a, 501, rc(2000, 1500, 1500, 1500, 2000, 1000));
     assert_eq!((o.actuators.motor_count, o.actuators.servo_count), (1, 2));
     let s = o.actuators.servos;
@@ -117,7 +125,7 @@ fn a_second_airframe_flies_from_its_table_entry_alone() {
 
 #[test]
 fn the_kill_switch_stops_the_motor_and_keeps_the_surfaces_flying() {
-    let mut a = armed(&CONVENTIONAL);
+    let mut a = armed_in(&CONVENTIONAL, FlightMode::Manual);
     let o = step(&mut a, 501, rc(2000, 1500, 2000, 1500, 2000, 2000));
     assert!(
         a.mode().allows_armed(),
@@ -131,12 +139,96 @@ fn the_kill_switch_stops_the_motor_and_keeps_the_surfaces_flying() {
 }
 
 #[test]
-fn a_mode_it_cannot_fly_yet_glides_with_the_motor_off() {
-    let mut a = armed(&CONVENTIONAL);
-    a.mode = FlightMode::Land;
-    let o = step(&mut a, 501, rc(2000, 1500, 2000, 1500, 2000, 1000));
+fn a_critical_battery_glides_with_the_motor_off_whatever_the_throttle_stick() {
+    // Land without a height estimate becomes the failsafe's descent; the
+    // battery that forced it keeps the motor off.
+    let mut a = armed_in(&CONVENTIONAL, FlightMode::Land);
+    a.bat_forced = true;
+    for k in 501..600 {
+        let o = step(&mut a, k, rc(1500, 1500, 2000, 1500, 2000, 1000));
+        assert_eq!(o.actuators.motors[0], 0.0);
+    }
+}
+
+#[test]
+fn stabilize_level_and_centred_holds_the_surfaces_still() {
+    for af in [&CONVENTIONAL, &FLYING_WING] {
+        let mut a = armed_in(af, FlightMode::Stabilize);
+        let o = step(&mut a, 501, rc(1500, 1500, 1600, 1500, 2000, 1000));
+        let s = o.actuators.servos;
+        assert!(s.iter().all(|v| v.abs() < 0.02), "{}: {s:?}", af.name);
+        // The throttle is the stick's: 1600 is 60 %.
+        assert!((o.actuators.motors[0] - 0.6).abs() < 1e-3, "{}", af.name);
+    }
+}
+
+#[test]
+fn stabilize_sticks_ask_for_a_bank_and_a_pitch_the_right_way() {
+    let mut a = armed_in(&CONVENTIONAL, FlightMode::Stabilize);
+    // Right stick: right aileron up, left down (as Manual's right roll).
+    let o = step(&mut a, 501, rc(1750, 1500, 1500, 1500, 2000, 1000));
+    let s = o.actuators.servos;
+    assert!(s[0] > 0.3 && s[1] < -0.3, "{s:?}");
+    // Back stick: nose up, the elevator's trailing edge up.
+    let o = step(&mut a, 502, rc(1500, 1250, 1500, 1500, 2000, 1000));
+    let s = o.actuators.servos;
+    assert!(s[2] < -0.1, "{s:?}");
+    // Forward stick: nose down.
+    let o = step(&mut a, 503, rc(1500, 1750, 1500, 1500, 2000, 1000));
+    let s = o.actuators.servos;
+    assert!(s[2] > 0.1, "{s:?}");
+    // The flying wing: right stick moves the elevons opposite ways.
+    let mut w = armed_in(&FLYING_WING, FlightMode::Stabilize);
+    let o = step(&mut w, 501, rc(1750, 1500, 1500, 1500, 2000, 1000));
+    let s = o.actuators.servos;
+    assert!(s[0] > 0.3 && s[1] < -0.3, "{s:?}");
+}
+
+#[test]
+fn the_bank_limit_and_the_feed_forward_are_parameters() {
+    // Half right stick asks for half of FW_R_LIM; with only the
+    // feed-forward, the aileron is FW_RR_FF times the rate asked for.
+    let mut a = armed_in(&CONVENTIONAL, FlightMode::Stabilize);
+    set(&mut a, "FW_RR_P", ParamValue::F32(0.0));
+    set(&mut a, "FW_RR_I", ParamValue::F32(0.0));
+    set(&mut a, "FW_RR_FF", ParamValue::F32(0.1));
+    set(&mut a, "FW_R_LIM", ParamValue::F32(40.0));
+    let o = step(&mut a, 501, rc(1750, 1500, 1500, 1500, 2000, 1000));
+    // 20 degrees over FW_R_TC 0.4 s, times 0.1: the roll demand, which
+    // is the left aileron's command (the right one's is opposite).
+    let want = 0.1 * 20f32.to_radians() / 0.4;
+    let roll = o.actuators.servos[0];
+    assert!((roll - want).abs() < 0.03, "{roll} against {want}");
+    set(&mut a, "FW_RR_FF", ParamValue::F32(0.0));
+    let o = step(&mut a, 502, rc(1750, 1500, 1500, 1500, 2000, 1000));
+    assert!(o.actuators.servos[0].abs() < 1e-3);
+}
+
+#[test]
+fn the_kill_switch_in_stabilize_stops_the_motor_and_keeps_stabilizing() {
+    let mut a = armed_in(&CONVENTIONAL, FlightMode::Stabilize);
+    let o = step(&mut a, 501, rc(1750, 1500, 2000, 1500, 2000, 2000));
+    assert!(a.mode().allows_armed());
     assert_eq!(o.actuators.motors[0], 0.0);
-    assert!(o.actuators.servos[..4].iter().all(|v| v.abs() < 1e-6));
+    assert!(o.actuators.servos[0] > 0.3, "{:?}", o.actuators.servos);
+}
+
+#[test]
+fn the_failsafe_holds_at_trim_throttle_then_banks_right() {
+    let mut a = armed_in(&CONVENTIONAL, FlightMode::SafetyOverride);
+    a.fs_hold = true;
+    let o = step(&mut a, 501, rc(1500, 1500, 1000, 1500, 2000, 1000));
+    // The throttle stick is down; the failsafe flies FW_THR_TRIM, level.
+    assert!((o.actuators.motors[0] - 0.6).abs() < 1e-3);
+    assert!(o.actuators.servos[0].abs() < 0.02);
+    a.fs_hold = false;
+    let o = step(&mut a, 502, rc(1500, 1500, 1000, 1500, 2000, 1000));
+    assert!((o.actuators.motors[0] - 0.6).abs() < 1e-3);
+    assert!(o.actuators.servos[0] > 0.1, "{:?}", o.actuators.servos);
+    // The same failsafe forced by a critical battery: the motor stops.
+    a.bat_forced = true;
+    let o = step(&mut a, 503, rc(1500, 1500, 1000, 1500, 2000, 1000));
+    assert_eq!(o.actuators.motors[0], 0.0);
 }
 
 #[test]
