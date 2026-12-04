@@ -234,6 +234,9 @@ pub fn run_external(
             platform_fault: c.platform_fault,
         };
         write_frame(w.as_mut(), |b| oxi_log::write_header(&h, b))?;
+        for k in 0..h.param_frames() {
+            write_frame(w.as_mut(), |b| oxi_log::write_params(&h.params, k, b))?;
+        }
     }
     let mut prof = ProfileState {
         p: profile,

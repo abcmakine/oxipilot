@@ -24,7 +24,9 @@ use core_math::QuatExt;
 use core_types::{
     BaroSample, GnssFix, ImuSample, MagSample, Outputs, ParamValue, RcInput, Timestamp,
 };
-use oxi_log::{Frames, LogHeader, LoggedStep, decode_block, decode_note, decode_outputs, kind};
+use oxi_log::{
+    Frames, HeaderReader, LogHeader, LoggedStep, decode_block, decode_note, decode_outputs, kind,
+};
 
 /// Magic of a storage unit head (`oxi_log::store::UNIT_MAGIC`).
 const UNIT_MAGIC: [u8; 4] = oxi_log::store::UNIT_MAGIC;
@@ -48,6 +50,8 @@ pub struct EventRow {
 pub struct Counts {
     /// `HEADER` frames.
     pub headers: u64,
+    /// `PARAMS` frames: the header's parameter table (schema 33).
+    pub param_frames: u64,
     /// `STEP` frames.
     pub step_frames: u64,
     /// `BLOCK` frames.
@@ -137,7 +141,7 @@ impl Decoded {
         Some(
             match self.schemas.iter().find(|&&v| !oxi_log::reads_schema(v)) {
                 Some(v) => format!(
-                    "the log is schema {v}, this build reads schema {ours} only: {n} records refused, not misread (read it with the build that wrote it)"
+                    "the log is schema {v}, which this build (schema {ours}) does not read: {n} records refused, not misread (read it with the build that wrote it)"
                 ),
                 None if self.bad_header => {
                     format!(
@@ -212,13 +216,20 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     let mut last_events: Vec<(Timestamp, String)> = Vec::new();
     // Records are read only under a header this build decodes.
     let mut accepted = false;
+    // A header whose `PARAMS` frames are being read (schema 33).
+    let mut reader = HeaderReader::new();
     for f in Frames::new(bytes) {
         let start = (f.payload.as_ptr() as usize - base).saturating_sub(5);
         if let Some(gap) = bytes.get(prev_end..start) {
             classify_gap(gap, &mut d.counts);
         }
         prev_end = start + f.payload.len() + oxi_log::FRAME_OVERHEAD;
-        if f.kind != kind::HEADER && !accepted {
+        if reader.waiting() && f.kind != kind::HEADER && f.kind != kind::PARAMS {
+            // The header's table stopped short: no header.
+            reader = HeaderReader::new();
+            d.bad_header = true;
+        }
+        if f.kind != kind::HEADER && f.kind != kind::PARAMS && !accepted {
             // No header of this schema stands before the record: what
             // schema wrote it is not known, so it is not read.
             d.counts.refused_frames += 1;
@@ -230,15 +241,30 @@ pub fn decode(bytes: &[u8]) -> Decoded {
                 if let Some(v) = LogHeader::schema_of(f.payload) {
                     d.schemas.push(v);
                 }
-                match LogHeader::decode(f.payload) {
-                    Ok(h) => {
+                accepted = false;
+                match reader.header(f.payload) {
+                    Ok(Some((h, _))) => {
                         d.headers.push(h);
                         accepted = true;
                     }
-                    Err(_) => {
-                        d.bad_header = true;
-                        accepted = false;
+                    Ok(None) => {}
+                    Err(_) => d.bad_header = true,
+                }
+            }
+            kind::PARAMS => {
+                d.counts.param_frames += 1;
+                if reader.waiting() {
+                    match reader.params(f.payload) {
+                        Ok(Some((h, _))) => {
+                            d.headers.push(h);
+                            accepted = true;
+                        }
+                        Ok(None) => {}
+                        Err(_) => d.bad_header = true,
                     }
+                } else {
+                    // A part of a table with no header waiting for it.
+                    d.counts.refused_frames += 1;
                 }
             }
             kind::STEP => {
@@ -510,8 +536,9 @@ pub fn summary(d: &Decoded) -> String {
     }
     let _ = writeln!(
         s,
-        "frames        : header {} step {} block {} outputs {} note {} unknown {} undecodable {} refused {}",
+        "frames        : header {} params {} step {} block {} outputs {} note {} unknown {} undecodable {} refused {}",
         c.headers,
+        c.param_frames,
         c.step_frames,
         c.blocks,
         c.outputs,

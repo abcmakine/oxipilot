@@ -8,7 +8,7 @@ use crate::analysis::{self, Series, Window, WindowSource, oscillation, steps, vi
 use crate::tests::flights::{self, Flight, Truth};
 use core_math::QuatExt;
 use core_types::{FlightMode, Inputs, LinkQuality, Quat, SensorId, Vec3};
-use oxi_log::{BlockWriter, write_header, write_outputs};
+use oxi_log::{BlockWriter, write_header_frames, write_outputs};
 
 const TAU: f64 = core::f64::consts::TAU;
 
@@ -271,8 +271,7 @@ fn bench_yaw_cycle() -> Vec<u8> {
         .unwrap();
     let mut log = Vec::new();
     let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
-    let n = write_header(&h, &mut b).unwrap();
-    log.extend_from_slice(&b[..n]);
+    write_header_frames(&h, &mut b, |f| log.extend_from_slice(f)).unwrap();
     let mut block: BlockWriter<512> = BlockWriter::new();
     let mut noise = Noise(11);
     for k in 0..12_000u64 {
@@ -459,8 +458,7 @@ fn synthetic_in(
 ) -> Vec<u8> {
     let mut log = Vec::new();
     let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
-    let n = write_header(&replay_header(), &mut b).unwrap();
-    log.extend_from_slice(&b[..n]);
+    write_header_frames(&replay_header(), &mut b, |f| log.extend_from_slice(f)).unwrap();
     let mut block: BlockWriter<512> = BlockWriter::new();
     for k in 0..u64::from(seconds) * 1000 {
         let t = Timestamp::from_micros(k * 1000);
@@ -888,8 +886,7 @@ fn rc_frames_are_not_logged_on_a_change_while_disarmed_at_the_thin_pace() {
 fn a_yaw_split_is_read_as_yaw_and_a_motor_at_full_as_saturated() {
     let mut log = Vec::new();
     let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
-    let n = write_header(&replay_header(), &mut b).unwrap();
-    log.extend_from_slice(&b[..n]);
+    write_header_frames(&replay_header(), &mut b, |f| log.extend_from_slice(f)).unwrap();
     // Quad X spin signs +, +, -, -: a yaw split of 0.05 per motor; every
     // motor at full for a quarter of the samples (a punch-out).
     for k in 0..400u64 {
