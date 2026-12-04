@@ -1034,6 +1034,7 @@ fn to_mag(r: MagReading) -> MagSample {
 }
 
 pub mod external;
+pub mod external_plane;
 pub mod mavlink_link;
 pub mod plane;
 pub mod scenario;
