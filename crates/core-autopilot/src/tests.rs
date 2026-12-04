@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! `Autopilot::step()` contract tests.
 
+extern crate std;
+
 use super::*;
 use core_types::{
     Duration, ImuSample, ParamId, ParamUpdate, ParamValue, RcInput, SensorId, Severity, Vec3,
@@ -3987,6 +3989,10 @@ fn samples_stamped_after_their_step_are_refused_and_said_so_once() {
 /// `mode`, entered by its own command: PositionHold, Return or Mission.
 fn flying_with_position_in(mode: FlightMode) -> (Autopilot, u64) {
     let mut a = Autopilot::new(Config::sitl());
+    // Room for the mission below (the firmware lends a static, ADR-0057 NP1).
+    a.lend_mission_storage(std::boxed::Box::leak(std::boxed::Box::new(
+        [core_types::MissionItem::Land; 4],
+    )));
     let (_, o) = run_still(&mut a, 0, 3000, 0.0);
     assert!(o.state.flags.supports_position_control());
     let _ = sensor_step(&mut a, 3000, rc8(1000, 1000, 1000), true);

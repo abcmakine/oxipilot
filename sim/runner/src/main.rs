@@ -6,13 +6,16 @@
 //! sim-runner --scenario FILE|DIR [--log FILE]
 //! sim-runner --external ADDR [--log FILE] [--expect-hover]
 //! sim-runner --external ADDR --vehicle flying-wing [--log FILE] [--expect-plane]
-//! sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast]
+//! sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast] [--plans FILE]
 //! ```
 //!
 //! `--mavlink` connects the SITL to a ground station (QGroundControl:
 //! `127.0.0.1:14550`); it runs in real time (accelerated with `--fast`),
 //! indefinitely if `--duration` is not given. The joystick arrives via `MANUAL_CONTROL`; arm,
-//! mode and landing commands via `COMMAND_LONG`/`SET_MODE`.
+//! mode and landing commands via `COMMAND_LONG`/`SET_MODE`. `--plans FILE`
+//! keeps the mission, fence and rally plans in `FILE` and loads them at
+//! start, as a board keeps them on its parameter store's medium (ADR-0057
+//! NP1); without it they last as long as the run.
 //!
 //! `--external` waits for an external simulator adapter (`oxi-simlink`, e.g. JSBSim) at `ADDR`
 //! (e.g. `127.0.0.1:9002`) and flies the built-in profile: arm →
@@ -47,7 +50,7 @@ const USAGE: &str =
        sim-runner --scenario FILE|DIR [--log FILE]
        sim-runner --external ADDR [--log FILE] [--expect-hover]
        sim-runner --external ADDR --vehicle flying-wing [--log FILE] [--expect-plane]
-       sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast]";
+       sim-runner --mavlink GCS_ADDR [--duration S] [--seed N] [--fast] [--plans FILE]";
 
 struct Args {
     cfg: SimConfig,
@@ -59,6 +62,8 @@ struct Args {
     expect_hover: bool,
     expect_plane: bool,
     mavlink: Option<std::net::SocketAddr>,
+    /// `--plans`: where the plans are kept (`--mavlink` only).
+    plans: Option<PathBuf>,
     fast: bool,
     duration_given: bool,
 }
@@ -73,6 +78,7 @@ fn parse() -> Result<Args, String> {
     let mut expect_plane = false;
     let mut seed_or_alt_or_duration = false;
     let mut mavlink = None;
+    let mut plans = None;
     let mut fast = false;
     let mut duration_given = false;
     let mut free_flags = false;
@@ -107,6 +113,7 @@ fn parse() -> Result<Args, String> {
                 mavlink = Some(val()?.parse().map_err(|e| format!("--mavlink: {e}"))?);
             }
             "--fast" => fast = true,
+            "--plans" => plans = Some(PathBuf::from(val()?)),
             "--vehicle" => {
                 plane = match val()?.as_str() {
                     "quad" => None,
@@ -140,6 +147,9 @@ fn parse() -> Result<Args, String> {
             );
         }
     }
+    if plans.is_some() && mavlink.is_none() {
+        return Err("--plans goes with --mavlink".into());
+    }
     if plane.is_some() && mavlink.is_some() {
         return Err("--vehicle plane and flying-wing are for the free run".into());
     }
@@ -159,6 +169,7 @@ fn parse() -> Result<Args, String> {
         expect_hover,
         expect_plane,
         mavlink,
+        plans,
         fast,
         duration_given,
     })
@@ -183,7 +194,7 @@ fn main() -> ExitCode {
             "MAVLink: telemetry to {gcs}, {} run",
             if a.fast { "accelerated" } else { "real-time" }
         );
-        return match mavlink_link::run(Sim::new(a.cfg), gcs, !a.fast, duration) {
+        return match mavlink_link::run(Sim::new(a.cfg), gcs, !a.fast, duration, a.plans) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("MAVLink connection error: {e}");

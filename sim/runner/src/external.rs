@@ -227,7 +227,7 @@ pub fn run_external(
     };
     let link = serve(
         bind,
-        Autopilot::new(Config::sitl()),
+        crate::new_core(Config::sitl()),
         log,
         idle_timeout,
         &mut pilot,

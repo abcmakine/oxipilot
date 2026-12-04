@@ -39,7 +39,8 @@ pub enum MissionItem {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum MissionError {
-    /// More items than [`MAX_MISSION_ITEMS`](crate::limits::MAX_MISSION_ITEMS).
+    /// More items than the storage lent to the core holds (its size is
+    /// the MCU table's `[plans] mission`, ADR-0057 NP1).
     TooManyItems,
     /// An item has a non-finite or out-of-range value.
     InvalidItem {

@@ -62,6 +62,3 @@ pub const MAX_GEOFENCE_VERTICES: usize = 32;
 
 /// Number of geofence zones defined at the same time (inclusion + exclusion zones).
 pub const MAX_GEOFENCE_ZONES: usize = 8;
-
-/// Upper limit on the number of mission items, Tier 0.
-pub const MAX_MISSION_ITEMS: usize = 64;

@@ -38,9 +38,11 @@ pub mod io;
 pub mod limits;
 pub mod mission;
 pub mod mode;
+pub mod nav;
 #[cfg(feature = "nn")]
 pub mod nn;
 pub mod param;
+pub mod plan;
 pub mod rc;
 pub mod reset;
 pub mod sensor;
@@ -62,12 +64,14 @@ pub use io::{Inputs, Outputs};
 pub use limits::*;
 pub use mission::{MissionError, MissionItem};
 pub use mode::{ControlMode, FlightMode};
+pub use nav::{NavProfile, ReturnEnd, Setpoint, SetpointKind, SetpointTriplet};
 #[cfg(feature = "nn")]
 pub use nn::{
     NN_OBS_MAX, NN_OUT_MAX, NN_PORTS, NN_TERM_MAX, NnPort, NnPortState, NnPortStatus, NnResult,
     NnSnapshot,
 };
 pub use param::{ParamId, ParamUpdate, ParamValue};
+pub use plan::{FenceItem, FenceShape, PlanKind, RallyPoint};
 pub use rc::{LinkQuality, RcInput};
 pub use reset::ResetCause;
 pub use sensor::{

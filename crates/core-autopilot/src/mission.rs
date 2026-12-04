@@ -31,9 +31,18 @@ impl Autopilot {
         }
     }
 
+    /// Lends the mission its storage (ADR-0057 NP1): the owner sizes it
+    /// from the MCU table (`[plans] mission`) and calls this once, before
+    /// the first step; the mission is then empty. Without it only an empty
+    /// mission is taken (an upload is refused as too many items).
+    pub fn lend_mission_storage(&mut self, storage: core_mission::Storage<'static>) {
+        self.mission.lend(storage);
+        self.nav.mission_replaced();
+    }
+
     /// Stored mission (ground station download, tests).
     #[must_use]
-    pub const fn mission(&self) -> &Mission {
+    pub const fn mission(&self) -> &Mission<'static> {
         &self.mission
     }
 
@@ -90,16 +99,15 @@ impl Autopilot {
             },
         );
         let st = self.estimator.state(t);
-        match self
-            .nav
-            .item_targets(&self.mission, &st, &mut self.pos_sp_ne, &mut self.alt_sp)
-        {
+        match self.nav.item_targets(&self.mission, &st) {
             ItemStart::Targets => {}
             ItemStart::NoTarget => self.enter_failsafe(t, false, events),
             ItemStart::Return => self.enter_return(t, events),
         }
-        self.nav
-            .under_ceiling(self.compliance.ceiling_m(), &mut self.alt_sp);
+        // The class flies the target under the fence ceiling (an invalid
+        // one, an item out of range, leaves the class's own).
+        self.nav.under_ceiling(self.compliance.ceiling_m());
+        self.follow_current();
     }
 
     /// Moves to the next item when the current one is done.

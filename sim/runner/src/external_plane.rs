@@ -31,7 +31,7 @@ use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::time::Duration as StdDuration;
 
-use core_autopilot::{Autopilot, Config};
+use core_autopilot::Config;
 use core_types::{Command, FlightMode, Outputs, RcInput, Timestamp};
 use oxi_simlink::{SensorFrame, flag};
 use sim_vehicles::plane::PlaneParams;
@@ -368,7 +368,7 @@ pub fn run_external_plane(
             ..PlaneSummary::default()
         },
     };
-    let link = serve(bind, Autopilot::new(cfg), log, idle_timeout, &mut pilot)?;
+    let link = serve(bind, crate::new_core(cfg), log, idle_timeout, &mut pilot)?;
     let mut sum = pilot.sum;
     sum.frames = link.frames;
     sum.rejected = link.rejected;

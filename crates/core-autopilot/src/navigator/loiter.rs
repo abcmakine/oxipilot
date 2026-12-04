@@ -6,8 +6,8 @@ use super::*;
 
 impl Navigator {
     /// The failsafe's point: where the vehicle is, at its present height.
-    pub(crate) fn hold_here(st: &core_types::State, pos_sp_ne: &mut [f32; 2], alt_sp: &mut f32) {
-        *pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-        *alt_sp = st.altitude_m();
+    pub(crate) fn hold_here(&mut self, st: &core_types::State) {
+        let sp = self.point(SetpointKind::Loiter, st.pos_ned_m, st);
+        self.set_current(sp);
     }
 }
