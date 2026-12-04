@@ -408,6 +408,68 @@ fn command_and_link_events_are_checked_for_their_fields() {
 }
 
 #[test]
+fn a_mission_event_needs_its_items_and_only_it_has_them() {
+    for (body, expected) in [
+        ("kind = \"mission\"", "items go with"),
+        (
+            "kind = \"mission\"
+items = []",
+            "at least one item",
+        ),
+        (
+            "kind = \"mission\"
+items = [{ item = \"takeoff\", alt_m = nan }]",
+            "every value finite",
+        ),
+        (
+            "kind = \"rc_off\"
+items = [{ item = \"land\" }]",
+            "items go with",
+        ),
+    ] {
+        let e = scenario_from(&format!(
+            "[[events]]
+t_s = 1.0
+{body}
+"
+        ))
+        .unwrap_err();
+        assert!(e.contains(expected), "{body:?}: {e}");
+    }
+    let ok = scenario_from(
+        r#"
+[[events]]
+t_s = 1.0
+kind = "mission"
+items = [
+  { item = "takeoff", alt_m = 5.0 },
+  { item = "waypoint", north_m = 10.0, east_m = -5.0, alt_m = 5.0 },
+  { item = "return" },
+]
+
+[[events]]
+t_s = 1.5
+kind = "command"
+command = "mission_start"
+"#,
+    )
+    .expect("valid mission");
+    assert_eq!(ok.events[0].items.as_ref().map(Vec::len), Some(3));
+    // A misspelt field of an item is an error, not a silent default.
+    assert!(
+        scenario_from(
+            r#"
+[[events]]
+t_s = 1.0
+kind = "mission"
+items = [{ item = "waypoint", north_m = 1.0, east_m = 1.0, alt_m = 5.0, hold = 2.0 }]
+"#
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn boot_parameters_are_checked_by_name_and_type() {
     let with = |p: &str| {
         parse(&format!(

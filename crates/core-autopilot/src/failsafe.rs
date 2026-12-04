@@ -4,6 +4,7 @@
 //! and following an estimator reset.
 
 use super::*;
+use navigator::Navigator;
 
 impl Autopilot {
     /// The critical battery level in the air (ADR-0023): `BAT_CRIT_ACT` 1
@@ -120,27 +121,15 @@ impl Autopilot {
     /// still going out descends level (the fence's second escalation). The
     /// loiter has its own time and the descent is a landing already.
     pub(crate) fn supervise_return(&mut self, t: Timestamp, events: &mut EventQueue) {
-        let climbing = self.rtl_phase == RtlPhase::Climb;
-        if self.mode != FlightMode::ReturnToLaunch
-            || self.landed
-            || !(climbing || self.rtl_phase == RtlPhase::Return)
-        {
+        if self.mode != FlightMode::ReturnToLaunch || self.landed {
             return;
         }
-        let Some(home) = self.home_ne else {
+        let Some(climbing) = self.nav.return_check_due(t) else {
             return;
         };
-        if t < self.rtl_check_t || t.duration_since(self.rtl_check_t) < RTL_CHECK_PERIOD {
-            return;
-        }
         let st = self.estimator.state(t);
-        let now = if climbing {
-            st.altitude_m()
-        } else {
-            let (n, e) = (st.pos_ned_m.x - home[0], st.pos_ned_m.y - home[1]);
-            libm::sqrtf(n * n + e * e)
-        };
-        if !self.return_stalled(t, now, climbing) {
+        let now = self.nav.return_progress(&st, climbing);
+        if !self.nav.return_stalled(t, now, climbing) {
             return;
         }
         events.push(t, Event::ReturnStalled { climbing });
@@ -151,45 +140,15 @@ impl Autopilot {
         }
     }
 
-    /// One second of Return's progress check: `now` the height (climbing)
-    /// or the distance to home (cruise). Whether the count of bad seconds
-    /// has reached its limit.
-    pub(crate) fn return_stalled(&mut self, t: Timestamp, now: f32, climbing: bool) -> bool {
-        let before = self.rtl_check_ref;
-        self.rtl_check_t = t;
-        self.rtl_check_ref = now;
-        if !(before.is_finite() && now.is_finite()) {
-            return false;
-        }
-        let (gained, min, limit) = if climbing {
-            (now - before, RTL_CLIMB_MIN_M, RTL_CLIMB_STALL_S)
-        } else {
-            (before - now, RTL_PROGRESS_MIN_M, RTL_PROGRESS_STALL_S)
-        };
-        self.rtl_bad_s = if gained < min {
-            self.rtl_bad_s.saturating_add(1)
-        } else {
-            self.rtl_bad_s.saturating_sub(1)
-        };
-        self.rtl_bad_s >= limit
-    }
-
-    /// Starts Return's progress check afresh (a new Return or phase).
-    pub(crate) fn restart_return_check(&mut self, t: Timestamp) {
-        self.rtl_check_t = t;
-        self.rtl_check_ref = f32::NAN;
-        self.rtl_bad_s = 0;
-    }
-
     /// Compliance input from the estimate and home.
     pub(crate) fn fence_input_from(&self, st: &core_types::State) -> FenceInput {
-        let home = self.home_ne;
+        let home = self.nav.home_ne;
         FenceInput {
             home_set: home.is_some(),
             horizontal_valid: st.flags.supports_position_control(),
             vertical_valid: st.flags.vertical_valid,
             offset_ne_m: home.map_or([0.0; 2], |h| [st.pos_ned_m.x - h[0], st.pos_ned_m.y - h[1]]),
-            height_m: st.altitude_m() - self.home_alt_m,
+            height_m: st.altitude_m() - self.nav.home_alt_m,
         }
     }
 
@@ -198,8 +157,7 @@ impl Autopilot {
     pub(crate) fn enter_failsafe(&mut self, t: Timestamp, hold: bool, events: &mut EventQueue) {
         // If there is a position estimate, it holds in place and descends there.
         let st = self.estimator.state(t);
-        self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-        self.alt_sp = st.altitude_m();
+        Navigator::hold_here(&st, &mut self.pos_sp_ne, &mut self.alt_sp);
         self.fs_prior = self.mode;
         self.fs_since = Some(t);
         self.fs_hold = hold && st.flags.vertical_valid;
@@ -216,7 +174,7 @@ impl Autopilot {
 
     /// Whether Return can be entered: needs a home position and a horizontal position estimate.
     pub(crate) fn can_return(&self, t: Timestamp) -> bool {
-        self.home_ne.is_some() && self.estimator.state(t).flags.supports_position_control()
+        self.nav.home_ne.is_some() && self.estimator.state(t).flags.supports_position_control()
     }
 
     /// Enters Land: descends where it is (`land_descent_mps`), holding the
@@ -227,8 +185,7 @@ impl Autopilot {
     /// controller has not been running.
     pub(crate) fn enter_land(&mut self, t: Timestamp, events: &mut EventQueue) {
         let st = self.estimator.state(t);
-        self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-        self.alt_sp = st.altitude_m();
+        Navigator::land_here(&st, &mut self.pos_sp_ne, &mut self.alt_sp);
         if self.manual_throttle() || self.mode == FlightMode::SafetyOverride {
             self.climb_ctrl.reset();
         }
@@ -258,19 +215,15 @@ impl Autopilot {
     /// at entry).
     pub(crate) fn enter_return(&mut self, t: Timestamp, events: &mut EventQueue) {
         let st = self.estimator.state(t);
-        self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
+        self.nav.begin_return(
+            t,
+            &st,
+            self.params.rtl.return_alt_m,
+            self.compliance.ceiling_m(),
+            &mut self.pos_sp_ne,
+            &mut self.alt_sp,
+        );
         self.brake_to_stop = false;
-        self.rtl_alt_m = st
-            .altitude_m()
-            .max(self.home_alt_m + self.params.rtl.return_alt_m);
-        if let Some(ceiling) = self.compliance.ceiling_m() {
-            // Never return above the fence ceiling.
-            self.rtl_alt_m = self.rtl_alt_m.min(self.home_alt_m + ceiling);
-        }
-        self.alt_sp = self.rtl_alt_m;
-        self.rtl_phase = RtlPhase::Climb;
-        self.rtl_phase_since = t;
-        self.restart_return_check(t);
         self.vel_ctrl.reset();
         self.stick_acc = StickAccelerationXy::new();
         self.landing_since = None;
@@ -278,36 +231,10 @@ impl Autopilot {
         self.set_mode(t, FlightMode::ReturnToLaunch, events);
     }
 
-    /// Return phase transitions.
+    /// Return phase transitions (the navigator's).
     pub(crate) fn advance_return(&mut self, t: Timestamp, st: &core_types::State) {
-        let Some(home) = self.home_ne else {
-            return;
-        };
-        let next = match self.rtl_phase {
-            RtlPhase::Climb if st.altitude_m() >= self.rtl_alt_m - 0.5 => {
-                self.pos_sp_ne = home;
-                Some(RtlPhase::Return)
-            }
-            RtlPhase::Return => {
-                let d = libm::sqrtf(
-                    (st.pos_ned_m.x - home[0]) * (st.pos_ned_m.x - home[0])
-                        + (st.pos_ned_m.y - home[1]) * (st.pos_ned_m.y - home[1]),
-                );
-                let v = libm::sqrtf(st.ground_speed_squared());
-                (d < RTL_ARRIVE_RADIUS_M && v < RTL_ARRIVE_SPEED_MPS).then_some(RtlPhase::Loiter)
-            }
-            RtlPhase::Loiter
-                if t.duration_since(self.rtl_phase_since)
-                    >= params::seconds(self.params.rtl.loiter_s) =>
-            {
-                Some(RtlPhase::Descend)
-            }
-            RtlPhase::Climb | RtlPhase::Loiter | RtlPhase::Descend => None,
-        };
-        if let Some(n) = next {
-            self.rtl_phase = n;
-            self.rtl_phase_since = t;
-            self.restart_return_check(t);
+        let loiter = params::seconds(self.params.rtl.loiter_s);
+        if self.nav.advance_return(t, st, loiter, &mut self.pos_sp_ne) {
             // A nudge's braking in the climb ends with it: the next phase
             // has a target of its own (home).
             self.brake_to_stop = false;
@@ -330,7 +257,7 @@ impl Autopilot {
     /// reposition); in the other phases only when the fence forced it
     /// (sideways and inward; in the cruise sideways only). Fresh RC only.
     pub(crate) fn return_nudge(&self, t: Timestamp) -> bool {
-        let phase = match self.rtl_phase {
+        let phase = match self.nav.rtl_phase {
             RtlPhase::Descend => self.landing_since.is_none(),
             RtlPhase::Climb | RtlPhase::Return | RtlPhase::Loiter => self.fence_forced,
         };
@@ -354,7 +281,7 @@ impl Autopilot {
         };
         let here = match self.mode {
             FlightMode::PositionHold | FlightMode::Land | FlightMode::SafetyOverride => true,
-            FlightMode::ReturnToLaunch => self.rtl_phase == RtlPhase::Climb,
+            FlightMode::ReturnToLaunch => self.nav.rtl_phase == RtlPhase::Climb,
             FlightMode::Disarmed
             | FlightMode::Manual
             | FlightMode::Stabilize

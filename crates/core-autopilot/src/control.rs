@@ -80,9 +80,9 @@ impl Autopilot {
         self.att_ctrl
             .set_integrating(!maybe_landed && !hop_grounded && !suspected && !ground_hold);
         self.near_ground =
-            st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < NEAR_GROUND_M;
+            st.flags.vertical_valid && st.altitude_m() - self.nav.home_alt_m < NEAR_GROUND_M;
         self.below_arming =
-            st.flags.vertical_valid && st.altitude_m() - self.home_alt_m < -BELOW_ARMING_M;
+            st.flags.vertical_valid && st.altitude_m() - self.nav.home_alt_m < -BELOW_ARMING_M;
         // The IMU's ground cue (HL3) runs every armed step; the landing
         // descents read it in `update_landed`.
         if self.mode.allows_armed() {
@@ -112,7 +112,7 @@ impl Autopilot {
         if !self.mode.allows_armed() {
             self.last_height_m = None;
         } else if st.flags.vertical_valid && st.altitude_m().is_finite() {
-            self.last_height_m = Some(st.altitude_m() - self.home_alt_m);
+            self.last_height_m = Some(st.altitude_m() - self.nav.home_alt_m);
         }
         self.stick_landing = false;
         let (collective, torque, control_mode) = match self.mode {
@@ -307,7 +307,7 @@ impl Autopilot {
             FlightMode::ReturnToLaunch => {
                 // Landing is requested only in the landing phase. If Return is
                 // selected while on the ground, the vehicle stays on the ground and disarms (home is here anyway).
-                let descending = self.rtl_phase == RtlPhase::Descend;
+                let descending = self.nav.rtl_phase == RtlPhase::Descend;
                 self.update_landed(t, climb, false, descending);
                 if self.landed {
                     self.hold_idle(st.gyro_rps, st.att);

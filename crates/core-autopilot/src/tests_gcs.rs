@@ -336,7 +336,7 @@ fn takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped() {
     let mut a = ap(false);
     let _ = run(&mut a, 0, 500, true);
     let _ = arm(&mut a, 500);
-    let home = a.home_alt_m;
+    let home = a.nav.home_alt_m;
     let o = command(&mut a, 501, Command::Takeoff { alt_m: 0.3 });
     assert_eq!(rejected(&o), None);
     assert_eq!(a.mode(), FlightMode::AltHold);
@@ -352,7 +352,7 @@ fn takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped() {
         let mut a = ap(false);
         let _ = run(&mut a, 0, 500, true);
         let _ = arm(&mut a, 500);
-        let home = a.home_alt_m;
+        let home = a.nav.home_alt_m;
         let o = command(&mut a, 501, Command::Takeoff { alt_m });
         assert_eq!(rejected(&o), None);
         assert!((a.alt_sp - (home + want)).abs() < 1e-4, "{}", a.alt_sp);

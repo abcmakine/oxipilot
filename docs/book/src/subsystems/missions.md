@@ -1,6 +1,7 @@
 # Missions
 
-Crate: `core-mission`; flown by `core-autopilot` in Mission mode.
+Crate: `core-mission`; flown by `core-autopilot` in Mission mode, its
+execution by the navigator ([Navigation](navigation.md)).
 
 - A mission is a fixed array of at most `MAX_MISSION_ITEMS` items (no
   allocation). An upload replaces it **atomically**: either every item is

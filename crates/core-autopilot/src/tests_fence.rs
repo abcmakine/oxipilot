@@ -165,7 +165,7 @@ fn a_pilot_without_a_position_arms_is_told_and_keeps_the_ceiling() {
     assert_eq!(o.mode, FlightMode::AltHold);
     // The ceiling is the height above the arming point, with no home: a
     // climb is cut under it.
-    assert!(a.home_ne.is_none());
+    assert!(a.nav.home_ne.is_none());
     a.landed = false;
     a.fence_input.height_m = 116.5;
     let c = a.compliance.limit_climb(&a.fence_input, 2.5);
@@ -177,7 +177,7 @@ fn a_pilot_without_a_position_arms_is_told_and_keeps_the_ceiling() {
         &gcs(Command::SetMode(FlightMode::Stabilize)),
         &mut EventQueue::default(),
     );
-    a.home_alt_m -= 125.0;
+    a.nav.home_alt_m -= 125.0;
     let o = step(&mut a, 3003, false, &[]);
     assert!(
         events(&o).any(|e| e
@@ -274,17 +274,17 @@ fn a_position_that_arrives_in_the_air_becomes_home_and_says_so() {
     let _ = run(&mut a, 0, 3000, false);
     let _ = step(&mut a, 3000, false, &[gcs(Command::Arm)]);
     a.landed = false;
-    let ground = a.home_alt_m;
+    let ground = a.nav.home_alt_m;
     let mut said = 0;
     for k in 3001..7000 {
         let o = step(&mut a, k, true, &[]);
         said += events(&o).filter(|e| *e == Event::HomeSetInAir).count();
     }
     assert_eq!(said, 1);
-    assert!(a.home_ne.is_some());
+    assert!(a.nav.home_ne.is_some());
     // The vertical reference stays the arming point: the ceiling does not
     // move up with an in-air home.
-    assert_eq!(a.home_alt_m, ground);
+    assert_eq!(a.nav.home_alt_m, ground);
 }
 
 #[test]
@@ -299,7 +299,7 @@ fn a_position_that_arrives_on_the_ground_is_the_take_off_point_quietly() {
         said += events(&o).filter(|e| *e == Event::HomeSetInAir).count();
     }
     assert_eq!(said, 0);
-    assert!(a.home_ne.is_some());
+    assert!(a.nav.home_ne.is_some());
 }
 
 /// Armed with a position, in the air.
@@ -321,7 +321,7 @@ fn a_position_reset_moves_the_held_point_with_the_estimate_not_home() {
     a.pos_sp_ne = [2.0, 3.0];
     a.alt_sp = 10.0;
     a.yaw_sp = 3.0;
-    let home = a.home_ne;
+    let home = a.nav.home_ne;
     let rep = Report {
         pos_reset_ned_m: Some(Vec3::new(10.0, -4.0, -1.0)),
         heading_reset: true,
@@ -333,17 +333,17 @@ fn a_position_reset_moves_the_held_point_with_the_estimate_not_home() {
     assert!((a.alt_sp - 11.0).abs() < 1e-6);
     // The heading wraps.
     assert!((a.yaw_sp - wrap_pi(3.5)).abs() < 1e-6);
-    assert_eq!(a.home_ne, home, "home is a place: it stays");
+    assert_eq!(a.nav.home_ne, home, "home is a place: it stays");
     // Return's cruise flies to home: its target is a place too.
     a.mode = FlightMode::ReturnToLaunch;
-    a.rtl_phase = RtlPhase::Return;
+    a.nav.rtl_phase = RtlPhase::Return;
     a.pos_sp_ne = [0.0, 0.0];
     a.alt_sp = 20.0;
     a.follow_estimator_reset(&rep);
     assert_eq!(a.pos_sp_ne, [0.0, 0.0]);
     assert_eq!(a.alt_sp, 20.0);
     // Its climb holds where it was: that point moves.
-    a.rtl_phase = RtlPhase::Climb;
+    a.nav.rtl_phase = RtlPhase::Climb;
     a.follow_estimator_reset(&rep);
     assert_eq!(a.pos_sp_ne, [10.0, -4.0]);
     // A NaN delta changes nothing.
@@ -361,7 +361,7 @@ fn forced_landing(roll_us: u16, pitch_us: u16) -> (Autopilot, core_types::State)
     a.rc_t = Some(t(3_000_000));
     a.fence_forced = true;
     a.enter_failsafe(t(3_000_000), false, &mut EventQueue::default());
-    a.home_ne = Some([0.0, 0.0]);
+    a.nav.home_ne = Some([0.0, 0.0]);
     a.fence_input = FenceInput {
         home_set: true,
         horizontal_valid: true,
@@ -429,7 +429,7 @@ fn the_nudge_yields_to_a_suspected_touchdown_and_needs_the_transmitter() {
 fn return_is_nudged_in_its_descent_and_sideways_only_in_a_forced_cruise() {
     let (mut a, st) = forced_landing(1900, 1900);
     a.mode = FlightMode::ReturnToLaunch;
-    a.rtl_phase = RtlPhase::Return;
+    a.nav.rtl_phase = RtlPhase::Return;
     a.pos_sp_ne = [0.0, 0.0];
     assert!(a.return_nudge(t(3_000_000)));
     let _ = a.position_attitude_setpoint(&st, 0.001, true);
@@ -439,7 +439,7 @@ fn return_is_nudged_in_its_descent_and_sideways_only_in_a_forced_cruise() {
     // Not forced: no nudge before the descent, a nudge in it.
     a.fence_forced = false;
     assert!(!a.return_nudge(t(3_000_000)));
-    a.rtl_phase = RtlPhase::Descend;
+    a.nav.rtl_phase = RtlPhase::Descend;
     assert!(a.return_nudge(t(3_000_000)));
     a.landing_since = Some(t(3_000_000));
     assert!(!a.return_nudge(t(3_000_000)));
@@ -452,7 +452,7 @@ fn a_dropout_outside_keeps_the_action_and_restore_still_works() {
     // action ends. The plant stands still: the landing it is forced into
     // would be detected at once, so the test keeps it "descending".
     let mut a = flying();
-    a.home_ne = Some([-400.0, 0.0]);
+    a.nav.home_ne = Some([-400.0, 0.0]);
     let mut breaches = 0;
     let mut restored = 0;
     let mut k = 3001;
@@ -501,7 +501,7 @@ fn a_dropout_outside_keeps_the_action_and_restore_still_works() {
     }
     assert!(a.fence_forced);
     // Home moved back near: inside, restored once.
-    a.home_ne = Some([0.0, 0.0]);
+    a.nav.home_ne = Some([0.0, 0.0]);
     for _ in 0..500 {
         k += 1;
         let o = step(&mut a, k, true, &[]);
@@ -518,9 +518,9 @@ fn a_dropout_outside_keeps_the_action_and_restore_still_works() {
 fn forced_return() -> Autopilot {
     let mut a = flying();
     a.fence_forced = true;
-    a.home_ne = Some([0.0, 0.0]);
+    a.nav.home_ne = Some([0.0, 0.0]);
     a.enter_return(t(3_000_000), &mut EventQueue::default());
-    a.rtl_phase = RtlPhase::Return;
+    a.nav.rtl_phase = RtlPhase::Return;
     a
 }
 
@@ -578,7 +578,7 @@ fn an_escalation_without_a_forced_action_or_on_the_ground_does_nothing() {
 fn a_breach_found_during_a_landing_does_not_start_return() {
     // PX4: "if already landing, do not go into Return".
     let mut a = flying();
-    a.home_ne = Some([0.0, 0.0]);
+    a.nav.home_ne = Some([0.0, 0.0]);
     a.enter_failsafe(t(3_000_000), false, &mut EventQueue::default());
     let mut q = EventQueue::default();
     a.fence_step = StepResult {
@@ -599,7 +599,9 @@ fn a_return_that_gets_no_closer_for_20_seconds_stalls() {
     // 30 m from home, not moving: the first check only takes the reference.
     while !stalled {
         k += 1;
-        stalled = a.return_stalled(t(3_000_000 + k * 1_000_000), 30.0, false);
+        stalled = a
+            .nav
+            .return_stalled(t(3_000_000 + k * 1_000_000), 30.0, false);
         assert!(k <= 21, "no landing after {k} s");
     }
     assert_eq!(k, 21, "the reference, then 20 bad seconds");
@@ -614,7 +616,7 @@ fn a_gusty_return_that_makes_progress_on_the_whole_does_not_stall() {
         // on the whole, above the fifth of the cruise speed.
         d += if k % 2 == 0 { -2.0 } else { 0.5 };
         assert!(
-            !a.return_stalled(t(3_000_000 + k * 1_000_000), d, false),
+            !a.nav.return_stalled(t(3_000_000 + k * 1_000_000), d, false),
             "stalled at {k} s, {d} m"
         );
         if d < 2.0 {
@@ -626,18 +628,21 @@ fn a_gusty_return_that_makes_progress_on_the_whole_does_not_stall() {
 #[test]
 fn a_climb_that_gains_nothing_for_10_seconds_stalls_and_a_slow_one_does_not() {
     let mut a = forced_return();
-    a.rtl_phase = RtlPhase::Climb;
+    a.nav.rtl_phase = RtlPhase::Climb;
     let n = (1..=20u64)
-        .position(|k| a.return_stalled(t(3_000_000 + k * 1_000_000), 3.0, true))
+        .position(|k| {
+            a.nav
+                .return_stalled(t(3_000_000 + k * 1_000_000), 3.0, true)
+        })
         .map(|i| i + 1);
     assert_eq!(n, Some(11));
     let mut a = forced_return();
-    a.rtl_phase = RtlPhase::Climb;
-    a.restart_return_check(t(3_000_000));
+    a.nav.rtl_phase = RtlPhase::Climb;
+    a.nav.restart_return_check(t(3_000_000));
     for k in 1..=40u64 {
         #[allow(clippy::cast_precision_loss, reason = "small counts")]
         let h = 3.0 + 0.3 * k as f32;
-        assert!(!a.return_stalled(t(3_000_000 + k * 1_000_000), h, true));
+        assert!(!a.nav.return_stalled(t(3_000_000 + k * 1_000_000), h, true));
     }
 }
 
@@ -651,19 +656,19 @@ fn a_stalled_return_lands_where_it_is_and_a_forced_one_in_the_forced_landing() {
         a.landed = false;
         a.fence_forced = forced;
         a.mode = FlightMode::ReturnToLaunch;
-        a.rtl_phase = if climb {
+        a.nav.rtl_phase = if climb {
             RtlPhase::Climb
         } else {
             RtlPhase::Return
         };
-        a.rtl_bad_s = if climb {
+        a.nav.rtl_bad_s = if climb {
             RTL_CLIMB_STALL_S
         } else {
             RTL_PROGRESS_STALL_S
         };
         // The last check saw it higher (or closer): this one is bad too.
-        a.rtl_check_ref = if climb { 100.0 } else { 0.0 };
-        a.rtl_check_t = Timestamp::ZERO;
+        a.nav.rtl_check_ref = if climb { 100.0 } else { 0.0 };
+        a.nav.rtl_check_t = Timestamp::ZERO;
         let mut q = EventQueue::default();
         a.supervise_return(t(k * 1000), &mut q);
         assert!(
