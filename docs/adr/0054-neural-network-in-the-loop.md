@@ -812,7 +812,7 @@ built. Decision-log rows DL397 and DL398.
 Two items of section 18's "Not done" list, without the model store and
 the bindings table of stage NNe (the bindings are still the parameters
 `NN_<PORT>_SRC`, `_HASH` and `NN_RUN_*`). Decision-log rows
-DL-new-nnboot and DL-new-nnstrict.
+DL429 and DL428.
 
 - **The per-port boot check** (`core-autopilot/src/multirotor/nn/boot.rs`)
   is a pure function of a port, the parameters, the loop rate and what
