@@ -42,7 +42,7 @@ that names the one it replaces; rows are not edited away.
    stays unused, "not used" in the index). It writes `DL-new` in its row,
    in the row's index line and in every reference; a branch with more than
    one new row labels each, `DL-new-<label>` (lower-case letters and
-   digits), the same in all three places. The row goes at the end of the
+   digits, no hyphen; anything else after `DL-new-` is refused), the same in all three places. The row goes at the end of the
    newest file, its index line at the end of the index. Before the merge
    the coordinator runs `bash tools/ci/dl-assign.sh` (base `origin/main`),
    which gives each placeholder row, in order, the next free id, replaces
@@ -476,3 +476,4 @@ marked "not used" was not used on `main` when the log was split
 | DL411 | 2026-12-04 | Worker session | ADR-0052 FW5: Stabilize and failsafe scenarios on both airframes; one estimator reset allowed in bank scenarios; kill tested in the core only |
 | DL412 | 2026-12-04 | Worker session | ADR-0052 FW5: the multirotor tilt cut-off does not run for a plane |
 | DL413 | 2026-12-04 | Worker session | Log frame limits grow for the FW5 parameters (stopgap): `RECOMMENDED_BUF` 5120, `MAX_FIRMWARE_FRAME` 4096 / 5120 with the network door |
+| DL414 | 2026-12-04 | Coordinator | dl-assign refuses a malformed placeholder (a label with a hyphen) in every mode, so the docs gate catches it |

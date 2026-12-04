@@ -8,7 +8,7 @@
 #     bash tools/ci/dl-assign.sh --final  # none left (docs gate, DOCS_FINAL=1)
 #
 # A worker writes a new decision-log row with the placeholder id `DL-new`
-# (or `DL-new-<label>`, lower-case letters and digits, when the branch adds
+# (or `DL-new-<label>`, lower-case letters and digits, no hyphen, when the branch adds
 # more than one row) in the row, in its index line and in every reference.
 # This script gives each placeholder row, in file order, the next free id
 # after the highest on BASE (or in the working tree, if higher), replaces

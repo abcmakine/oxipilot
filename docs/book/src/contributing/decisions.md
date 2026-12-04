@@ -77,7 +77,8 @@ is the index and holds the rules for writing a row (DL294).
 A working session does not choose ids. It writes its row, the row's index
 line and every reference with the placeholder `DL-new`; a branch with more
 than one new row gives each a label, `DL-new-<label>` (lower-case letters
-and digits), the same in the row, the index line and the references. The
+and digits, no hyphen: `DL-new-fw5tilt`; a token like `DL-new-fw5-tilt` is
+refused by the script and the `docs` gate), the same in the row, the index line and the references. The
 coordinator runs `bash tools/ci/dl-assign.sh` on the branch before the
 merge: each placeholder row, in order, gets the next free id after the
 highest on `origin/main`, the placeholders are replaced in the rows, the

@@ -9,7 +9,8 @@
 #   dl-assign.pl --final    no placeholder is left (docs gate, DOCS_FINAL=1)
 #
 # A placeholder is the token `DL-new`, alone or with a label of lower-case
-# letters and digits (`DL-new-tiers`). A row of docs/decisions/*.md that
+# letters and digits (`DL-new-tiers`); anything else after the token's
+# hyphen is refused in every mode, so it cannot slip past --final. A row of docs/decisions/*.md that
 # opens with one is a new decision; its line in the index
 # (docs/decision-log.md) opens with the same token, and every reference
 # to it uses the same token. A bare placeholder may name one row only.
@@ -70,6 +71,28 @@ for my $f (@cand) {
 }
 my $count = 0;
 $count += @{ $occ{$_} } for keys %occ;
+
+# A token that looks like a placeholder but is not one (a label with a
+# hyphen or a capital, `DL-new-fw5-params`) would be neither assigned nor
+# refused by --final: refuse it in every mode.
+my $loose = qr/(?<![`\w])\Q$tok\E(?:-[\w-]*)?/;
+my @malformed;
+for my $f (@cand) {
+    my $n = 0;
+    for my $l (split /\n/, slurp($f)) {
+        $n++;
+        while ($l =~ /$loose/g) {
+            my $m = $&;
+            push @malformed, "$f:$n: '$m' is not a placeholder (label: lower-case letters and digits, no hyphen)"
+                unless $m =~ /\A$re\z/;
+        }
+    }
+}
+if (@malformed) {
+    print STDERR "$_\n" for @malformed;
+    print STDERR "dl-assign: malformed placeholder ids\n";
+    exit 1;
+}
 
 if ($mode eq 'final') {
     if ($count) {
