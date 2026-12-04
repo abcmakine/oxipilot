@@ -56,7 +56,7 @@ field added to the header, to `Inputs` or to `Outputs`, or a new wire tag
 `crates/log/src/wire.rs`). A log of a different version is refused, never
 misread. A tag is never reused.
 
-**Schema 33, the parameter table in its own frames** (DL-new). Up to
+**Schema 33, the parameter table in its own frames** (DL414). Up to
 schema 32 the `HEADER` frame carried the whole parameter table, 21 B a
 parameter, and the largest frame the firmware passes through its log
 ring and the USB stream (`MAX_FIRMWARE_FRAME`, the frame buffers on its

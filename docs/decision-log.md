@@ -476,4 +476,4 @@ marked "not used" was not used on `main` when the log was split
 | DL411 | 2026-12-04 | Worker session | ADR-0052 FW5: Stabilize and failsafe scenarios on both airframes; one estimator reset allowed in bank scenarios; kill tested in the core only |
 | DL412 | 2026-12-04 | Worker session | ADR-0052 FW5: the multirotor tilt cut-off does not run for a plane |
 | DL413 | 2026-12-04 | Worker session | Log frame limits grow for the FW5 parameters (stopgap): `RECOMMENDED_BUF` 5120, `MAX_FIRMWARE_FRAME` 4096 / 5120 with the network door |
-| DL-new | 2026-12-04 | Worker session | Log schema 33: the header's parameter table in `PARAMS` frames of 23 entries; the largest firmware frame no longer grows with the table; replaces DL413 |
+| DL414 | 2026-12-04 | Worker session | Log schema 33: the header's parameter table in `PARAMS` frames of 23 entries; the largest firmware frame no longer grows with the table; replaces DL413 |
