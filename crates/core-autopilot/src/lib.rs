@@ -480,7 +480,7 @@ impl Config {
 }
 
 /// The autopilot core. All state is inside this struct; there is no `static`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Autopilot {
     config: Config,
     mode: FlightMode,
@@ -651,7 +651,7 @@ pub struct Autopilot {
     /// Active parameter values.
     params: Params,
     /// Stored mission (its execution is the navigator's).
-    mission: Mission,
+    mission: Mission<'static>,
     /// This step's compliance decision and transitions.
     fence_step: StepResult,
     /// Where the vehicle is relative to home (compliance input).

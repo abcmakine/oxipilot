@@ -55,6 +55,17 @@ step_macs_per_ms = 5000
 window_bytes = 32768
 backend = "cpu"
 
+# --- Plans (ADR-0057 NP1) ---
+#
+# How many items each plan takes (see mcu/stm32f405.toml): 1000 / 128 / 32
+# take about 77 KB of the AXI SRAM. A medium that keeps fewer lowers what
+# the vehicle accepts (the Cube's 32 KB FRAM, after the parameter slots:
+# 458 mission items).
+[plans]
+mission = 1000
+fence = 128
+rally = 32
+
 # The core supply: the internal LDO or an external supply (BYPASS). PWR_CR3
 # is written once per power-up.
 [power]

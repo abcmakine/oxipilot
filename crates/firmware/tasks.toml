@@ -766,6 +766,25 @@ writes = ["control", "hover_save"]
 share = "core"
 work = "set by the control interrupt, cleared by hover_save: a handshake; one writer per side, or a topic"
 
+# plans.rs (ADR-0057 NP1)
+
+[[shared]]
+statics = ["plans::STORAGE"]   # the plans' storage, sized from the MCU table's [plans]; taken once and lent out at boot
+writes = ["boot"]
+share = "core"
+
+[[shared]]
+statics = ["plans::PLANS"]     # the shelf and the transfer behind an async mutex
+writes = ["boot", "mavlink_usb", "radio_link"]
+share = "core"
+work = "an embassy async mutex over the plans; the links hold it across a medium write, so a second core would wait on the I/O executor's lock"
+
+[[shared]]
+statics = ["plans::OFFERED", "plans::OFFER_PTR", "plans::OFFER_LEN", "plans::ANSWER"]   # a mission handed to the step and the core's answer
+writes = ["boot", "control", "mavlink_usb", "radio_link"]
+share = "core"
+work = "a handshake: the link offers (Release), the control interrupt takes and answers; the offered items are read by the step from the I/O side's storage"
+
 # ports.rs
 
 [[shared]]

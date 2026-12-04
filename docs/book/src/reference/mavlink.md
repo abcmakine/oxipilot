@@ -103,11 +103,12 @@ ESC rpm reply (MOT_BIDIR 1)`.
 | `SYS_STATUS` | out, 1 Hz: the core's filtered pack voltage and the simulated current, the sensor, `AHRS` and `PREARM_CHECK` bits (B7a) | out, 1 Hz: the ADC task's latest pack voltage (B1; on the GEPRC 2026-11-18 a 6S pack read 22.26 V against 22.65 V on a meter), current -1 (not read), the sensor, `AHRS` and `PREARM_CHECK` bits and the load (B7a; seen on the GEPRC and in OxiDeck's pre-flight card, 2026-11-18); its own frame slot, so the `GPS_RAW_INT` of the same tick goes out too (five a second) |
 | `STATUSTEXT` | out: the boot line and `prearm: <reason>` (B7a), `arm refused: <reason>` / `refused: <reason>` for a refused command, the thrust hop's, the tilt cut-off's and the position lines below as the board words them (`oxi_report::event_text`); no other notices, no rotation | out: notices at once (arm refused, command refused, mode change, calibration progress and result, learned hover thrust `hover thrust 0.612 learned: saving, reboot in 8 s`; thrust hop start and end (see `USER_3` below); CRITICAL `TILT CUT-OFF: 87 deg, motors stopped` (the tilt cut-off, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); battery `battery 4S, 16.42 V` (INFO), `battery low: 13.95 V` (WARNING), `BATTERY CRITICAL: 13.10 V` (CRITICAL); WARNING `no position: horizontal fence and Return off` at an arm without a horizontal position and `home set in the air, not the take-off point` when one arrives in the air (ADR-0035 amendment, [Compliance](../subsystems/compliance.md#without-a-position)); `arm refused: no position (ARM_POS_REQ 0)` with the strict parameter; CRITICAL `fence: still going out, landing`, `fence: still going out, landing level`, `Return: no way home, landing`, `Return: cannot climb, landing` (D7c, [Failsafe](../subsystems/modes-and-failsafe.md#failsafe)); `crates/firmware/src/notices.rs`) and a rotating status (see below) |
 | `COMMAND_LONG` / `COMMAND_ACK` | in / out | in / out |
-| `AUTOPILOT_VERSION` (#148) | - | out, once on `REQUEST_MESSAGE` param1 148 or `REQUEST_AUTOPILOT_CAPABILITIES` (520): `flight_sw_version` the firmware crate's Cargo version in the standard encoding `major << 24 \| minor << 16 \| patch << 8 \| type` (type 0, development, until releases are marked; 0.1.0 is `0x00010000`), `flight_custom_version` the 8 ASCII characters of the build's git commit (`git rev-parse --short=8`, `unknown` zero-padded without git), `capabilities` `MAVLINK2 \| PARAM_FLOAT \| PARAM_ENCODE_C_CAST` (8192 + 2 + 4096 = 12290: no mission or `COMMAND_INT` bit, the board has neither), `uid` the MCU's 96-bit unique id folded to 64 bits (bytes 0..7 little-endian, bytes 8..11 XORed into the top half), `uid2` the full 12 bytes zero-padded; the other fields 0 (`crates/firmware/src/version.rs`) |
+| `AUTOPILOT_VERSION` (#148) | - | out, once on `REQUEST_MESSAGE` param1 148 or `REQUEST_AUTOPILOT_CAPABILITIES` (520): `flight_sw_version` the firmware crate's Cargo version in the standard encoding `major << 24 \| minor << 16 \| patch << 8 \| type` (type 0, development, until releases are marked; 0.1.0 is `0x00010000`), `flight_custom_version` the 8 ASCII characters of the build's git commit (`git rev-parse --short=8`, `unknown` zero-padded without git), `capabilities` `MAVLINK2 \| PARAM_FLOAT \| MISSION_INT \| MISSION_FENCE \| MISSION_RALLY \| PARAM_ENCODE_C_CAST` (8192 + 2 + 4 + 16384 + 32768 + 4096 = 61446: the three plans over the mission protocol, ADR-0057 NP1; no `COMMAND_INT` bit), `uid` the MCU's 96-bit unique id folded to 64 bits (bytes 0..7 little-endian, bytes 8..11 XORed into the top half), `uid2` the full 12 bytes zero-padded; the other fields 0 (`crates/firmware/src/version.rs`) |
 | `SET_MODE` | in, as `DO_SET_MODE` (one handler, `CommandLong::from_set_mode`), answered with its `COMMAND_ACK` | in, on USB or the radio: taken as the `DO_SET_MODE` it means (param1 `base_mode`, param2 `custom_mode`) through the same handler and rules, answered with a `COMMAND_ACK` for `DO_SET_MODE` (176), as PX4 does |
 | `MANUAL_CONTROL` | in (joystick to RC) | in, on USB or the radio tunnel, only on a board that runs no receiver port: the same AETR mapping (`ManualControl::sticks`) published as the RC input; frames that stop for `RC_TIMEOUT_T` run the RC-loss chain (ADR-0024 D2) |
 | `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `PARAM_SET` / `PARAM_VALUE` | in / out | in / out |
-| Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`), `MISSION_CURRENT` | in / out | - |
+| Mission protocol (`MISSION_COUNT`, `..._REQUEST_INT`, `..._ITEM_INT`, `..._ACK`, `..._CLEAR_ALL`, `..._REQUEST_LIST`) for the mission, the fence and the rally points (`MAV_MISSION_TYPE` 0, 1, 2) | in / out, kept with `--plans FILE` | in / out, on USB and the radio, kept on the Cube's FRAM; see [Plans](#plans-mission-fence-rally) |
+| `MISSION_CURRENT` | out, on every item change | - |
 | `LOGGING_DATA` (#266) | - | out, on USB only, while the USB stream is the log destination (`LOG_DEST`, ADR-0028) and a host reads: the `.oxl` log frames, header first at every start, 249 bytes a message, `sequence` counting messages, `first_message_offset` the first frame start (255: none), target 0/0; as fast as the log comes (normal mode about 14 KB/s at 1 kHz on the wire), a partly filled message after at most 20 ms. Oxipilot's own `.oxl`, not ULog. See [Log and replay](../subsystems/log-and-replay.md#the-usb-stream) |
 | `LOG_REQUEST_LIST` / `LOG_ENTRY` | - | in / out: one entry per flight on the flash, ids `0..num_logs` oldest first, the last one this boot; `time_utc` 0; no logs: one entry with `num_logs` 0 |
 | `LOG_REQUEST_DATA` / `LOG_DATA` | - | in / out: 90-byte pieces from `ofs` up to `ofs + count` (clipped to the size); `count` 0 at or past the end; a new request replaces the one being sent |
@@ -304,6 +305,39 @@ Parameter mapping: integers and booleans travel as `INT32` (the value
 C-cast in the float), floats as `REAL32`; an unknown name gets no answer;
 `PARAM_SET` is answered with the value **in effect** after the core
 applied or refused it.
+
+## Plans: mission, fence, rally
+
+ADR-0057 NP1; the code is `oxi_report::plans`, the same on the board
+and in the SITL ([Missions](../subsystems/missions.md)). One transfer at
+a time, sequence 0 the first item (no home item, as PX4).
+
+| Message | What the vehicle does |
+|---|---|
+| `MISSION_COUNT` (type 0, 1, 2) | more items than the plan's capacity: `MISSION_ACK` `NO_SPACE` (4); 0: a clear; else `MISSION_REQUEST_INT` seq 0. A new count replaces an upload in progress; while a mission waits for the core's answer: `DENIED` (14) |
+| `MISSION_ITEM_INT` | the item asked for: checked at once (an unsupported command `UNSUPPORTED` (3), frame `UNSUPPORTED_FRAME` (2), value `INVALID` (5) ends the upload), then the next request; another sequence: the one asked for again; from another sender or of another type: ignored. An item not received in 1 s is asked again, five times, then `OPERATION_CANCELLED` (15) |
+| (last item) | fence and rally: in force, `ACCEPTED`; mission: handed to the core (`Inputs::mission`, so the log has it), `ACCEPTED` when it takes it, `DENIED` while a mission is being flown. The plan in force changes only then: a partial or refused upload leaves it as it was |
+| `MISSION_REQUEST_LIST` | `MISSION_COUNT` of that plan |
+| `MISSION_REQUEST_INT` | the item; one past the end: `INVALID_SEQUENCE` (13) |
+| `MISSION_CLEAR_ALL` | empties that plan only (type 255: all three); the mission's clear goes through the core like an upload |
+| another `MAV_MISSION_TYPE` | `UNSUPPORTED` |
+
+Items each plan takes, as the mission's today:
+
+| Plan | Commands | Frames |
+|---|---|---|
+| mission (0) | `NAV_WAYPOINT` (16: param1 hold, s; param2 acceptance radius, m), `NAV_TAKEOFF` (22), `NAV_LAND` (21), `NAV_RETURN_TO_LAUNCH` (20) | above home (`GLOBAL_RELATIVE_ALT`, `..._INT`) for waypoint and take-off |
+| fence (1) | `NAV_FENCE_POLYGON_VERTEX_INCLUSION` / `_EXCLUSION` (5001, 5002: param1 the polygon's vertex count, 3 or more), `NAV_FENCE_CIRCLE_INCLUSION` / `_EXCLUSION` (5003, 5004: param1 the radius, m), `NAV_FENCE_RETURN_POINT` (5000) | any global frame; the return point above home |
+| rally (2) | `NAV_RALLY_POINT` (5100) | above home |
+
+Capacity: the MCU table's `[plans]` (F405 256 mission items, 64 fence
+items, 16 rally points; H7 1000, 128, 32), lowered to what the medium
+keeps where the plans are kept (the Cube's FRAM: 458 mission items), so
+an accepted plan is always kept. Downloaded items come back in
+`GLOBAL_RELATIVE_ALT_INT` (fence vertices and circles in `GLOBAL_INT`).
+The fence and the rally points are stored and served only: the fence
+the vehicle enforces is still the cylinder of `GF_*` (NP6), Return
+still goes home (NP5).
 
 ## Commands (`COMMAND_LONG`)
 

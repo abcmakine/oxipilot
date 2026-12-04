@@ -423,6 +423,7 @@ version = "0.0.1"
 name = "oxi-report"
 version = "0.0.1"
 dependencies = [
+ "core-mission",
  "core-types",
  "oxi-mavlink",
 ]

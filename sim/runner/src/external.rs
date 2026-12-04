@@ -15,7 +15,7 @@ use std::io::{self, Write};
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration as StdDuration;
 
-use core_autopilot::{Autopilot, Config};
+use core_autopilot::Config;
 use core_types::{
     BaroSample, Command, CommandSource, FlightMode, GnssFix, GnssFixType, ImuSample, Inputs,
     MagSample, Outputs, RcInput, SensorId, StampedCommand, Timestamp, Vec3,
@@ -218,7 +218,7 @@ pub fn run_external(
     // The first frame is awaited longer: the adapter (JSBSim loading, the first-launch
     // scan of a new .exe on Windows) may start late.
     sock.set_read_timeout(Some(idle_timeout.max(StdDuration::from_secs(60))))?;
-    let mut ap = Autopilot::new(Config::sitl());
+    let mut ap = crate::new_core(Config::sitl());
     let mut log = log;
     if let Some(w) = &mut log {
         let c = ap.config();

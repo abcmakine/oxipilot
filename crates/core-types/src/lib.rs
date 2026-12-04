@@ -41,6 +41,7 @@ pub mod mode;
 #[cfg(feature = "nn")]
 pub mod nn;
 pub mod param;
+pub mod plan;
 pub mod rc;
 pub mod reset;
 pub mod sensor;
@@ -68,6 +69,7 @@ pub use nn::{
     NnSnapshot,
 };
 pub use param::{ParamId, ParamUpdate, ParamValue};
+pub use plan::{FenceItem, FenceShape, PlanKind, RallyPoint};
 pub use rc::{LinkQuality, RcInput};
 pub use reset::ResetCause;
 pub use sensor::{

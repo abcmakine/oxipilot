@@ -479,3 +479,7 @@ marked "not used" was not used on `main` when the log was split
 | DL414 | 2026-12-04 | Worker session | Log schema 33: the header's parameter table in `PARAMS` frames of 23 entries; the largest firmware frame no longer grows with the table; replaces DL413 |
 | DL415 | 2026-12-04 | Coordinator | dl-assign refuses a malformed placeholder (a label with a hyphen) in every mode, so the docs gate catches it |
 | DL-new | 2026-12-04 | Owner | HIL is PX4's HITL: ADR-0055 accepted with `SYS_HITL` (0/1, 2 reserved for SIH) in one image, outputs off, vehicle as it flies, battery simulated on the board; replaces DL399's build feature and DL400's profiles; HL1 messages done |
+| DL-new-np1storage | 2026-12-04 | Worker session | NP1: the core's mission in storage its owner lends at init, sized from the MCU table's `[plans]` (firmware static, SITL allocation); `MAX_MISSION_ITEMS` gone, `Autopilot` no longer `Clone` |
+| DL-new-np1sizes | 2026-12-04 | Worker session | NP1 capacities: F405 256 mission / 64 fence / 16 rally, H7 1000 / 128 / 32; the medium may lower them (Cube FRAM: 458 mission items) |
+| DL-new-np1medium | 2026-12-04 | Worker session | NP1: plans kept in the Cube's FRAM after the parameter slots, two slots per plan, header last; none on the F405 yet; SITL `--plans FILE` |
+| DL-new-np1protocol | 2026-12-04 | Worker session | NP1: one mission protocol for board and SITL in `oxi_report::plans`, types 0, 1, 2; `AUTOPILOT_VERSION` announces the mission, fence and rally bits |

@@ -316,6 +316,25 @@ pub fn stored_osd() -> &'static [u8] {
 /// The boot line when the table loaded: the store's medium.
 pub const LOADED_TEXT: &str = "params: loaded from flash";
 
+/// Bytes where the plans can be kept (ADR-0057 NP1): none on this family
+/// yet. The store is in the code's bank, whose erase stalls every fetch
+/// for up to 2 s (module text), so a plan cannot be written while the
+/// loop runs; the plans last until the next power cycle.
+#[must_use]
+pub const fn plans_len() -> usize {
+    0
+}
+
+/// Reads the plans' area: never (see [`plans_len`]).
+pub const fn plans_read(_at: usize, _buf: &mut [u8]) -> bool {
+    false
+}
+
+/// Writes the plans' area: never (see [`plans_len`]).
+pub const fn plans_write(_at: usize, _data: &[u8]) -> bool {
+    false
+}
+
 /// Whether the slot not loaded holds a save that did not complete
 /// (the store's own answer on this family).
 #[must_use]

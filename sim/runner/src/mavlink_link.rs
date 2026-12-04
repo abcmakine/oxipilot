@@ -23,12 +23,15 @@
 //! now in effect, so a refused change reads back the old value (MAVLink
 //! parameter protocol).
 //!
-//! Missions: upload (`MISSION_COUNT` -> `MISSION_REQUEST_INT` per item ->
-//! `MISSION_ITEM_INT`) is collected here and handed to the core as one
-//! list; `MISSION_ACK` follows the core's accept/reject event. Download
-//! (`MISSION_REQUEST_LIST`), `MISSION_CLEAR_ALL`, `MAV_CMD_MISSION_START`
-//! and `MISSION_CURRENT` on every item change. Sequence 0 is the first item
-//! (PX4 convention, no home item).
+//! Plans (ADR-0057 NP1): the mission, the fence and the rally points over
+//! the mission protocol, the board's own code (`oxi_report::plans`, see
+//! [`plans`]): upload (`MISSION_COUNT` -> `MISSION_REQUEST_INT` per item
+//! -> `MISSION_ITEM_INT`, `MISSION_ACK`), download, `MISSION_CLEAR_ALL`,
+//! for `MAV_MISSION_TYPE` 0, 1 and 2. A complete mission is handed to the
+//! core as one list and acked with its accept/reject event; with
+//! `--plans FILE` the plans are kept in that file and loaded at start.
+//! `MAV_CMD_MISSION_START` and `MISSION_CURRENT` on every item change.
+//! Sequence 0 is the first item (PX4 convention, no home item).
 //!
 //! If `MANUAL_CONTROL` does not arrive for 0.5 s the RC frames are cut: the core sees this as
 //! an RC loss and the failsafe chain runs (in PX4 a loss of manual control
@@ -49,20 +52,19 @@ use std::time::{Duration as StdDuration, Instant};
 
 use core_autopilot::params::Params;
 use core_math::QuatExt;
-use core_types::{
-    Command, Event, FlightMode, MissionError, MissionItem, Outputs, ParamId, ParamValue as Value,
-    Timestamp,
-};
+use core_types::{Command, Event, FlightMode, Outputs, ParamId, ParamValue as Value, Timestamp};
 use oxi_mavlink::{
     Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
-    MAX_FRAME_LEN, ManualControl, Message, MissionAck, MissionClearAll, MissionCount,
-    MissionCurrent, MissionItemInt, MissionRequestInt, MissionRequestList, Name16, OxiNnResult,
-    OxiNnSnapshot, ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode,
-    StatusText, Text50, cmd, encode, frame, mission_result, mode_flag, param_type, result,
-    severity, state,
+    MAX_FRAME_LEN, ManualControl, Message, MissionCurrent, Name16, OxiNnResult, OxiNnSnapshot,
+    ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, StatusText, Text50,
+    cmd, encode, mode_flag, param_type, result, severity, state,
 };
 
+use oxi_report::plans::Reply;
+
 use crate::{Sim, StepRecord};
+
+pub mod plans;
 
 /// The vehicle's MAVLink identity.
 pub const VEHICLE: Endpoint = Endpoint {
@@ -104,10 +106,10 @@ pub struct MavlinkBridge {
     pending: Vec<u16>,
     /// Parameters changed this step; their value is sent after the step.
     param_replies: Vec<usize>,
-    /// Mission upload in progress: expected count and items so far.
-    upload: Option<(u16, Vec<MissionItem>)>,
-    /// A mission was handed to the core; answer with its event.
-    upload_pending: bool,
+    /// The plans and the mission protocol (ADR-0057 NP1).
+    plans: plans::SimPlans,
+    /// Simulated time of the last step, ms.
+    now_ms: u64,
     /// Frames ready to be sent.
     outbox: Vec<Vec<u8>>,
     /// When the next observation vector goes to a companion.
@@ -123,7 +125,7 @@ impl Default for MavlinkBridge {
 impl MavlinkBridge {
     /// New bridge.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             seq: 0,
             next_hb_us: 0,
@@ -136,8 +138,8 @@ impl MavlinkBridge {
             last_manual_us: None,
             pending: Vec::new(),
             param_replies: Vec::new(),
-            upload: None,
-            upload_pending: false,
+            plans: plans::SimPlans::new(),
+            now_ms: 0,
             outbox: Vec::new(),
             next_nn_us: 0,
         }
@@ -150,6 +152,26 @@ impl MavlinkBridge {
         self.outbox.push(b[..n].to_vec());
     }
 
+    /// Keeps the plans in `file` (`--plans`) and loads what it holds.
+    pub fn keep_plans_in(&mut self, file: plans::FileMedium, sim: &mut Sim) {
+        self.plans.keep_in(file, sim);
+    }
+
+    /// The plans as a ground station sees them.
+    #[must_use]
+    pub const fn plans(&self) -> &oxi_report::plans::Shelf<'static> {
+        self.plans.shelf()
+    }
+
+    fn push_reply(&mut self, r: Reply) {
+        match r {
+            Reply::Request(m) => self.push(&m),
+            Reply::Ack(m) => self.push(&m),
+            Reply::Count(m) => self.push(&m),
+            Reply::Item(m) => self.push(&m),
+        }
+    }
+
     /// Takes the frames ready to be sent.
     pub fn take_outbox(&mut self) -> Vec<Vec<u8>> {
         core::mem::take(&mut self.outbox)
@@ -157,6 +179,11 @@ impl MavlinkBridge {
 
     /// Handles a frame coming from the ground station.
     pub fn handle(&mut self, f: &Frame, sim: &mut Sim) {
+        // The three plans over the mission protocol (`oxi_report::plans`).
+        if let Some(r) = self.plans.handle(f, self.now_ms, sim) {
+            self.push_reply(r);
+            return;
+        }
         if let Some(r) = f.parse::<OxiNnResult>() {
             // The companion instance: only for a port that takes it.
             let p = sim.autopilot().params().nn_platform;
@@ -281,30 +308,6 @@ impl MavlinkBridge {
             // The ground station's heartbeat: the supervising link with
             // RC_NEED 0 (the core decides its loss on a timeout).
             sim.gcs_heartbeat();
-        } else if let Some(c) = f.parse::<MissionCount>() {
-            if c.count == 0 {
-                sim.upload_mission(Vec::new());
-                self.upload_pending = true;
-            } else {
-                self.upload = Some((c.count, Vec::new()));
-                self.push(&request(0));
-            }
-        } else if let Some(m) = f.parse::<MissionItemInt>() {
-            self.on_item(&m, sim);
-        } else if f.parse::<MissionClearAll>().is_some() {
-            sim.upload_mission(Vec::new());
-            self.upload_pending = true;
-        } else if f.parse::<MissionRequestList>().is_some() {
-            let n = sim.autopilot().mission().len();
-            self.push(&MissionCount {
-                count: u16::try_from(n).unwrap_or(u16::MAX),
-                target_system: 255,
-                ..MissionCount::default()
-            });
-        } else if let Some(r) = f.parse::<MissionRequestInt>() {
-            if let Some(item) = sim.autopilot().mission().get(usize::from(r.seq)) {
-                self.push(&to_mavlink(r.seq, item));
-            }
         } else if f.parse::<ParamRequestList>().is_some() {
             let p = *sim.autopilot().params();
             for i in 0..p.len() {
@@ -331,37 +334,6 @@ impl MavlinkBridge {
         }
     }
 
-    /// One uploaded item: store it and request the next, or hand the whole
-    /// list to the core.
-    fn on_item(&mut self, m: &MissionItemInt, sim: &mut Sim) {
-        let Some((count, items)) = &mut self.upload else {
-            return;
-        };
-        if usize::from(m.seq) != items.len() {
-            // Out of order: ask again for the one we need.
-            let next = u16::try_from(items.len()).unwrap_or(u16::MAX);
-            self.push(&request(next));
-            return;
-        }
-        match from_mavlink(m) {
-            Ok(item) => items.push(item),
-            Err(code) => {
-                self.upload = None;
-                self.push(&ack(code));
-                return;
-            }
-        }
-        if items.len() == usize::from(*count) {
-            let list = core::mem::take(items);
-            self.upload = None;
-            sim.upload_mission(list);
-            self.upload_pending = true;
-        } else {
-            let next = u16::try_from(items.len()).unwrap_or(u16::MAX);
-            self.push(&request(next));
-        }
-    }
-
     fn push_param(&mut self, p: &Params, i: usize) {
         if let Some(m) = param_value(p, i) {
             self.push(&m);
@@ -372,6 +344,10 @@ impl MavlinkBridge {
     pub fn after_step(&mut self, rec: &StepRecord, sim: &mut Sim) {
         let o = &rec.outputs;
         let t = rec.t_us;
+        self.now_ms = t / 1000;
+        if let Some(r) = self.plans.poll(self.now_ms) {
+            self.push_reply(r);
+        }
         if !self.pending.is_empty() {
             let rejected = o.events.iter().any(|(_, e)| {
                 matches!(e, Event::ArmRejected { .. } | Event::CommandRejected { .. })
@@ -387,17 +363,15 @@ impl MavlinkBridge {
         }
         for (_, e) in o.events.iter() {
             match e {
-                Event::MissionAccepted { .. } if self.upload_pending => {
-                    self.upload_pending = false;
-                    self.push(&ack(mission_result::ACCEPTED));
+                Event::MissionAccepted { .. } => {
+                    if let Some(r) = self.plans.answered(Ok(())) {
+                        self.push_reply(r);
+                    }
                 }
-                Event::MissionRejected { reason } if self.upload_pending => {
-                    self.upload_pending = false;
-                    self.push(&ack(match reason {
-                        MissionError::TooManyItems => mission_result::NO_SPACE,
-                        MissionError::InvalidItem { .. } => mission_result::INVALID,
-                        MissionError::Busy => mission_result::DENIED,
-                    }));
+                Event::MissionRejected { reason } => {
+                    if let Some(r) = self.plans.answered(Err(reason)) {
+                        self.push_reply(r);
+                    }
                 }
                 Event::MissionItemStarted { index } => self.push(&MissionCurrent { seq: index }),
                 // The refusal's reason, in the board's words.
@@ -512,89 +486,6 @@ impl MavlinkBridge {
             let words = oxi_report::reason_text(r as u32, oxi_report::PlatformContext::PLAIN);
             self.push(&oxi_report::prearm_text(words));
         }
-    }
-}
-
-fn request(seq: u16) -> MissionRequestInt {
-    MissionRequestInt {
-        seq,
-        target_system: 255,
-        ..MissionRequestInt::default()
-    }
-}
-
-fn ack(result: u8) -> MissionAck {
-    MissionAck {
-        target_system: 255,
-        result,
-        ..MissionAck::default()
-    }
-}
-
-fn relative_frame(f: u8) -> bool {
-    matches!(
-        f,
-        frame::GLOBAL_RELATIVE_ALT | frame::GLOBAL_RELATIVE_ALT_INT
-    )
-}
-
-/// MAVLink item -> core item; `Err(MAV_MISSION_RESULT)` if unsupported.
-pub fn from_mavlink(m: &MissionItemInt) -> Result<MissionItem, u8> {
-    match m.command {
-        cmd::NAV_WAYPOINT if relative_frame(m.frame) => Ok(MissionItem::Waypoint {
-            lat_1e7: m.x,
-            lon_1e7: m.y,
-            alt_m: m.z,
-            hold_s: m.param1,
-            accept_radius_m: m.param2,
-        }),
-        cmd::NAV_TAKEOFF if relative_frame(m.frame) => Ok(MissionItem::Takeoff { alt_m: m.z }),
-        cmd::NAV_WAYPOINT | cmd::NAV_TAKEOFF => Err(mission_result::UNSUPPORTED_FRAME),
-        cmd::NAV_LAND => Ok(MissionItem::Land),
-        cmd::NAV_RETURN_TO_LAUNCH => Ok(MissionItem::ReturnToLaunch),
-        _ => Err(mission_result::UNSUPPORTED),
-    }
-}
-
-/// Core item -> MAVLink item `seq` (download).
-#[must_use]
-pub fn to_mavlink(seq: u16, item: MissionItem) -> MissionItemInt {
-    let base = MissionItemInt {
-        seq,
-        target_system: 255,
-        frame: frame::GLOBAL_RELATIVE_ALT_INT,
-        autocontinue: 1,
-        ..MissionItemInt::default()
-    };
-    match item {
-        MissionItem::Waypoint {
-            lat_1e7,
-            lon_1e7,
-            alt_m,
-            hold_s,
-            accept_radius_m,
-        } => MissionItemInt {
-            command: cmd::NAV_WAYPOINT,
-            x: lat_1e7,
-            y: lon_1e7,
-            z: alt_m,
-            param1: hold_s,
-            param2: accept_radius_m,
-            ..base
-        },
-        MissionItem::Takeoff { alt_m } => MissionItemInt {
-            command: cmd::NAV_TAKEOFF,
-            z: alt_m,
-            ..base
-        },
-        MissionItem::Land => MissionItemInt {
-            command: cmd::NAV_LAND,
-            ..base
-        },
-        MissionItem::ReturnToLaunch => MissionItemInt {
-            command: cmd::NAV_RETURN_TO_LAUNCH,
-            ..base
-        },
     }
 }
 
@@ -731,10 +622,14 @@ pub fn run(
     gcs: SocketAddr,
     realtime: bool,
     duration_s: Option<f32>,
+    plans_file: Option<std::path::PathBuf>,
 ) -> io::Result<()> {
     let sock = UdpSocket::bind("0.0.0.0:0")?;
     sock.set_nonblocking(true)?;
     let mut bridge = MavlinkBridge::new();
+    if let Some(p) = plans_file {
+        bridge.keep_plans_in(plans::FileMedium::open(p), &mut sim);
+    }
     let mut parser = Parser::new();
     let mut peer: Option<SocketAddr> = None;
     let wall = Instant::now();
