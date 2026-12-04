@@ -94,6 +94,12 @@ oxi_params::table! {
         /// Plane failsafe circle (ADR-0052 FW5).
         #[cfg(feature = "plane")]
         pub fw_fs: crate::plane::params::FwFailsafeParams,
+        /// Plane AltHold (ADR-0052 FW8).
+        #[cfg(feature = "plane")]
+        pub fw_alt: crate::plane::params::FwAltParams,
+        /// Plane launch detection (ADR-0052 FW8).
+        #[cfg(feature = "plane")]
+        pub fw_laun: crate::plane::params::FwLaunchParams,
         /// Neural network (ADR-0054).
         #[cfg(feature = "nn")]
         pub nn: crate::nn::params::NnParams,
@@ -511,9 +517,10 @@ mod tests {
         // GYRO_RPM_MIN (the gyro's RPM notch), which the image predates;
         // with the plane class (ADR-0052) also FW_AIRFRAME, the three
         // FW_TRIM_* and FRAME_CLASS, and FW5's 7 stabilize, 12 rate and
-        // 3 failsafe FW_* parameters; with the neural-network door
+        // 3 failsafe FW_* parameters, FW8's 8 altitude-hold and 4 launch
+        // FW_* parameters; with the neural-network door
         // (ADR-0054) the 32 NN_* parameters.
-        let plane = if cfg!(feature = "plane") { 27 } else { 0 };
+        let plane = if cfg!(feature = "plane") { 39 } else { 0 };
         let nn = if cfg!(feature = "nn") { 32 } else { 0 };
         assert_eq!(Params::COUNT, 134 + plane + nn);
         let old = ParamId::from_name("ALLOC_AIRMODE");
@@ -795,7 +802,10 @@ mod tests {
     fn arm_pos_req_saved_in_the_old_encoding_keeps_its_meaning() {
         // Before format 2: 0 allowed arming without a position, 1 refused.
         // Now PX4's COM_ARM_WO_GPS: 0 refuses, 1 allows with a warning.
-        let mut buf = [0u8; 4096];
+        // Room for the whole table of any build (a plane build with the
+        // neural-network door is past the F4 store's 4096 bytes: that limit
+        // is the firmware's compile-time check, per image).
+        let mut buf = [0u8; 8192];
         for (old, new) in [(0, 1), (1, 0)] {
             let mut saved = Params::DEFAULT;
             // The old number as the old build stored it.
@@ -810,7 +820,10 @@ mod tests {
 
     #[test]
     fn a_table_saved_now_loads_unchanged() {
-        let mut buf = [0u8; 4096];
+        // Room for the whole table of any build (a plane build with the
+        // neural-network door is past the F4 store's 4096 bytes: that limit
+        // is the firmware's compile-time check, per image).
+        let mut buf = [0u8; 8192];
         let mut saved = Params::DEFAULT;
         set_i32(&mut saved, "ARM_POS_REQ", 2);
         let n = saved.encode(&mut buf);

@@ -12,8 +12,14 @@
 //! It reads the core's types (`RejectReason`, `ResetCause`, `State`), so
 //! it sits on the platform side, not among the interface crates.
 //! `no_std`, allocation-free, no clock: every time is an argument.
+//!
+//! [`plans`] is the vehicle's side of the MAVLink mission protocol for the
+//! mission, the fence and the rally points (ADR-0057 NP1), on storage its
+//! caller lends.
 
 #![cfg_attr(not(test), no_std)]
+
+pub mod plans;
 
 use core::fmt::Write as _;
 

@@ -494,6 +494,12 @@ pub(crate) fn install_ctrl(
     if let Some(c) = slot.as_mut() {
         c.ap.set_nn_platform(nn::platform());
     }
+    // The plans (ADR-0057 NP1): the core's mission storage, the plans kept
+    // on the parameter store's medium loaded and the mission offered to
+    // the first step.
+    if let Some(c) = slot.as_mut() {
+        plans::boot(&mut c.ap);
+    }
     // The DShot drivers, in place in the control state.
     if let (Some(c), Some(b)) = (slot.as_ref(), image)
         && let Some(m) = c.motors.as_ref()

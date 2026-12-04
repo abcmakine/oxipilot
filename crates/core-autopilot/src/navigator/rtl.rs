@@ -9,52 +9,51 @@ use super::*;
 impl Navigator {
     /// Starts Return: climbs in place to the return altitude,
     /// `return_alt_m` above home or the present height if higher, never
-    /// above the fence ceiling (`ceiling_m` above home).
+    /// above the fence ceiling (`ceiling_m` above home). `current` is the
+    /// climb's point, `next` home at that height.
     pub(crate) fn begin_return(
         &mut self,
         t: Timestamp,
         st: &core_types::State,
         return_alt_m: f32,
         ceiling_m: Option<f32>,
-        pos_sp_ne: &mut [f32; 2],
-        alt_sp: &mut f32,
     ) {
-        *pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
         self.rtl_alt_m = st.altitude_m().max(self.home_alt_m + return_alt_m);
         if let Some(ceiling) = ceiling_m {
             // Never return above the fence ceiling.
             self.rtl_alt_m = self.rtl_alt_m.min(self.home_alt_m + ceiling);
         }
-        *alt_sp = self.rtl_alt_m;
+        let climb = Vec3::new(st.pos_ned_m.x, st.pos_ned_m.y, -self.rtl_alt_m);
+        let sp = self.point(SetpointKind::Position, climb, st);
+        self.set_current(sp);
+        self.triplet.next = self.home_point(SetpointKind::Position, st);
         self.rtl_phase = RtlPhase::Climb;
         self.rtl_phase_since = t;
         self.restart_return_check(t);
     }
 
-    /// Return's phase transitions; `loiter` the wait over home. Whether
-    /// the phase changed.
+    /// Return's phase transitions; `loiter` the wait over home. The new
+    /// phase, if it changed: at the end of the climb `current` is home
+    /// at the return height (a new point), over home it becomes a Loiter
+    /// and then a Land there (the same point).
     pub(crate) fn advance_return(
         &mut self,
         t: Timestamp,
         st: &core_types::State,
         loiter: Duration,
-        pos_sp_ne: &mut [f32; 2],
-    ) -> bool {
-        let Some(home) = self.home_ne else {
-            return false;
-        };
+    ) -> Option<RtlPhase> {
+        let home = self.home_ne?;
         let next = match self.rtl_phase {
-            RtlPhase::Climb if st.altitude_m() >= self.rtl_alt_m - 0.5 => {
-                *pos_sp_ne = home;
-                Some(RtlPhase::Return)
-            }
+            RtlPhase::Climb if st.altitude_m() >= self.rtl_alt_m - 0.5 => Some(RtlPhase::Return),
             RtlPhase::Return => {
                 let d = libm::sqrtf(
                     (st.pos_ned_m.x - home[0]) * (st.pos_ned_m.x - home[0])
                         + (st.pos_ned_m.y - home[1]) * (st.pos_ned_m.y - home[1]),
                 );
                 let v = libm::sqrtf(st.ground_speed_squared());
-                (d < RTL_ARRIVE_RADIUS_M && v < RTL_ARRIVE_SPEED_MPS).then_some(RtlPhase::Loiter)
+                (d < self.profile.return_arrive_radius_m
+                    && v < self.profile.return_arrive_speed_mps)
+                    .then_some(RtlPhase::Loiter)
             }
             RtlPhase::Loiter if t.duration_since(self.rtl_phase_since) >= loiter => {
                 Some(RtlPhase::Descend)
@@ -65,8 +64,26 @@ impl Navigator {
             self.rtl_phase = n;
             self.rtl_phase_since = t;
             self.restart_return_check(t);
+            let (now, after) = match n {
+                RtlPhase::Return => (SetpointKind::Position, SetpointKind::Loiter),
+                RtlPhase::Loiter => (SetpointKind::Loiter, SetpointKind::Land),
+                RtlPhase::Climb | RtlPhase::Descend => (SetpointKind::Land, SetpointKind::Idle),
+            };
+            let sp = self.home_point(now, st);
+            self.set_current(sp);
+            if after != SetpointKind::Idle {
+                self.triplet.next = self.home_point(after, st);
+            }
         }
-        next.is_some()
+        next
+    }
+
+    /// Home at the return height as a set point of `kind` (invalid
+    /// without a home).
+    fn home_point(&self, kind: SetpointKind, st: &core_types::State) -> Setpoint {
+        self.home_ne.map_or(Setpoint::INVALID, |h| {
+            self.point(kind, Vec3::new(h[0], h[1], -self.rtl_alt_m), st)
+        })
     }
 
     /// Whether Return's progress check is due now: in the climb or the

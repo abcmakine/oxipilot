@@ -127,7 +127,7 @@ fn with_nn_enable_0_every_port_is_off_and_nothing_is_filled() {
 #[test]
 fn with_every_port_off_a_result_changes_nothing() {
     let mut a = flying(0);
-    let mut b = a.clone();
+    let mut b = flying(0);
     for k in 3003..3500 {
         let r = result(&b, NnPort::RateFeedforward, 0.05);
         let oa = step(&mut a, k, rc8(1500, 2000), None);
@@ -139,7 +139,7 @@ fn with_every_port_off_a_result_changes_nothing() {
 #[test]
 fn a_shadow_port_logs_its_term_and_adds_nothing() {
     let mut a = flying(1);
-    let mut b = a.clone();
+    let mut b = flying(1);
     let mut last = Outputs::default();
     for k in 3003..3500 {
         let r = result(&b, NnPort::RateFeedforward, 0.05);
@@ -155,7 +155,7 @@ fn a_shadow_port_logs_its_term_and_adds_nothing() {
 #[test]
 fn an_active_rate_feedforward_adds_its_bounded_term_to_the_torque() {
     let mut a = flying(2);
-    let mut b = a.clone();
+    let mut b = flying(2);
     let mut engaged = false;
     for k in 3003..3500 {
         // Far above the 0.10 bound for 0.2 s, then within it.
@@ -177,7 +177,7 @@ fn an_active_rate_feedforward_adds_its_bounded_term_to_the_torque() {
 #[test]
 fn a_stale_result_has_no_effect() {
     let mut a = flying(2);
-    let mut b = a.clone();
+    let mut b = flying(2);
     for k in 3003..3300 {
         let mut r = result(&b, NnPort::RateFeedforward, 0.05);
         r.seq = r.seq.wrapping_sub(5);

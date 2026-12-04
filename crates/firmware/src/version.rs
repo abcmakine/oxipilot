@@ -58,6 +58,10 @@ pub(crate) fn message() -> AutopilotVersion {
     AutopilotVersion {
         capabilities: oxi_mavlink::capability::MAVLINK2
             | oxi_mavlink::capability::PARAM_FLOAT
+            // The three plans over the mission protocol (ADR-0057 NP1).
+            | oxi_mavlink::capability::MISSION_INT
+            | oxi_mavlink::capability::MISSION_FENCE
+            | oxi_mavlink::capability::MISSION_RALLY
             | oxi_mavlink::capability::PARAM_ENCODE_C_CAST,
         uid,
         flight_sw_version: oxi_mavlink::sw_version(

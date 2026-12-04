@@ -18,11 +18,12 @@ Usage (autopilot first)::
     python oxi_jsbsim.py --duration 40
 
     sim-runner --external 127.0.0.1:9002 --vehicle flying-wing --expect-plane
-    python oxi_jsbsim.py --vehicle wing --duration 52
+    python oxi_jsbsim.py --vehicle wing --duration 72
 
 The wing (ADR-0052 FW7) is held in the hand 1.8 m above the ground until
 ``--launch`` seconds, then thrown level at 11 m/s by a 0.2 s push, as the
-FW4 plant's hand launch; sim-runner flies its Stabilize profile and checks it.
+FW4 plant's hand launch; sim-runner flies its Stabilize and AltHold profile
+(FW8, with launch detection on) and checks it.
 
 Frames: the JSBSim body axes are FRD and the local frame is NED, the same as
 the protocol, so no conversion is needed. Protocol definition: ``sim/simlink/src/lib.rs``.

@@ -24,10 +24,10 @@ simulator: `sim-runner --external`.
 
     cargo run --release -p replay -- target/jsbsim.oxl --tol 0
 
-The flying wing (Stabilize):
+The flying wing (Stabilize, AltHold, launch detection):
 
     target/release/sim-runner --external 127.0.0.1:9002 --vehicle flying-wing --expect-plane --log target/jsbsim_wing.oxl
-    target/simvenv/Scripts/python sim/jsbsim/oxi_jsbsim.py --vehicle wing --duration 52
+    target/simvenv/Scripts/python sim/jsbsim/oxi_jsbsim.py --vehicle wing --duration 72
 
 Or both with a single command, as in CI: `bash tools/ci/gates.sh jsbsim`.
 
@@ -35,12 +35,16 @@ Profile: 5 s on the ground → arm → climb to 5 m in PositionHold → hold 15 
 `--expect-hover` criteria: 80% of the target altitude, hold deviation < 0.5 m, horizontal < 1 m,
 tilt < 5°, touchdown speed < 2 m/s, disarmed at the end.
 
-Wing profile: held level 1.8 m up, armed in Stabilize, thrown at 11 m/s at 6 s,
-60 % throttle → level → full right roll 14-20 s → level → pitch stick 30 % back
-24-28 s → transmitter off at 32 s (the failsafe circle). `--expect-plane`
-criteria (true attitude): level roll within ±5°, pitch -3..10°; bank 35..50°;
-level again within ±5°; pitch 4.5..10.5° for 7.5° asked; circle bank 11..19°
-for `FW_FS_BANK` 15°, in a failsafe mode; never below 0.3 m after the throw.
+Wing profile: held level 1.8 m up, armed in Stabilize with launch detection on
+(`FW_LAUN_DETCN_ON` 1), 60 % throttle at 5.5 s, thrown at 11 m/s at 6 s → level
+→ full right roll 14-20 s → level → pitch stick 30 % back 24-28 s → AltHold at
+30 s → full back pitch stick 40-43 s (a 6 m climb) → transmitter off at 52 s
+(the failsafe circle). `--expect-plane` criteria (true state): motor stopped in
+the hand, started within 0.15 s of the throw; level roll within ±5°, pitch
+-3..10°; bank 35..50°; level again within ±5°; pitch 4.5..10.5° for 7.5° asked;
+AltHold height within ±1.5 m of the height it was entered at, 4..8 m above it
+after the climb; circle bank 11..19° for `FW_FS_BANK` 15°, in a failsafe mode;
+never below 0.3 m after the throw.
 
 ## Licence
 

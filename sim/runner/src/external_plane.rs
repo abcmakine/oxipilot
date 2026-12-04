@@ -1,31 +1,37 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The plane's external profile (ADR-0052 FW7): a flying wing in an
-//! external simulator (JSBSim's `oxiwing`), flown in Stabilize by a
-//! scripted pilot and checked on the simulator's true attitude.
+//! The plane's external profile (ADR-0052 FW7, FW8): a flying wing in an
+//! external simulator (JSBSim's `oxiwing`), flown in Stabilize and AltHold
+//! by a scripted pilot and checked on the simulator's true state.
 //!
 //! The adapter holds the wing in the hand 1.8 m up and throws it level at
-//! 11 m/s at [`LAUNCH_S`] (it knows the time, the core does not). The
-//! profile, as the FW5 scenarios on the FW4 plant:
+//! 11 m/s at [`LAUNCH_S`] (it knows the time, the core does not). The core
+//! boots with launch detection on (`FW_LAUN_DETCN_ON` 1, FW8): the motor
+//! waits for the throw. The profile, as the FW5 and FW8 scenarios on the
+//! FW4 plant:
 //!
 //! | time, s | sticks | checked |
 //! |---|---|---|
 //! | 5.0 / 5.3 | arm, Stabilize | armed, Stabilize entered |
-//! | 5.5 - 14 | centred, throttle 60 % | 8 - 14: wings level |
+//! | 5.5 - 14 | centred, throttle 60 % | 5.5 - 6: motor stopped; by 6.15 started; 8 - 14: wings level |
 //! | 14 - 20 | full right roll | 16 - 20: bank near `FW_R_LIM` |
 //! | 20 - 24 | centred | 22 - 24: wings level again |
 //! | 24 - 28 | pitch back 30 % | 25.5 - 28: nose up near the stick's angle |
-//! | 28 - 32 | centred | - |
-//! | 32 - end | transmitter silent | 42 - end: the failsafe circle at `FW_FS_BANK` |
+//! | 28 - 30 | centred | - |
+//! | 30 | AltHold | AltHold entered |
+//! | 30 - 40 | centred | 34 - 40: height within 1.5 m of the height at 30 s |
+//! | 40 - 43 | full back pitch | - |
+//! | 43 - 52 | centred | 48 - 52: 4 .. 8 m above it (6 m asked) |
+//! | 52 - end | transmitter silent | 62 - end: the failsafe circle at `FW_FS_BANK` |
 //!
 //! From 6.5 s on the wing must stay off the ground. The limits are those
-//! of the FW5 scenarios, a little wider where JSBSim's wing is not the
-//! plant the gains were tuned on (decision-log row of FW7).
+//! of the FW5 and FW8 scenarios, a little wider where JSBSim's wing is not
+//! the plant the gains were tuned on (decision-log rows of FW7 and FW8).
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::time::Duration as StdDuration;
 
-use core_autopilot::{Autopilot, Config};
+use core_autopilot::Config;
 use core_types::{Command, FlightMode, Outputs, RcInput, Timestamp};
 use oxi_simlink::{SensorFrame, flag};
 use sim_vehicles::plane::PlaneParams;
@@ -35,14 +41,16 @@ use crate::external::{Pilot, serve};
 /// The adapter's hand launch, s (its `--launch`).
 pub const LAUNCH_S: f32 = 6.0;
 /// Length of the profile, s: the adapter's `--duration` must reach it.
-pub const END_S: f32 = 52.0;
+pub const END_S: f32 = 72.0;
 
 const ARM_S: f32 = 5.0;
 const STABILIZE_S: f32 = 5.3;
 const THROTTLE_S: f32 = 5.5;
 const ROLL_S: (f32, f32) = (14.0, 20.0);
 const PITCH_S: (f32, f32) = (24.0, 28.0);
-const RC_LOST_S: f32 = 32.0;
+const ALTHOLD_S: f32 = 30.0;
+const CLIMB_S: (f32, f32) = (40.0, 43.0);
+const RC_LOST_S: f32 = 52.0;
 
 const RC_PERIOD_US: u64 = 20_000;
 const MID: u16 = 1500;
@@ -55,6 +63,9 @@ const PITCH_BACK_DEG: f32 = 7.5;
 const R_LIM_DEG: f32 = 45.0;
 /// `FW_FS_BANK`'s default, the failsafe circle's bank.
 const FS_BANK_DEG: f32 = 15.0;
+/// The climb the full back stick asks for in AltHold: `FW_T_CLMB_MAX`'s
+/// default for [`CLIMB_S`].
+const CLIMB_M: f32 = 6.0;
 
 /// A range seen, `(lowest, highest)`; empty until a value is added.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,6 +99,16 @@ pub struct PlaneSummary {
     pub armed: bool,
     /// Whether Stabilize was entered.
     pub stabilize: bool,
+    /// Highest motor command in the hand, from the throttle up to the throw.
+    pub motor_held: f32,
+    /// Highest motor command in the 0.15 s after the throw.
+    pub motor_thrown: f32,
+    /// True height when AltHold was entered, m (`None`: never entered).
+    pub althold_alt_m: Option<f32>,
+    /// Height above it while holding, 34 - 40 s, m.
+    pub hold_dev: Span,
+    /// Height above it after the climb, 48 - 52 s, m.
+    pub climb_dev: Span,
     /// Roll and pitch while level, 8 - 14 s.
     pub level_roll: Span,
     /// Pitch while level, 8 - 14 s.
@@ -122,6 +143,38 @@ impl PlaneSummary {
         };
         need(self.armed, "did not arm".into());
         need(self.stabilize, "could not enter Stabilize".into());
+        need(
+            self.motor_held <= 0.0,
+            format!(
+                "launch detection: motor {:.2} in the hand before the throw",
+                self.motor_held
+            ),
+        );
+        need(
+            self.motor_thrown >= 0.5,
+            format!(
+                "launch detection: motor {:.2} after the throw",
+                self.motor_thrown
+            ),
+        );
+        need(
+            self.althold_alt_m.is_some(),
+            "could not enter AltHold".into(),
+        );
+        need(
+            self.hold_dev.within(-1.5, 1.5),
+            format!(
+                "AltHold: height {:?} m off the held one, ±1.5",
+                self.hold_dev
+            ),
+        );
+        need(
+            self.climb_dev.within(CLIMB_M - 2.0, CLIMB_M + 2.0),
+            format!(
+                "AltHold climb: height {:?} m above the held one, 4..8",
+                self.climb_dev
+            ),
+        );
         need(
             self.end_s >= END_S - 0.5,
             format!("the run ended at {:.1} s", self.end_s),
@@ -195,6 +248,9 @@ impl Pilot for PlanePilot {
         if now(STABILIZE_S) {
             cmds.push(Command::SetMode(FlightMode::Stabilize));
         }
+        if now(ALTHOLD_S) {
+            cmds.push(Command::SetMode(FlightMode::AltHold));
+        }
         let within = |(a, b): (f32, f32)| (us(a)..us(b)).contains(&t_us);
         let throttle = if t_us >= us(THROTTLE_S) {
             THROTTLE
@@ -202,7 +258,13 @@ impl Pilot for PlanePilot {
             1000
         };
         let roll = if within(ROLL_S) { 2000 } else { MID };
-        let pitch = if within(PITCH_S) { PITCH_BACK } else { MID };
+        let pitch = if within(PITCH_S) {
+            PITCH_BACK
+        } else if within(CLIMB_S) {
+            1000
+        } else {
+            MID
+        };
         let rc = (t_us < us(RC_LOST_S) && t_us >= self.next_rc_us).then(|| {
             self.next_rc_us = t_us + RC_PERIOD_US;
             let mut r = RcInput {
@@ -223,6 +285,13 @@ impl Pilot for PlanePilot {
         s.end_s = t;
         s.armed |= out.mode.allows_armed();
         s.stabilize |= out.mode == FlightMode::Stabilize;
+        let motor = out.actuators.motors[0];
+        if (THROTTLE_S + 0.1..LAUNCH_S).contains(&t) {
+            s.motor_held = s.motor_held.max(motor);
+        }
+        if (LAUNCH_S..LAUNCH_S + 0.15).contains(&t) {
+            s.motor_thrown = s.motor_thrown.max(motor);
+        }
         if !f.has(flag::TRUTH) {
             return;
         }
@@ -246,6 +315,17 @@ impl Pilot for PlanePilot {
         }
         if at(PITCH_S.0 + 1.5, PITCH_S.1) {
             s.pitch_up.add(pitch);
+        }
+        if s.althold_alt_m.is_none() && out.mode == FlightMode::AltHold {
+            s.althold_alt_m = Some(alt);
+        }
+        if let Some(h) = s.althold_alt_m {
+            if at(ALTHOLD_S + 4.0, CLIMB_S.0) {
+                s.hold_dev.add(alt - h);
+            }
+            if at(CLIMB_S.1 + 5.0, RC_LOST_S) {
+                s.climb_dev.add(alt - h);
+            }
         }
         if t >= RC_LOST_S + 10.0 {
             s.circle_roll.add(roll);
@@ -272,6 +352,14 @@ pub fn run_external_plane(
         cfg.vehicle = v;
     }
     crate::plane::set_class_params(&mut cfg.params, p);
+    // FW8: the motor waits for the adapter's throw.
+    cfg.params.fw_laun.detcn_on = 1;
+    // A plane flies out of the quad's 300 m cylinder in under 20 s; without
+    // navigation it has no Return to fly (ADR-0052 section 6 item 6), so the
+    // fence is wide and only warns, as in the FW4 plant's scenarios.
+    cfg.compliance.geofence.max_radius_m = 5000.0;
+    cfg.compliance.geofence.max_alt_m = 500.0;
+    cfg.compliance.geofence.action = core_types::FenceAction::Warn;
     let mut pilot = PlanePilot {
         next_rc_us: 0,
         sum: PlaneSummary {
@@ -280,7 +368,7 @@ pub fn run_external_plane(
             ..PlaneSummary::default()
         },
     };
-    let link = serve(bind, Autopilot::new(cfg), log, idle_timeout, &mut pilot)?;
+    let link = serve(bind, crate::new_core(cfg), log, idle_timeout, &mut pilot)?;
     let mut sum = pilot.sum;
     sum.frames = link.frames;
     sum.rejected = link.rejected;
@@ -306,19 +394,20 @@ mod tests {
     }
 
     #[test]
-    fn the_pilot_arms_once_then_asks_for_stabilize_once() {
+    fn the_pilot_arms_once_then_asks_for_stabilize_then_althold_once() {
         let mut p = pilot();
-        let (mut arms, mut modes) = (0, 0);
-        for k in 0..7000u64 {
+        let (mut arms, mut stab, mut alt) = (0, 0, 0);
+        for k in 0..us(END_S) / 1000 {
             for c in p.inputs(k * 1000, None).1 {
                 match c {
                     Command::Arm => arms += 1,
-                    Command::SetMode(FlightMode::Stabilize) => modes += 1,
+                    Command::SetMode(FlightMode::Stabilize) => stab += 1,
+                    Command::SetMode(FlightMode::AltHold) => alt += 1,
                     other => panic!("unexpected {other:?}"),
                 }
             }
         }
-        assert_eq!((arms, modes), (1, 1));
+        assert_eq!((arms, stab, alt), (1, 1, 1));
     }
 
     #[test]

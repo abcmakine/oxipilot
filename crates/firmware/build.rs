@@ -187,7 +187,24 @@ fn main() {
     fs::write(out.join("memory.x"), text).expect("write memory.x");
     println!("cargo:rustc-link-search={}", out.display());
 
-    let store = param_slots(&dir, start, length, &mcu);
+    let mut store = param_slots(&dir, start, length, &mcu);
+    // The plans' capacities (ADR-0057 NP1): the MCU table's `[plans]`,
+    // none without one.
+    let plans = table.plans.unwrap_or(oxi_board::mcu::PlansDef {
+        mission: 0,
+        fence: 0,
+        rally: 0,
+    });
+    let _ = write!(
+        store,
+        "/// Mission items the vehicle takes (MCU table `[plans] mission`).\n\
+         pub const PLAN_MISSION: usize = {};\n\
+         /// Fence items the vehicle takes (`[plans] fence`).\n\
+         pub const PLAN_FENCE: usize = {};\n\
+         /// Rally points the vehicle takes (`[plans] rally`).\n\
+         pub const PLAN_RALLY: usize = {};\n",
+        plans.mission, plans.fence, plans.rally
+    );
     let (slot, starter, layout_name) = match &fw {
         Some(f) => (
             f.slot_origin,

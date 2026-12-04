@@ -575,6 +575,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     handle_frame(&f, radio, &mut class, &mut seq).await;
                 }
             }
+            // The plans' transfer: the core's answer to a mission, an item
+            // asked for again.
+            plans::poll(radio, &mut class, &mut seq).await;
             if !radio {
                 USB_RX.note_parser(parser.dropped(), parser.pending());
                 let ev = USB_RX.events();
@@ -901,6 +904,8 @@ pub(crate) async fn handle_frame(f: &Frame, radio: bool, class: &mut Transport, 
         if h.mav_type == MAV_TYPE_GCS {
             let _ = GCS_HEARTBEATS.fetch_add(1, Ordering::Relaxed);
         }
+    } else if plans::handle(f, radio, class, seq).await {
+        // The mission, fence and rally plans (ADR-0057 NP1).
     } else if radio || !handle_log(f, class, seq).await {
         handle_params(f, class, seq).await;
     }

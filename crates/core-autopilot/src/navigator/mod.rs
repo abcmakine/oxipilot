@@ -11,10 +11,11 @@
 //! turns the reports into events and mode changes, as PX4's commander
 //! does with its navigator's results.
 //!
-//! NV1 (a move only): the targets are still the class's own position set
-//! point, `pos_sp_ne` and `alt_sp`, which the navigator writes through
-//! the arguments of its calls; the triplet of ADR-0056 section 3 replaces
-//! them in NV2.
+//! Its output is the set-point triplet (ADR-0056 section 3, NV2):
+//! previous, current and next, in `core_types::nav`. The class takes
+//! `current` as its target when the navigator sets a new point
+//! (`multirotor/navigation.rs`). What differs between classes reaches it
+//! as a `NavProfile`, never as a branch on the class.
 
 mod home;
 mod land;
@@ -22,14 +23,21 @@ mod loiter;
 mod mission;
 mod rtl;
 mod takeoff;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use mission::ItemStart;
 
 use super::*;
+use core_types::nav::{NavProfile, Setpoint, SetpointKind, SetpointTriplet, estimator_origin};
 
 /// The navigator's state: one per `Autopilot`.
 #[derive(Clone, Debug)]
 pub(crate) struct Navigator {
+    /// The class's navigation profile (ADR-0056 section 4).
+    pub(crate) profile: NavProfile,
+    /// The output: where the class should be (previous, current, next).
+    pub(crate) triplet: SetpointTriplet,
     /// Home position, local NED `[north, east]`, m. Recorded at arming (if the position is valid)
     /// or, while on the ground, when the position first becomes valid.
     pub(crate) home_ne: Option<[f32; 2]>,
@@ -53,9 +61,12 @@ pub(crate) struct Navigator {
 }
 
 impl Navigator {
-    /// No home, no mission progress, Return not started.
-    pub(crate) const fn new() -> Self {
+    /// No home, no mission progress, Return not started, no target; the
+    /// class's `profile`.
+    pub(crate) const fn new(profile: NavProfile) -> Self {
         Self {
+            profile,
+            triplet: SetpointTriplet::NONE,
             home_ne: None,
             home_alt_m: 0.0,
             rtl_phase: RtlPhase::Climb,
@@ -70,11 +81,42 @@ impl Navigator {
         }
     }
 
-    /// Keeps a target height under the fence ceiling (`ceiling_m` above
-    /// home), when there is one.
-    pub(crate) fn under_ceiling(&self, ceiling_m: Option<f32>, alt_sp: &mut f32) {
+    /// Keeps the current target's height under the fence ceiling
+    /// (`ceiling_m` above home), when there is one.
+    pub(crate) fn under_ceiling(&mut self, ceiling_m: Option<f32>) {
         if let Some(c) = ceiling_m {
-            *alt_sp = alt_sp.min(self.home_alt_m + c);
+            let cur = &mut self.triplet.current;
+            cur.pos_ned_m.z = -cur.altitude_m().min(self.home_alt_m + c);
         }
+    }
+
+    /// A set point of `kind` at the local point `pos_ned_m`, with the
+    /// estimator's origin for its global point and the profile's radii.
+    pub(crate) fn point(
+        &self,
+        kind: SetpointKind,
+        pos_ned_m: Vec3,
+        st: &core_types::State,
+    ) -> Setpoint {
+        let mut s = Setpoint::at_local(kind, pos_ned_m, estimator_origin(st));
+        s.accept_radius_m = self.profile.accept_radius_m;
+        s.alt_accept_m = self.profile.alt_accept_m;
+        s.loiter_radius_m = self.profile.loiter_radius_min_m;
+        s
+    }
+
+    /// `sp` is the target now; the one before is the leg's start, and
+    /// the next is not known until the caller sets it.
+    pub(crate) const fn set_current(&mut self, sp: Setpoint) {
+        self.triplet.previous = self.triplet.current;
+        self.triplet.current = sp;
+        self.triplet.next = Setpoint::INVALID;
+    }
+
+    /// An estimator reset moved the estimate by `d`: the current target's
+    /// local point moves with it on the axes asked for (a "here" point),
+    /// its global point does not.
+    pub(crate) fn follow_reset(&mut self, d: Vec3, xy: bool, z: bool) {
+        self.triplet.current.follow_reset(d, xy, z);
     }
 }
