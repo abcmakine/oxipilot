@@ -258,7 +258,7 @@ NV1 first; NV2 needs NV1; NV3 and NV4 need NV2 and can run side by side
 (different files). NV5 waits for the owner's answer. NV6 and NV7 wait for
 FW8 and the plane navigation ADR.
 
-**NV2 as built** (row DL-new): the types of section 3 and `NavProfile`
+**NV2 as built** (row DL421): the types of section 3 and `NavProfile`
 are in `core_types::nav`; the multirotor's profile is `NAV_PROFILE` in
 `multirotor/navigation.rs`. "Reads `current`" is built as PX4's flight
 task does it: the multirotor's position controller keeps its own target
