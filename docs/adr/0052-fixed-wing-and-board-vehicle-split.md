@@ -380,6 +380,26 @@ run beside FW4 (other area). FW5 needs FW2 and FW4. FW6 needs FW3 and
 FW5. FW7 and FW8 need FW5. Navigation (Position, Return, Mission, Land,
 geofence) is its own ADR after FW8.
 
+**FW8 as built (2026-12-04, decision-log rows DL426 and
+DL427).** AltHold (`plane/althold.rs`) is section 4 item 4 and
+section 5 as written: pitch on the barometric height through a climb rate
+(`FW_T_ALT_TC`, `FW_T_CLMB_MAX`, `FW_T_SINK_MAX`; the pitch stick moves
+the target), an integrator for the level-flight pitch, the throttle
+stick around `FW_THR_TRIM` plus the climb's energy (`FW_T_THR_CLMB`);
+below the trim the stick's throttle shrinks the climb allowed and caps
+the pitch down to `FW_FS_PITCH` at `FW_THR_MIN`. Launch detection
+(`plane/launch.rs`, `FW_LAUN_*`, off by default) holds the motor of
+every armed mode until the throw, read at arming. On the FW4 plant (five
+new scenarios) the wing holds its height within 0.2 m and climbs 5.9 m
+for 6 m asked; at idle it glides at -4 degrees above 17 m/s. In JSBSim,
+first run (seed 1): motor 0.00 in the hand and 0.60 after the throw,
+AltHold held +0.1 .. +0.2 m and climbed 5.8 .. 5.9 m, replay identical;
+the profile's fence only warns (a plane without navigation has no
+Return to fly). Open: 12 parameters more put a plane build with the
+neural-network door at 205 parameters, past the F4 store's 194; the
+plane board needs a larger store or no `nn`. AltHold entered in the hand
+holds the hand's height: the throw is flown in Stabilize.
+
 ## 11. Consequences
 
 - A board says which classes it is for; a build carries only those.

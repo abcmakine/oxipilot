@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW8: launch detection on (FW_LAUN_DETCN_ON 1) and no throw.
+# The trainer is armed in the hand, in Stabilize, and the throttle stick
+# is pushed to 80 %: held still, the accelerometer reads gravity only and
+# the motor never starts, so a plane armed on the bench or in the hand
+# cannot pull itself out of it.
+
+[scenario]
+name = "plane_launch_detection_no_throw_trainer"
+description = "Trainer, launch detection: held and never thrown, the motor stays stopped whatever the throttle"
+vehicle = "plane"
+duration_s = 20.0
+seed = 804
+initial_alt_m = 1.8
+params = { FW_LAUN_DETCN_ON = 1 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1800, 1500]
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.4
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0
+
+[[assert]]
+check = "max_alt_m"
+min = 1.79
+max = 1.81
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

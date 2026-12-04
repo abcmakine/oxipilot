@@ -488,3 +488,5 @@ marked "not used" was not used on `main` when the log was split
 | DL423 | 2026-12-04 | Worker session | NP1 capacities: F405 256 mission / 64 fence / 16 rally, H7 1000 / 128 / 32; the medium may lower them (Cube FRAM: 458 mission items) |
 | DL424 | 2026-12-04 | Worker session | NP1: plans kept in the Cube's FRAM after the parameter slots, two slots per plan, header last; none on the F405 yet; SITL `--plans FILE` |
 | DL425 | 2026-12-04 | Worker session | NP1: one mission protocol for board and SITL in `oxi_report::plans`, types 0, 1, 2; `AUTOPILOT_VERSION` announces the mission, fence and rally bits |
+| DL426 | 2026-12-04 | Worker session | ADR-0052 FW8: the plane's AltHold, an energy controller without airspeed (pitch on the height, throttle around `FW_THR_TRIM` plus the climb's energy, climb and pitch capped at low throttle), and launch detection off by default |
+| DL427 | 2026-12-04 | Worker session | ADR-0052 FW8: the JSBSim plane profile adds launch detection and an AltHold hold and climb; the gate's wing run is 72 s |
