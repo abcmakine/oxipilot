@@ -480,3 +480,5 @@ marked "not used" was not used on `main` when the log was split
 | DL415 | 2026-12-04 | Coordinator | dl-assign refuses a malformed placeholder (a label with a hyphen) in every mode, so the docs gate catches it |
 | DL-new-navplan | 2026-12-04 | Owner, coordinator | Navigation to cover PX4's capabilities: plan ADR-0057 (proposed), stages NP1..NP13 on the ADR-0056 navigator, five open questions |
 | DL-new-navok | 2026-12-04 | Owner | ADR-0057 accepted with its five recommendations; implementation starts with NP1 |
+| DL416 | 2026-12-04 | Worker | The `size` gate checks the stack room of every board against one minimum (`STACK_MIN_B`, 32 KiB) and prints it |
+| DL417 | 2026-12-04 | Owner | HIL is PX4's HITL: ADR-0055 accepted with `SYS_HITL` (0/1, 2 reserved for SIH) in one image, outputs off, vehicle as it flies, battery simulated on the board; replaces DL399's build feature and DL400's profiles; HL1 messages done |
