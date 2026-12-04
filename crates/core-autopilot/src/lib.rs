@@ -493,7 +493,9 @@ pub struct Autopilot {
     /// PositionHold's stick shaping (PX4's acceleration-based Position
     /// mode, DL122): moving while the stick is out or the vehicle brakes.
     stick_acc: StickAccelerationXy,
-    /// PositionHold horizontal position target, local NED `[north, east]`, m.
+    /// The position controller's horizontal target, local NED `[north,
+    /// east]`, m: the pilot's hold point, or the navigator's `current`
+    /// taken in its modes (`multirotor/navigation.rs`).
     pos_sp_ne: [f32; 2],
     /// Whether position control hit the tilt limit in the previous step (windup).
     tilt_sat: bool,
@@ -643,7 +645,8 @@ pub struct Autopilot {
     tilt_since: Option<Timestamp>,
     /// The crash guards (runaway take-off, `CRASH_GND`).
     crash: multirotor::guards::crash::CrashGuards,
-    /// AltHold altitude target, m.
+    /// The height target, m: the pilot's hold height, or the navigator's
+    /// `current` taken in its modes.
     alt_sp: f32,
     /// The navigator (ADR-0056): home, the mission's progress, Return.
     nav: navigator::Navigator,
@@ -775,7 +778,7 @@ impl Autopilot {
             stick_acc: StickAccelerationXy::new(),
             pos_sp_ne: [0.0; 2],
             tilt_sat: false,
-            nav: navigator::Navigator::new(),
+            nav: navigator::Navigator::new(multirotor::navigation::NAV_PROFILE),
             compliance: Compliance::new(config.compliance),
             params: config.params,
             mission: Mission::new(),

@@ -258,6 +258,17 @@ NV1 first; NV2 needs NV1; NV3 and NV4 need NV2 and can run side by side
 (different files). NV5 waits for the owner's answer. NV6 and NV7 wait for
 FW8 and the plane navigation ADR.
 
+**NV2 as built** (row DL-new): the types of section 3 and `NavProfile`
+are in `core_types::nav`; the multirotor's profile is `NAV_PROFILE` in
+`multirotor/navigation.rs`. "Reads `current`" is built as PX4's flight
+task does it: the multirotor's position controller keeps its own target
+and takes `current` into it whenever the navigator sets a new point, so
+a stick nudge, the brake to a stop point and a suspected touchdown keep
+moving the class's target as before; Return's wait and descent change
+the kind at the same point and do not move it. A Land item keeps the
+height of the target before it. All 95 scenario logs are byte-equal
+before and after. Sizes: GEPRC F405 flash 390700 B, RAM 81044 B; Cube Orange flash 435484 B, RAM 117100 B, every board within its regions. `hotpath` accepted with "navigator triplet, logs bit-identical": the step reaches about 1.9 % more instructions on every board (GEPRC 47763 to 48692, Cube 48046 to 48974), from the set points built at the mode and item changes (`Setpoint::at_local`, `item_setpoint`), not from the per-step path.
+
 ## 7a. Testing in simulation (the owner's condition)
 
 No stage merges on the host tests alone. Each stage that changes what the

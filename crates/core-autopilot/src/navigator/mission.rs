@@ -39,46 +39,91 @@ impl Navigator {
         self.mis_done = false;
     }
 
-    /// Sets the targets of the current item; what else it needs is
-    /// returned.
-    pub(crate) fn item_targets(
-        &self,
-        mission: &Mission,
-        st: &core_types::State,
-        pos_sp_ne: &mut [f32; 2],
-        alt_sp: &mut f32,
-    ) -> ItemStart {
-        match mission.get(self.mis_index) {
-            Some(MissionItem::Takeoff { alt_m }) => {
-                self.takeoff_target(st, alt_m, pos_sp_ne, alt_sp);
-                ItemStart::Targets
-            }
-            Some(MissionItem::Waypoint {
+    /// Sets the triplet of the current item (its target as `current`, the
+    /// item after it as `next`); what else it needs is returned. An item
+    /// out of range gives an invalid set point (the class keeps its own);
+    /// a waypoint without a local target (no origin) an invalid one and
+    /// [`ItemStart::NoTarget`]; a Return item leaves the triplet to
+    /// Return's start.
+    pub(crate) fn item_targets(&mut self, mission: &Mission, st: &core_types::State) -> ItemStart {
+        let Some(item) = mission.get(self.mis_index) else {
+            self.set_current(Setpoint::INVALID);
+            return ItemStart::Targets;
+        };
+        if item == MissionItem::ReturnToLaunch {
+            return ItemStart::Return;
+        }
+        // The item starts here, at the height of the target before it
+        // (what a Land item keeps: the step the item before ends on still
+        // holds that height).
+        let from = Vec3::new(
+            st.pos_ned_m.x,
+            st.pos_ned_m.y,
+            self.triplet.current.pos_ned_m.z,
+        );
+        let sp = self.item_setpoint(item, st, from);
+        self.set_current(sp);
+        self.triplet.next = self
+            .mis_index
+            .checked_add(1)
+            .and_then(|i| mission.get(i))
+            .map_or(Setpoint::INVALID, |n| {
+                self.item_setpoint(n, st, sp.pos_ned_m)
+            });
+        if sp.valid {
+            ItemStart::Targets
+        } else {
+            ItemStart::NoTarget
+        }
+    }
+
+    /// The set point of `item` started at `from` (local NED: where the
+    /// vehicle is when it starts, at the height of the target before; a
+    /// Land keeps that height, which the class does not descend to). A
+    /// waypoint keeps its own global point
+    /// and acceptance radius (the profile's when it gives none); without
+    /// an origin it has no target. A Return item's points are made when
+    /// Return starts: none here.
+    fn item_setpoint(&self, item: MissionItem, st: &core_types::State, from: Vec3) -> Setpoint {
+        match item {
+            MissionItem::Takeoff { alt_m } => self.takeoff_point(st, from, alt_m),
+            MissionItem::Waypoint {
                 lat_1e7,
                 lon_1e7,
                 alt_m,
+                accept_radius_m,
                 ..
-            }) => match core_mission::local_target(st, self.home_alt_m, lat_1e7, lon_1e7, alt_m) {
+            } => match core_mission::local_target(st, self.home_alt_m, lat_1e7, lon_1e7, alt_m) {
                 Some(p) => {
-                    *pos_sp_ne = [p.x, p.y];
-                    *alt_sp = -p.z;
-                    ItemStart::Targets
+                    let mut sp = self.point(SetpointKind::Position, p, st);
+                    sp.lat_1e7 = lat_1e7;
+                    sp.lon_1e7 = lon_1e7;
+                    sp.accept_radius_m = self.accept_radius(accept_radius_m);
+                    sp
                 }
-                None => ItemStart::NoTarget,
+                None => Setpoint::INVALID,
             },
-            Some(MissionItem::Land) => {
-                *pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-                ItemStart::Targets
-            }
-            Some(MissionItem::ReturnToLaunch) => ItemStart::Return,
-            None => ItemStart::Targets,
+            MissionItem::Land => self.point(SetpointKind::Land, from, st),
+            MissionItem::ReturnToLaunch => Setpoint::INVALID,
+        }
+    }
+
+    /// An item's acceptance radius: its own, or the profile's when it
+    /// gives none (not positive).
+    fn accept_radius(&self, r: f32) -> f32 {
+        if r > 0.0 {
+            r
+        } else {
+            self.profile.accept_radius_m
         }
     }
 
     /// Whether `item`, the current one, is done: a take-off at its height,
     /// a waypoint reached and held for its time. Land ends on the ground
     /// (disarm), Return ends the mission in its own mode; nothing to
-    /// advance, nor past the end.
+    /// advance, nor past the end. Measured against the point the class
+    /// holds (`pos_sp_ne`, `alt_sp`): `current` unless the class moved
+    /// its target off it since (today's measure; ADR-0056 NV5 revisits).
     pub(crate) fn item_done(
         &mut self,
         t: Timestamp,
@@ -96,9 +141,8 @@ impl Navigator {
             }) => {
                 let dn = st.pos_ned_m.x - pos_sp_ne[0];
                 let de = st.pos_ned_m.y - pos_sp_ne[1];
-                let there = libm::sqrtf(dn * dn + de * de)
-                    < core_mission::accept_radius(accept_radius_m)
-                    && (st.altitude_m() - alt_sp).abs() < 1.0;
+                let there = libm::sqrtf(dn * dn + de * de) < self.accept_radius(accept_radius_m)
+                    && (st.altitude_m() - alt_sp).abs() < self.profile.alt_accept_m;
                 if there && self.mis_reached.is_none() {
                     self.mis_reached = Some(t);
                 }
@@ -116,13 +160,16 @@ impl Navigator {
     }
 
     /// The item after the current one, or none: the mission is finished
-    /// and the vehicle holds where it is.
+    /// and the vehicle holds the last target (`current` becomes a Loiter
+    /// at the same point, nothing after it).
     pub(crate) const fn next_item(&mut self, len: usize) -> Option<usize> {
         let next = self.mis_index + 1;
         if next < len {
             Some(next)
         } else {
             self.mis_done = true;
+            self.triplet.current.kind = SetpointKind::Loiter;
+            self.triplet.next = Setpoint::INVALID;
             None
         }
     }
