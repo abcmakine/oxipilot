@@ -483,3 +483,4 @@ marked "not used" was not used on `main` when the log was split
 | DL418 | 2026-12-04 | Owner, coordinator | Navigation to cover PX4's capabilities: plan ADR-0057 (proposed), stages NP1..NP13 on the ADR-0056 navigator, five open questions |
 | DL419 | 2026-12-04 | Owner | ADR-0057 accepted with its five recommendations; implementation starts with NP1 |
 | DL420 | 2026-12-04 | Worker session | ADR-0052 FW7: the JSBSim flying wing `oxiwing` (FW4 numbers, servo lag, hand launch in the adapter) and the plane profile in the `jsbsim` gate, checked by sim-runner on the true attitude |
+| DL421 | 2026-12-04 | Worker session | ADR-0056 NV2: set-point triplet and `NavProfile` in `core_types::nav`; the multirotor takes `current` as its target when the navigator sets a new point; 95 scenario logs byte-equal |

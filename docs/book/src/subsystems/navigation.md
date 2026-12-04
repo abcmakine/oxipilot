@@ -6,23 +6,84 @@ decides **where the vehicle should be** in the automatic modes; the
 vehicle class (today the multirotor) decides how to get there. It is one
 for every vehicle class, as PX4's navigator is.
 
-Stage reached: **NV1, a move**. Today's navigation code was moved behind
-the navigator without a behaviour change (every scenario log byte-equal
-before and after). The class still reads its own position set point,
-`pos_sp_ne` and `alt_sp`, which the navigator now writes; the set-point
-triplet (previous, current, next) of ADR-0056 section 3 replaces them in
-NV2.
+Stage reached: **NV2, the triplet**. NV1 moved today's navigation code
+behind the navigator; NV2 gave it its output, the set-point triplet
+(previous, current, next) of ADR-0056 section 3, and the class's
+navigation profile. Both stages changed no behaviour: every scenario log
+is byte-equal before and after each.
+
+## The triplet
+
+`core_types::nav` (`crates/core-types/src/nav.rs`): `SetpointTriplet`
+holds `previous` (the leg's start: the target before), `current` (the
+target now) and `next` (the target after, when known). Each `Setpoint`
+has a kind (`Position`, `Loiter`, `Takeoff`, `Land`, `Idle`), a validity
+(`valid` false: no target), the point in both frames (local NED
+`pos_ned_m`, and global `lat_1e7`, `lon_1e7`, `alt_amsl_mm`, converted
+once when the point is set with the estimator's origin; zeros without
+one), and its acceptance and loiter radii from the item or the profile.
+
+| Where the navigator sets it | `current` | `next` |
+|---|---|---|
+| a take-off item | `Takeoff`, here at the item's height above home | the item after |
+| a waypoint | `Position` at the item's point, its global point the item's own; invalid without an origin (`ItemStart::NoTarget`, the failsafe) | the item after |
+| Land | `Land` where the vehicle is, at its height | none |
+| a Land item | `Land` where the vehicle is, at the height of the target before it (the class descends; it does not fly to that height) | the item after, if any |
+| an item out of range | invalid (the class keeps its own target) | none |
+| the end of the mission | the last point becomes a `Loiter` | none |
+| Return's start | `Position`: climb in place to the return height | home at that height |
+| Return's cruise | `Position`: home at the return height | `Loiter` over home |
+| over home | `Loiter` over home | `Land` at home |
+| Return's descent | `Land` at home | none |
+| the failsafe's hold | `Loiter` where the vehicle is | none |
+
+An estimator reset moves a "here" point's local position with the
+estimate (the same rule as the class's own target: Land's and the
+failsafe's point and height, Return's climb point) and never its global
+point. A waypoint and home are places and do not move.
+
+**How the multirotor reads it** (`multirotor/navigation.rs`). Its
+position controller tracks its own target, `pos_sp_ne` and `alt_sp`;
+PositionHold and the pilot modes write it directly. In Mission, Return,
+Land and the failsafe's hold and landing it takes `current` into that
+target when the navigator sets a new point (`follow_current`; at the end
+of Return's climb only the horizontal point, `follow_current_xy`), as
+PX4's flight task takes the triplet when it changes. Its own adjustments
+in between (a stick nudge, the brake to a stop point, a suspected
+touchdown) stand until the next point; a change of kind at the same
+point (Return's wait and descent over home) does not move it. An invalid
+`current` leaves the target as it is. `previous` and `next` are not read
+until NV5 (line following and early turns). The mission's arrival
+(`item_done`) is still measured against the target the class holds,
+which is `current` unless the class moved it.
+
+## The class's profile
+
+`NavProfile` (`core_types::nav`) is what differs between classes; the
+navigator reads it and never branches on the class. The multirotor's is
+`NAV_PROFILE` in `multirotor/navigation.rs`:
+
+| Field | Multirotor | Effect |
+|---|---|---|
+| `can_hold_point` | yes | it can stop and hover in place |
+| `lands_in_place` | yes | it lands vertically where it is |
+| `accept_radius_m` | 1 m (`core-mission`'s `DEFAULT_ACCEPT_RADIUS_M`) | a waypoint without its own radius is reached within it |
+| `alt_accept_m` | 1 m | a waypoint's height is reached within it |
+| `loiter_radius_min_m` | 0 | a Loiter holds the point |
+| `return_end` | `Land` | Return descends over home and lands |
+| `return_arrive_radius_m`, `return_arrive_speed_mps` | 1 m, 0.5 m/s (`RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS`) | Return has arrived over home |
 
 ## What it owns
 
 | Topic | File | What |
 |---|---|---|
-| The state | `mod.rs` | `Navigator`, a field of `Autopilot` (`nav`): home, the mission's progress (item index, when a waypoint was reached, finished), Return's phase, its start, its altitude and its progress check; the fence ceiling cap on a target height |
+| The state | `mod.rs` | `Navigator`, a field of `Autopilot` (`nav`): the class's profile, the triplet, home, the mission's progress (item index, when a waypoint was reached, finished), Return's phase, its start, its altitude and its progress check; the fence ceiling cap on the target height; a reset's shift of the target |
 | Home | `home.rs` | recorded at arming when the position is valid, else at the first valid position (on the ground with its altitude; in the air horizontally only, the vertical reference stays the arming point). While disarmed its altitude follows the estimate (`Autopilot::step`) |
 | Mission execution | `mission.rs` | the current item, its targets, when it is done (take-off at its height; waypoint inside its radius and within 1 m of its height, then held `hold_s`), the next item, the end |
 | Take-off item | `takeoff.rs` | climb in place to its height above home; done 0.5 m under it |
 | Return | `rtl.rs` | the phases Climb (in place to `RTL_RETURN_ALT` above home, or higher if it already is, never above the fence ceiling), Return (to home), Loiter (`RTL_LOITER_T` over home), Descend; the progress check's measurement and count (D7c) |
 | Land | `land.rs` | Land's point: where the vehicle is |
+| Tests | `tests.rs` | the triplet: an item out of range, no origin, a reset, a waypoint and the item after it, the leg's start, Return's points, the end of the mission |
 | Hold | `loiter.rs` | the failsafe's point: where the vehicle is, held and then descended at |
 
 What it does **not** own:
@@ -53,13 +114,16 @@ What it does **not** own:
    (`return_stalled`).
 2. A command or a failsafe that enters Mission, Return, Land or the
    failsafe calls the navigator for the targets: `start_item` and
-   `item_targets`, `begin_return`, `land_here`, `hold_here`.
+   `item_targets`, `begin_return`, `land_here`, `hold_here`; each sets
+   the triplet and the class takes `current` (`follow_current`).
 3. The class's step in Mission calls `advance_mission`: the navigator
    says whether the current item is done (`item_done`) and which comes
    next (`next_item`); in Return `advance_return` moves through the
-   phases and sets home as the target at the end of the climb.
+   phases, sets home as `current` at the end of the climb (the class
+   takes its horizontal point) and then a Loiter and a Land over home.
 4. An estimator reset moves "here" targets with the estimate
-   (`follow_estimator_reset`, in `failsafe.rs`); home and waypoints stay.
+   (`follow_estimator_reset`, in `failsafe.rs`: the class's target and
+   the navigator's `current`, `follow_reset`); home and waypoints stay.
 
 ## Parameters and numbers
 
@@ -67,10 +131,10 @@ What it does **not** own:
 |---|---|---|
 | `RTL_RETURN_ALT` | `core-mission` `params.rs` | Return's height above home, m (it does not descend to it if higher) |
 | `RTL_LOITER_T` | `core-mission` `params.rs` | the wait over home before the descent, s |
-| `RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS` | `lib.rs` constants | Return has arrived within 1 m of home under 0.5 m/s |
+| `RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS` | `lib.rs` constants, read through the profile | Return has arrived within 1 m of home under 0.5 m/s |
 | `RTL_CHECK_PERIOD`, `RTL_CLIMB_MIN_M`, `RTL_CLIMB_STALL_S`, `RTL_PROGRESS_MIN_M`, `RTL_PROGRESS_STALL_S` | `lib.rs` constants | the progress check: once a second; 0.2 m of climb or 0.6 m of approach counts as progress; 10 bad climb seconds or 20 bad cruise seconds (net of good ones) end Return |
 | `TAKEOFF_DONE_BELOW_M` | `navigator/takeoff.rs` | a take-off item is done 0.5 m under its height |
-| a waypoint's `accept_radius_m` | the item (0: `core-mission`'s default) | its arrival radius; its height within 1 m |
+| a waypoint's `accept_radius_m` | the item (0: the profile's) | its arrival radius; its height within the profile's `alt_accept_m` |
 
 ADR-0056 section 7b makes the constants parameters, one `group!` per
 navigator module, in the stage that first needs to change one.
@@ -79,7 +143,7 @@ navigator module, in the stage that first needs to change one.
 
 - **A new mission item type**: a variant of `MissionItem`
   (`core-types`), its check in `core-mission`, its targets in
-  `Navigator::item_targets` and its end in `Navigator::item_done`
+  `Navigator::item_setpoint` (its kind, point and radii) and its end in `Navigator::item_done`
   (`navigator/mission.rs`); if it needs the `Autopilot` to act (a mode
   change, an event), a new `ItemStart` value handled in
   `Autopilot::begin_item`. A scenario under `scenarios/mission/` flies
@@ -88,8 +152,11 @@ navigator module, in the stage that first needs to change one.
   7b; today's direct return is the first), its phases in
   `navigator/rtl.rs`; the progress check measures per phase in
   `return_progress`.
-- **A new class profile**: NV2 adds `NavProfile`; until then the
-  navigator has no class-specific number.
+- **A new class profile**: a `NavProfile` const in the class's folder
+  (as `multirotor/navigation.rs`), given to `Navigator::new` for that
+  class; a number the navigator needs that differs between classes is a
+  new profile field, never a branch on the class. The class decides how
+  it reads the triplet (ADR-0056 section 5).
 - **A slower rate**: the navigator runs in the step today; moving it to a
   slower rate is a change of where `advance_mission`, `advance_return`
   and `supervise_return` are called, with the scenario logs as the check.
