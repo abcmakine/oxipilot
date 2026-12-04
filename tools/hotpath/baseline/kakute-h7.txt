@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	45627 insns	146190 bytes	185 functions
+# total	45627 insns	146186 bytes	185 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -21,7 +21,7 @@ fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::G
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	18	56	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate_inv
