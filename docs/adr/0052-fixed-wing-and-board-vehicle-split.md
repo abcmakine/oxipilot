@@ -310,7 +310,7 @@ wings are built.
    quad. The independent engine checks what our own plant might share
    with our controller.
 
-**FW7 as built (2026-12-04, decision-log row DL-new).** The aircraft file
+**FW7 as built (2026-12-04, decision-log row DL420).** The aircraft file
 `sim/jsbsim/aircraft/oxiwing/oxiwing.xml` is the FW4 flying wing's
 numbers (0.8 kg, 0.9 m span, 0.2 m2, stall at 12 degrees) in JSBSim's
 coefficient form, with a 25 ms servo lag on each elevon; the propeller

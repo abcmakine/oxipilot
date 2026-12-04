@@ -94,7 +94,7 @@ one. Two vehicles, each an aircraft file of our own in
   pitch -3 .. 10°), the bank 16 - 20 s within 35 .. 50° (`FW_R_LIM`
   45°), level again 22 - 24 s, the pitch 25.5 - 28 s within 4.5 .. 10.5°,
   the failsafe circle from 42 s within 11 .. 19° (`FW_FS_BANK` 15°) in
-  a failsafe mode, never below 0.3 m after the throw (DL-new).
+  a failsafe mode, never below 0.3 m after the throw (DL420).
 
 The `jsbsim` gate runs both and replays each log with tolerance 0
 (`target/jsbsim.oxl`, `target/jsbsim_wing.oxl`). JSBSim's wing and the FW4
