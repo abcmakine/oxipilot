@@ -488,3 +488,7 @@ marked "not used" was not used on `main` when the log was split
 | DL423 | 2026-12-04 | Worker session | NP1 capacities: F405 256 mission / 64 fence / 16 rally, H7 1000 / 128 / 32; the medium may lower them (Cube FRAM: 458 mission items) |
 | DL424 | 2026-12-04 | Worker session | NP1: plans kept in the Cube's FRAM after the parameter slots, two slots per plan, header last; none on the F405 yet; SITL `--plans FILE` |
 | DL425 | 2026-12-04 | Worker session | NP1: one mission protocol for board and SITL in `oxi_report::plans`, types 0, 1, 2; `AUTOPILOT_VERSION` announces the mission, fence and rally bits |
+| DL-new-np6zones | 2026-12-05 | Worker session | NP6: fence plan polygons and circles, inclusion and exclusion, measured in `core_compliance::zones` as a third zone slot; PX4's rule; cylinder kept |
+| DL-new-np6handover | 2026-12-05 | Worker session | NP6: the fence plan reaches the core as `Inputs::fence` into lent storage; firmware `try_lock` on a version flag; whole polygons checked at upload; STEP tag bit 1 |
+| DL-new-np6predict | 2026-12-05 | Worker session | NP6: `GF_PREDICT` 1 judges the plan where the vehicle would stop; a plan breach ends a margin back inside; cylinder not predicted |
+| DL-new-np6prearm | 2026-12-05 | Worker session | NP6: arming outside the fence refused as `OutsideFence` (29), before `ComplianceDenied` |

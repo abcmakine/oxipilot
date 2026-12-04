@@ -86,6 +86,7 @@ pub mod battery;
 mod commands;
 mod control;
 mod failsafe;
+mod fence;
 mod mag_cal;
 mod mission;
 mod multirotor;
@@ -101,6 +102,8 @@ mod rover;
 mod sub;
 #[cfg(feature = "vtol")]
 mod vtol;
+/// The fence plan's storage, as its owner lends it (ADR-0057 NP6).
+pub use core_compliance::{FencePlan, FencePoint};
 use multirotor::{blind, ground, liftoff};
 pub use multirotor::{hop, hover};
 mod rc;
@@ -655,6 +658,8 @@ pub struct Autopilot {
     params: Params,
     /// Stored mission (its execution is the navigator's).
     mission: Mission<'static>,
+    /// Stored fence plan (its zones are measured each step, ADR-0057 NP6).
+    fence_plan: core_compliance::FencePlan<'static>,
     /// This step's compliance decision and transitions.
     fence_step: StepResult,
     /// Where the vehicle is relative to home (compliance input).
@@ -782,6 +787,7 @@ impl Autopilot {
             compliance: Compliance::new(config.compliance),
             params: config.params,
             mission: Mission::new(),
+            fence_plan: core_compliance::FencePlan::new(),
             fence_step: StepResult::default(),
             fence_input: FenceInput::default(),
             fence_forced: false,
@@ -1090,7 +1096,11 @@ impl Autopilot {
         }
 
         // 3b. Compliance, before commands: arming sees the current decision.
+        if let Some(items) = input.fence {
+            self.upload_fence(items);
+        }
         self.fence_input = self.fence_input_from(&out.state);
+        self.fence_input.plan = self.fence_plan_distance(&out.state);
         self.fence_step = self
             .compliance
             .evaluate(t, &self.fence_input, input.remote_id);

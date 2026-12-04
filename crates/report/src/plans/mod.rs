@@ -17,8 +17,11 @@
 //! The mission in force has one copy, the core's (`Inputs::mission`, so
 //! the log has it): a completed mission upload is handed to it and is in
 //! force once it answers `MissionAccepted`, and a mission download reads
-//! the core's items ([`Action::ItemFromCore`]). Fence and rally are not
-//! used yet (NP5, NP6): they are in force once complete.
+//! the core's items ([`Action::ItemFromCore`]). Fence and rally are in
+//! force once complete (a fence whose polygons are not whole is refused,
+//! NP6); the owner hands the core the fence whenever
+//! [`Shelf::fence_version`] moves (`Inputs::fence`). The rally points are
+//! not used yet (NP5).
 
 pub mod convert;
 pub mod staging;
@@ -94,6 +97,9 @@ pub struct Shelf<'a> {
     layout: Option<Layout>,
     kept: Kept,
     keeping: Keeping,
+    /// Counts every change of the fence in force (its owner hands the
+    /// fence to the core when it moved, ADR-0057 NP6).
+    fence_version: u32,
 }
 
 impl<'a> Shelf<'a> {
@@ -109,6 +115,7 @@ impl<'a> Shelf<'a> {
             layout: None,
             kept: Kept::default(),
             keeping: Keeping::NoMedium,
+            fence_version: 0,
         }
     }
 
@@ -133,11 +140,31 @@ impl<'a> Shelf<'a> {
         self.layout = Some(layout);
         self.keeping = Keeping::Kept;
         self.fence.len = record::load(m, &layout, &mut self.kept, self.fence.items);
+        self.fence_version = self.fence_version.wrapping_add(1);
         self.rally.len = record::load(m, &layout, &mut self.kept, self.rally.items);
         let n = self.ram_capacity(PlanKind::Mission);
         let room = self.staging.get_mut(..n).unwrap_or(&mut []);
         let len = record::load(m, &layout, &mut self.kept, room);
         self.staging.get(..len).unwrap_or(&[])
+    }
+
+    /// Counts the changes of the fence in force: a value other than the
+    /// last one seen means the core has not been handed the fence yet
+    /// (ADR-0057 NP6).
+    #[must_use]
+    pub const fn fence_version(&self) -> u32 {
+        self.fence_version
+    }
+
+    /// The first of the first `count` uploaded fence items that breaks a
+    /// polygon ([`core_types::fence_plan_break`]), `None` when the
+    /// polygons are whole (ADR-0057 NP6).
+    #[must_use]
+    pub fn staged_fence_break(&self, count: u16) -> Option<usize> {
+        let staged = self.staging.get(..usize::from(count)).unwrap_or(&[]);
+        core_types::fence_plan_break(staged.len(), |i| {
+            staged.get(i).map(|m| staging::to_fence(*m))
+        })
     }
 
     /// How the plans are kept.
@@ -244,6 +271,7 @@ impl<'a> Shelf<'a> {
                     n = n.saturating_add(1);
                 }
                 self.fence.len = n;
+                self.fence_version = self.fence_version.wrapping_add(1);
             }
             PlanKind::Rally => {
                 let mut n: usize = 0;

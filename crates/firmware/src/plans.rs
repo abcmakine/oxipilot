@@ -22,6 +22,15 @@
 //! ([`ASK`], [`GOT`], [`serve`]), so RAM holds the core's mission, one
 //! upload room shared by the three plans, and the fence and rally points.
 //!
+//! **The fence to the core** (ADR-0057 NP6). The core keeps its own copy
+//! of the fence in force, with the items' local positions. Whenever the
+//! shelf's fence changes (an upload, a clear, the load at boot) the link
+//! sets [`FENCE_NEW`]; the control step then takes the shelf's lock
+//! without waiting ([`fence_offered`]) and passes the fence as
+//! `Inputs::fence`. The link holds the lock while it changes the fence,
+//! and the step, which the link never interrupts, holds it while it
+//! reads: a step that finds it taken tries again at the next one.
+//!
 //! **The medium.** Where the board's parameter store can be written while
 //! the loop runs (the H7's FRAM: `param_flash::plans_*`, the area after
 //! the parameter slots), every plan put in force is saved there and
@@ -31,11 +40,11 @@
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
-use core_autopilot::Autopilot;
+use core_autopilot::{Autopilot, FencePoint};
 use core_types::{Event, FenceItem, FenceShape, MissionError, MissionItem, Outputs, RallyPoint};
 use embassy_sync::blocking_mutex::Mutex as IsrMutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::mutex::Mutex;
+use embassy_sync::mutex::{Mutex, MutexGuard};
 use oxi_mavlink::Endpoint;
 use oxi_mavlink::{Frame, MAX_FRAME_LEN, Message, encode};
 use oxi_report::plans::transfer::core_item;
@@ -64,10 +73,11 @@ const NO_FENCE: FenceItem = FenceItem {
 };
 
 /// The plans' storage: the core's mission (the one copy of the mission in
-/// force), the upload room the three plans share, the fence and the rally
-/// points in force.
+/// force) and fence plan, the upload room the three plans share, the
+/// fence and the rally points in force.
 struct Storage {
     core: [MissionItem; M],
+    core_fence: [FencePoint; F],
     staging: [MissionItem; S],
     fence: [FenceItem; F],
     rally: [RallyPoint; R],
@@ -76,6 +86,7 @@ struct Storage {
 /// Taken once, at boot ([`boot`]).
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage {
     core: [NO_ITEM; M],
+    core_fence: [FencePoint::EMPTY; F],
     staging: [NO_ITEM; S],
     fence: [NO_FENCE; F],
     rally: [RallyPoint::EMPTY; R],
@@ -92,6 +103,10 @@ struct Plans {
 }
 
 static PLANS: Mutex<CriticalSectionRawMutex, Option<Plans>> = Mutex::new(None);
+
+/// The shelf's fence changed since the core was last handed it (set by
+/// the link and at boot, Release; cleared by the control step).
+static FENCE_NEW: AtomicBool = AtomicBool::new(false);
 
 /// A mission offered to the control step: [`OFFER_PTR`] and
 /// [`OFFER_LEN`] are valid while this is set (Release by the link or
@@ -148,6 +163,7 @@ fn offer(items: &[MissionItem]) {
 pub fn boot(ap: &mut Autopilot) {
     let s = STORAGE.take();
     ap.lend_mission_storage(&mut s.core);
+    ap.lend_fence_storage(&mut s.core_fence);
     let mut shelf = Shelf::new(Room {
         mission_capacity: M,
         staging: &mut s.staging,
@@ -160,6 +176,9 @@ pub fn boot(ap: &mut Autopilot) {
         if !loaded.is_empty() {
             offer(loaded);
             transfer.loaded(u16::try_from(loaded.len()).unwrap_or(u16::MAX));
+        }
+        if !shelf.fence().is_empty() {
+            FENCE_NEW.store(true, Ordering::Release);
         }
     }
     if let Ok(mut g) = PLANS.try_lock() {
@@ -189,6 +208,30 @@ pub fn offered() -> Option<&'static [MissionItem]> {
     // to a later offer. The Release store in `offer` orders the items
     // before the flag this Acquire load read.
     Some(unsafe { core::slice::from_raw_parts(p, OFFER_LEN.load(Ordering::Relaxed)) })
+}
+
+/// The shelf, held by the control step while it hands the core the fence.
+pub struct FenceOffer(MutexGuard<'static, CriticalSectionRawMutex, Option<Plans>>);
+
+impl FenceOffer {
+    /// The fence in force.
+    #[must_use]
+    pub fn items(&self) -> &[FenceItem] {
+        self.0.as_ref().map_or(&[], |p| p.shelf.fence())
+    }
+}
+
+/// The control step: the shelf, when its fence changed since the core was
+/// last handed it and the link does not hold it now (else the next step
+/// tries again).
+#[must_use]
+pub fn fence_offered() -> Option<FenceOffer> {
+    if !FENCE_NEW.load(Ordering::Acquire) {
+        return None;
+    }
+    let g = PLANS.try_lock().ok()?;
+    FENCE_NEW.store(false, Ordering::Relaxed);
+    Some(FenceOffer(g))
 }
 
 fn answer_code(e: MissionError) -> u8 {
@@ -301,7 +344,12 @@ pub async fn handle(f: &Frame, radio: bool, class: &mut Transport, seq: &mut u8)
         };
         let mut store = store();
         let medium = store.as_mut().map(|m| m as &mut (dyn Medium + 'static));
-        match p.transfer.handle(f, now_ms(), &mut p.shelf, medium) {
+        let fence_before = p.shelf.fence_version();
+        let action = p.transfer.handle(f, now_ms(), &mut p.shelf, medium);
+        if p.shelf.fence_version() != fence_before {
+            FENCE_NEW.store(true, Ordering::Release);
+        }
+        match action {
             Action::None => None,
             Action::ItemFromCore { seq, peer } => {
                 ask = Some((seq, peer));

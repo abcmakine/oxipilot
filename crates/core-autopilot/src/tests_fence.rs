@@ -368,6 +368,7 @@ fn forced_landing(roll_us: u16, pitch_us: u16) -> (Autopilot, core_types::State)
         vertical_valid: true,
         offset_ne_m: [40.0, 0.0],
         height_m: 8.0,
+        plan: core_compliance::PlanDistance::NoZones,
     };
     let st = core_types::State {
         pos_ned_m: Vec3::new(40.0, 0.0, -8.0),
@@ -682,4 +683,64 @@ fn a_stalled_return_lands_where_it_is_and_a_forced_one_in_the_forced_landing() {
             assert_eq!(a.mode, FlightMode::Land, "climbing {climb}");
         }
     }
+}
+
+/// A fence item `n` m north of the test fix (`step_with`'s position).
+fn fence_item(shape: core_types::FenceShape, n_m: f32) -> core_types::FenceItem {
+    #[allow(clippy::cast_possible_truncation, reason = "test offsets")]
+    let dlat = (n_m / 111_320.0 * 1e7) as i32;
+    core_types::FenceItem {
+        shape,
+        lat_1e7: 399_334_000 + dlat,
+        lon_1e7: 328_597_000,
+    }
+}
+
+#[test]
+fn arming_inside_an_exclusion_zone_of_the_fence_plan_is_refused_with_its_reason() {
+    extern crate std;
+    let mut a = ap(false);
+    a.lend_fence_storage(std::boxed::Box::leak(std::boxed::Box::new(
+        [core_compliance::FencePoint::EMPTY; 8],
+    )));
+    let _ = run(&mut a, 0, 3000, true);
+    let exclusion = [fence_item(
+        core_types::FenceShape::CircleExclusion { radius_m: 15.0 },
+        0.0,
+    )];
+    let _ = a.step(
+        t(3_000_000),
+        &Inputs {
+            fence: Some(&exclusion),
+            ..Inputs::empty()
+        },
+    );
+    let o = run(&mut a, 3001, 200, true);
+    assert_eq!(
+        o.compliance.geofence,
+        core_types::GeofenceVerdict::Outside {
+            zone: core_compliance::ZONE_PLAN_FIRST
+        }
+    );
+    let o = step(&mut a, 3201, true, &[gcs(Command::Arm)]);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::OutsideFence
+        }));
+    assert_eq!(o.mode, FlightMode::Disarmed);
+    // A plan whose circle is 100 m away, as an exclusion: it arms.
+    let away = [fence_item(
+        core_types::FenceShape::CircleExclusion { radius_m: 15.0 },
+        100.0,
+    )];
+    let _ = a.step(
+        t(3_202_000),
+        &Inputs {
+            fence: Some(&away),
+            ..Inputs::empty()
+        },
+    );
+    let _ = run(&mut a, 3203, 200, true);
+    let o = step(&mut a, 3403, true, &[gcs(Command::Arm)]);
+    assert_eq!(o.mode, FlightMode::Stabilize);
 }

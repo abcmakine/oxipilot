@@ -25,9 +25,9 @@ use std::io::{self, Write};
 
 use core_autopilot::{Autopilot, Config};
 use core_types::{
-    BaroSample, Command, CommandSource, ComplianceConfig, GnssFix, GnssFixType, ImuSample, Inputs,
-    MagSample, MissionItem, Outputs, ParamId, ParamUpdate, ParamValue, RcInput, RemoteIdReport,
-    SensorId, Severity, StampedCommand, Timestamp, Vec3,
+    BaroSample, Command, CommandSource, ComplianceConfig, FenceItem, GnssFix, GnssFixType,
+    ImuSample, Inputs, MagSample, MissionItem, Outputs, ParamId, ParamUpdate, ParamValue, RcInput,
+    RemoteIdReport, SensorId, Severity, StampedCommand, Timestamp, Vec3,
 };
 use sim_physics::{BodyState, Environment, V3};
 
@@ -39,13 +39,16 @@ pub const SITL_FENCE_ITEMS: usize = 128;
 /// Rally points the SITL keeps (the H7's `[plans] rally`).
 pub const SITL_RALLY_POINTS: usize = 32;
 
-/// A core with its mission storage lent, as the firmware lends its static
+/// A core with its mission and fence storage lent, as the firmware lends its static
 /// (here allocated once per core and never freed: a process runs a few).
 #[must_use]
 pub fn new_core(cfg: Config) -> Autopilot {
     let mut ap = Autopilot::new(cfg);
     ap.lend_mission_storage(Box::leak(
         vec![MissionItem::Land; SITL_MISSION_ITEMS].into_boxed_slice(),
+    ));
+    ap.lend_fence_storage(Box::leak(
+        vec![core_autopilot::FencePoint::EMPTY; SITL_FENCE_ITEMS].into_boxed_slice(),
     ));
     ap
 }
@@ -269,6 +272,8 @@ pub struct Sim {
     pending: Vec<StampedCommand>,
     pending_params: Vec<ParamUpdate>,
     pending_mission: Option<Vec<MissionItem>>,
+    /// A fence plan for the next step (ADR-0057 NP6).
+    pending_fence: Option<Vec<FenceItem>>,
     watchdog: watchdog::VirtualWatchdog,
     /// Fault injection: the core is not stepped before this time (a hang).
     hung_until_us: Option<u64>,
@@ -333,7 +338,10 @@ impl LogSink {
     fn step(&mut self, t: Timestamp, inputs: &Inputs<'_>, o: &Outputs) {
         if self.block.push(t, inputs).is_err() {
             self.flush_block();
-            if self.block.push(t, inputs).is_err() {
+            if inputs.fence.is_some() {
+                // A block has no room for a fence plan: its own `STEP`.
+                self.write(|b| oxi_log::write_step(t, inputs, b));
+            } else if self.block.push(t, inputs).is_err() {
                 self.err = Some(io::Error::other("log: one step does not fit a block"));
             }
         }
@@ -454,6 +462,7 @@ impl Sim {
             pending: Vec::new(),
             pending_params: Vec::new(),
             pending_mission: None,
+            pending_fence: None,
             watchdog: watchdog::VirtualWatchdog::new(watchdog::WATCHDOG_TIMEOUT_US, 0),
             hung_until_us: None,
             last_outputs: Outputs::default(),
@@ -670,6 +679,13 @@ impl Sim {
         self.pending_mission = Some(items);
     }
 
+    /// Hands the core a fence plan at the next step (the plan in force
+    /// changed: an upload, a clear, the file loaded at start; ADR-0057
+    /// NP6).
+    pub fn upload_fence(&mut self, items: Vec<FenceItem>) {
+        self.pending_fence = Some(items);
+    }
+
     /// Queues a parameter change for the next step (ground station
     /// `PARAM_SET`).
     pub fn set_param(&mut self, id: ParamId, value: ParamValue) {
@@ -840,6 +856,7 @@ impl Sim {
         let commands = core::mem::take(&mut self.pending);
         let params = core::mem::take(&mut self.pending_params);
         let mission = self.pending_mission.take();
+        let fence = self.pending_fence.take();
         let inputs = Inputs {
             imu: imu_a.as_ref().map_or(&[], |a| a),
             baro: baro_a.as_ref().map_or(&[], |a| a),
@@ -851,6 +868,7 @@ impl Sim {
             params: &params,
             remote_id: self.remote_id,
             mission: mission.as_deref(),
+            fence: fence.as_deref(),
             gcs_heartbeat,
             nn_result: self.nn_result.take(),
             ..Inputs::empty()

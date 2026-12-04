@@ -71,7 +71,7 @@ pub use nn::{
     NnSnapshot,
 };
 pub use param::{ParamId, ParamUpdate, ParamValue};
-pub use plan::{FenceItem, FenceShape, PlanKind, RallyPoint};
+pub use plan::{FenceItem, FenceShape, PlanKind, RallyPoint, fence_plan_break};
 pub use rc::{LinkQuality, RcInput};
 pub use reset::ResetCause;
 pub use sensor::{

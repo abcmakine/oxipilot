@@ -82,6 +82,13 @@
 //! # then command = "mission_start" runs it from its first item
 //!
 //! [[events]]
+//! t_s = 0.5
+//! kind = "fence"                # the ground station uploads a fence plan
+//! zones = [                     # (ADR-0057 NP6; `scenario_fence.rs`)
+//!   { zone = "circle_exclusion", north_m = 20.0, east_m = 0.0, radius_m = 5.0 },
+//! ]
+//!
+//! [[events]]
 //! t_s = 6.0
 //! kind = "launch"               # a plane (vehicle = "plane" or
 //! speed_mps = 11.0              # "flying_wing") is held still at its
@@ -470,6 +477,9 @@ pub struct FaultEvent {
     /// The mission's items, in order (`mission` only).
     #[serde(default)]
     pub items: Option<Vec<MissionEntry>>,
+    /// The fence plan's zones, in order (`fence` only).
+    #[serde(default)]
+    pub zones: Option<Vec<FenceEntry>>,
 }
 
 /// A mission item of a `mission` event, as a ground station would upload
@@ -612,6 +622,8 @@ pub enum EventKind {
     Launch,
     /// The ground station uploads `items` as the mission.
     Mission,
+    /// The ground station uploads `zones` as the fence plan.
+    Fence,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -1186,6 +1198,15 @@ impl FaultEvent {
         {
             return Err("mission: at least one item, every value finite and in range".into());
         }
+        let fence = self.kind == EventKind::Fence;
+        if self.zones.is_some() != fence {
+            return Err("zones go with kind = \"fence\" (and it requires them)".into());
+        }
+        if let Some(zones) = &self.zones
+            && !zones.iter().all(FenceEntry::valid)
+        {
+            return Err("fence: every zone finite and in range, polygons of 3..64 vertices".into());
+        }
         let rc = self.kind == EventKind::Rc;
         if self.sticks.is_some() != rc {
             return Err("sticks go with kind = \"rc\" (and it requires them)".into());
@@ -1261,7 +1282,8 @@ impl FaultEvent {
                 | EventKind::Rc
                 | EventKind::RcOff
                 | EventKind::Launch
-                | EventKind::Mission,
+                | EventKind::Mission
+                | EventKind::Fence,
                 ..,
             ) => Ok(()),
         }
@@ -1310,6 +1332,14 @@ impl FaultEvent {
             (EventKind::Mission, _) => {
                 let items = self.items.as_deref().unwrap_or(&[]);
                 sim.upload_mission(items.iter().map(|i| i.item(origin)).collect());
+                return;
+            }
+            (EventKind::Fence, _) => {
+                let mut items = Vec::new();
+                for z in self.zones.as_deref().unwrap_or(&[]) {
+                    z.push_items(origin, &mut items);
+                }
+                sim.upload_fence(items);
                 return;
             }
             (EventKind::GcsLinkUp, _) => {
@@ -1379,7 +1409,8 @@ impl FaultEvent {
                 | EventKind::Rc
                 | EventKind::RcOff
                 | EventKind::Launch
-                | EventKind::Mission,
+                | EventKind::Mission
+                | EventKind::Fence,
                 _,
             ) => {}
         }
@@ -2136,6 +2167,10 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
         results,
     })
 }
+
+#[path = "scenario_fence.rs"]
+mod fence;
+pub use fence::FenceEntry;
 
 #[cfg(test)]
 #[path = "scenario_tests.rs"]

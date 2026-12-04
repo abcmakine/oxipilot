@@ -129,6 +129,8 @@ fn full_step() -> LoggedStep {
             },
             core_types::MissionItem::ReturnToLaunch,
         ]),
+        // A block cannot carry one: `a_fence_plan_goes_in_a_step_frame`.
+        fence: None,
         motor_outputs_held: true,
         system_overloaded: true,
         battery: alloc::vec![
@@ -1017,4 +1019,42 @@ fn a_catalog_smaller_than_the_storage_keeps_the_newest_flights() {
     assert_eq!(c.len(), 2);
     assert_eq!(c.entry(0).unwrap().flight, 2);
     assert_eq!(c.entry(1).unwrap().flight, 3);
+}
+
+#[test]
+fn a_fence_plan_goes_in_a_step_frame_and_comes_back_whole() {
+    let mut s = full_step();
+    s.fence = Some(alloc::vec![
+        core_types::FenceItem {
+            shape: core_types::FenceShape::PolygonExclusion { vertices: 3 },
+            lat_1e7: 410_000_000,
+            lon_1e7: 290_000_000,
+        },
+        core_types::FenceItem {
+            shape: core_types::FenceShape::CircleInclusion { radius_m: 80.0 },
+            lat_1e7: -1,
+            lon_1e7: 2,
+        },
+        core_types::FenceItem {
+            shape: core_types::FenceShape::ReturnPoint { alt_m: 12.5 },
+            lat_1e7: 3,
+            lon_1e7: -4,
+        },
+    ]);
+    let mut buf = [0u8; RECOMMENDED_BUF];
+    let n = write_step(s.t, &s.inputs(), &mut buf).unwrap();
+    let back = LoggedStep::decode(single_frame(&buf[..n]).payload).unwrap();
+    assert_eq!(back, s);
+    // A fence and no mission.
+    s.mission = None;
+    let n = write_step(s.t, &s.inputs(), &mut buf).unwrap();
+    assert_eq!(
+        LoggedStep::decode(single_frame(&buf[..n]).payload).unwrap(),
+        s
+    );
+    let mut b = crate::BlockWriter::<{ RECOMMENDED_BUF }>::new();
+    assert!(
+        b.push(s.t, &s.inputs()).is_err(),
+        "a block does not carry it"
+    );
 }

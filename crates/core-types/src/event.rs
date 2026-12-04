@@ -595,6 +595,11 @@ pub enum RejectReason {
     /// `ARM_POS_REQ` is 0 and there is no horizontal position (no GNSS fix
     /// yet): the horizontal fence and Return would be unavailable.
     NoPosition,
+    /// The vehicle is outside the fence: beyond the radius or the ceiling
+    /// around home, outside every inclusion zone of the fence plan, or
+    /// inside one of its exclusion zones (PX4's pre-arm "outside
+    /// geofence"; ADR-0057 NP6).
+    OutsideFence,
 }
 
 /// Fixed-capacity event queue.

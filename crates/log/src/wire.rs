@@ -16,11 +16,11 @@
 use core_types::{
     ActuatorSet, AirspeedSample, BaroSample, BatterySample, Command, CommandSource,
     ComplianceConfig, ComplianceVerdict, ControlMode, DofSpec, Domain, Duration, EscRpmSample,
-    Event, EventQueue, FenceAction, FlightMode, GeofenceConfig, GeofenceVerdict, GnssFix,
-    GnssFixType, ImuSample, LinkQuality, MAX_EVENTS_PER_STEP, MagSample, MissionError, MissionItem,
-    Outputs, ParamId, ParamUpdate, ParamValue, Quat, RangeSample, RcInput, RejectReason,
-    RemoteIdReport, RemoteIdStatus, ResetCause, SaturationFlags, SensorId, SensorKind,
-    StampedCommand, State, StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
+    Event, EventQueue, FenceAction, FenceItem, FenceShape, FlightMode, GeofenceConfig,
+    GeofenceVerdict, GnssFix, GnssFixType, ImuSample, LinkQuality, MAX_EVENTS_PER_STEP, MagSample,
+    MissionError, MissionItem, Outputs, ParamId, ParamUpdate, ParamValue, Quat, RangeSample,
+    RcInput, RejectReason, RemoteIdReport, RemoteIdStatus, ResetCause, SaturationFlags, SensorId,
+    SensorKind, StampedCommand, State, StateFlags, Timestamp, TrafficServiceStatus, Vec3, Wrench,
 };
 use core_vehicle::{Airframe, Frame, MultirotorParams, PlaneParams, Vehicle};
 use oxi_params::Table as _;
@@ -441,6 +441,62 @@ impl Wire for MissionItem {
     }
 }
 
+/// A fence plan item (ADR-0057 NP6): the shape's tag and value, then the
+/// position.
+impl Wire for FenceItem {
+    fn put(&self, w: &mut Writer<'_>) {
+        match self.shape {
+            FenceShape::PolygonInclusion { vertices } => {
+                0u8.put(w);
+                vertices.put(w);
+            }
+            FenceShape::PolygonExclusion { vertices } => {
+                1u8.put(w);
+                vertices.put(w);
+            }
+            FenceShape::CircleInclusion { radius_m } => {
+                2u8.put(w);
+                radius_m.put(w);
+            }
+            FenceShape::CircleExclusion { radius_m } => {
+                3u8.put(w);
+                radius_m.put(w);
+            }
+            FenceShape::ReturnPoint { alt_m } => {
+                4u8.put(w);
+                alt_m.put(w);
+            }
+        }
+        self.lat_1e7.put(w);
+        self.lon_1e7.put(w);
+    }
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let shape = match u8::get(r)? {
+            0 => FenceShape::PolygonInclusion {
+                vertices: Wire::get(r)?,
+            },
+            1 => FenceShape::PolygonExclusion {
+                vertices: Wire::get(r)?,
+            },
+            2 => FenceShape::CircleInclusion {
+                radius_m: Wire::get(r)?,
+            },
+            3 => FenceShape::CircleExclusion {
+                radius_m: Wire::get(r)?,
+            },
+            4 => FenceShape::ReturnPoint {
+                alt_m: Wire::get(r)?,
+            },
+            t => return Err(DecodeError::BadTag(t)),
+        };
+        Ok(Self {
+            shape,
+            lat_1e7: Wire::get(r)?,
+            lon_1e7: Wire::get(r)?,
+        })
+    }
+}
+
 impl Wire for MissionError {
     fn put(&self, w: &mut Writer<'_>) {
         match *self {
@@ -716,6 +772,7 @@ wire_enum!(RejectReason {
     NoEscRpm = 26,
     NoGroundStation = 27,
     NoPosition = 28,
+    OutsideFence = 29,
 });
 wire_enum!(Frame {
     QuadX = 0,

@@ -752,6 +752,7 @@ fn TIM6_DAC() {
         // A network's result (ADR-0054): one branch with NN_ENABLE 0.
         #[cfg(feature = "nn")]
         let nn_result = c.nn.take(c.ap.params());
+        let fence = plans::fence_offered();
         let inputs = Inputs {
             imu,
             baro: baro.as_slice(),
@@ -772,6 +773,8 @@ fn TIM6_DAC() {
             // A completed mission upload, or the mission loaded at boot
             // (ADR-0057 NP1, `plans.rs`).
             mission: plans::offered(),
+            // The fence in force, when it changed (ADR-0057 NP6).
+            fence: fence.as_ref().map(plans::FenceOffer::items),
             #[cfg(feature = "nn")]
             nn_result,
             ..Inputs::empty()

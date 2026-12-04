@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The checks a fence or rally upload passes before it is kept (ADR-0057
-//! NP1). Only ranges are checked here: whether a fence's polygons close
-//! and where the vehicle stands against them is the fence's own stage
-//! (NP6). An upload is all or nothing, as the mission's.
+//! NP1). Only ranges are checked here: whether a fence's polygons are
+//! whole is `core_types::fence_plan_break` (NP6, checked by the link
+//! before an upload is put in force) and where the vehicle stands against
+//! them is `core_compliance::zones`. An upload is all or nothing, as the
+//! mission's.
 
 use core_types::{FenceItem, FenceShape, RallyPoint};
 

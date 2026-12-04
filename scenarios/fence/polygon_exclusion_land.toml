@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP6: an exclusion polygon from the fence plan, action Land. A
+# 40 m wide block from 20 m to 40 m north of home is a no-fly area. The
+# pilot flies north into it in AltHold; GF_PREDICT 0, so the breach is at
+# its near edge. The forced landing brakes and lands where it stopped
+# (ADR-0035), inside the block, never restored; then it disarms.
+
+[scenario]
+name = "fence_polygon_exclusion_land"
+description = "AltHold flown into an exclusion polygon with action Land: brakes and lands where it stopped"
+duration_s = 45.0
+params = { GF_PREDICT = 0 }
+vehicle = "quad_x_2kg"
+seed = 602
+wind_ned_mps = [1.5, 1.0, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 200.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "land"
+
+[[events]]
+t_s = 0.5
+kind = "fence"
+zones = [
+  { zone = "polygon_exclusion", vertices = [[20.0, -20.0], [20.0, 20.0], [40.0, 20.0], [40.0, -20.0]] },
+]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 17.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 20.0
+to_s = 22.0
+
+[[assert]]
+check = "events"
+event = "GeofenceRestored"
+max = 0
+
+[[assert]]
+check = "max_home_dist_m"
+min = 20.0
+max = 35.0
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 1.0
+from_s = 15.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

@@ -86,6 +86,11 @@ impl Autopilot {
             // Not on a level surface, or upside down (as PX4 and
             // ArduPilot refuse): a wrong board rotation shows up here too.
             Some(RejectReason::NotLevel)
+        } else if self.fence_step.verdict.geofence.is_outside() {
+            // Beyond the cylinder, outside every inclusion zone or inside
+            // an exclusion zone of the fence plan (PX4: "outside
+            // geofence"; ADR-0057 NP6).
+            Some(RejectReason::OutsideFence)
         } else if !self.fence_step.verdict.allows_arm() {
             Some(RejectReason::ComplianceDenied)
         } else if self.params.arming.pos_req == 0

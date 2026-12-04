@@ -33,6 +33,19 @@
 //! and ArduPilot (`FENCE_ACTION` with avoidance in position modes), taken
 //! from their public documentation; no code was read.
 //!
+//! # Fence plan (ADR-0057 NP6)
+//!
+//! Beside the cylinder, the zones of the fence plan ([`zones`]): polygons
+//! and circles, inclusion and exclusion. The autopilot measures them each
+//! step ([`zones::FencePlan::distance`]) and hands the result in
+//! [`FenceInput::plan`]; here it is a third zone slot, judged like the
+//! radius: a breach, its hold while it cannot be measured, its restore
+//! and its backup fence. Its zone number is [`zones::ZONE_PLAN_FIRST`]
+//! plus the index of the shape's first item. The measure is the smaller
+//! of where the vehicle is and where it would stop (PX4's `GF_PREDICT`),
+//! so a breach is declared before the boundary is crossed; the backup
+//! fence counts from where the vehicle is.
+//!
 //! # Remote ID
 //!
 //! When required, the transmitter must report healthy before arming
@@ -42,6 +55,10 @@
 //! it blocks the next arming.
 #![no_std]
 #![forbid(clippy::mem_forget)]
+
+pub mod zones;
+
+pub use zones::{FencePlan, FencePoint, PlanDistance, PlanError, ZONE_PLAN_FIRST};
 
 use core_types::{
     ComplianceConfig, ComplianceVerdict, Duration, GeofenceConfig, GeofenceVerdict, RemoteIdReport,
@@ -80,6 +97,21 @@ pub fn max_speed_from_distance(
         final_mps
     }
 }
+
+/// The distance in which a vehicle at `speed_mps` stops, braking at
+/// `accel_mps2` reached after a ramp at `jerk_mps3`: the inverse of
+/// [`max_speed_from_distance`] with a final speed of 0. Without a usable
+/// acceleration or jerk, or a speed that is not positive, 0.
+#[must_use]
+pub fn stop_distance_m(jerk_mps3: f32, accel_mps2: f32, speed_mps: f32) -> f32 {
+    if !(jerk_mps3 > 0.0 && accel_mps2 > 0.0 && speed_mps > 0.0) {
+        return 0.0;
+    }
+    let b = 4.0 * accel_mps2 * accel_mps2 / jerk_mps3;
+    let d = (speed_mps * speed_mps + b * speed_mps) / (2.0 * accel_mps2);
+    if d.is_finite() { d } else { 0.0 }
+}
+
 /// How much further out than at the breach the vehicle may get before the
 /// action escalates, m (ADR-0035 amendment D7c): ArduPilot's multicopter
 /// backup fence, set 20 m beyond where the breach was found, through its
@@ -101,6 +133,8 @@ pub struct FenceInput {
     /// Height above the vertical reference (the arming point), m;
     /// meaningful whenever `vertical_valid`, with or without home.
     pub height_m: f32,
+    /// Where the vehicle stands against the fence plan's zones.
+    pub plan: PlanDistance,
 }
 
 /// One step's decision plus the transitions the autopilot acts on.
@@ -174,18 +208,29 @@ impl Compliance {
         report: Option<RemoteIdReport>,
     ) -> StepResult {
         let was_outside = self.fence.is_outside();
-        let remaining = zone_remaining(&self.config.geofence, fence);
-        // A held breach ends only when its zone is evaluated inside again.
+        let zones = zone_remaining(&self.config.geofence, fence);
+        let remaining = zones.judged;
+        // A held breach ends only when its zone is evaluated inside again;
+        // a plan zone's, a buffer inside: its breach may be found where
+        // the vehicle would stop, which comes back in as it brakes, and
+        // the action would flicker off (ADR-0057 NP6).
+        let back_in = |z: u8| {
+            if slot(z) == SLOTS - 1 {
+                self.config.geofence.margin_m.max(0.0)
+            } else {
+                0.0
+            }
+        };
         if let Some(z) = self.held
             && remaining
-                .get(usize::from(z))
+                .get(slot(z))
                 .copied()
                 .flatten()
-                .is_some_and(|r| r >= 0.0)
+                .is_some_and(|r| r >= back_in(z))
         {
             self.held = None;
         }
-        self.fence = match classify_remaining(&self.config.geofence, &remaining) {
+        self.fence = match classify_remaining(&self.config.geofence, &zones) {
             GeofenceVerdict::Outside { zone } => {
                 self.held = Some(zone);
                 GeofenceVerdict::Outside { zone }
@@ -206,7 +251,7 @@ impl Compliance {
             | GeofenceVerdict::Approaching { .. } => None,
         };
         let restored = was_outside && !self.fence.is_outside();
-        let escalated = self.update_backup(breached, restored, &remaining);
+        let escalated = self.update_backup(breached, restored, &zones.now);
         let remote_id_failed = self.update_remote_id(t, report);
 
         let g = &self.config.geofence;
@@ -239,9 +284,9 @@ impl Compliance {
         &mut self,
         breached: Option<u8>,
         restored: bool,
-        remaining: &[Option<f32>; 2],
+        remaining: &[Option<f32>; SLOTS],
     ) -> Option<u8> {
-        let at = |z: u8| remaining.get(usize::from(z)).copied().flatten();
+        let at = |z: u8| remaining.get(slot(z)).copied().flatten();
         if restored {
             self.backup = None;
         }
@@ -394,21 +439,57 @@ impl Compliance {
     }
 }
 
-/// Remaining distance to each zone's boundary (negative: outside), `None`
+/// Zone slots: the radius, the ceiling, the fence plan.
+const SLOTS: usize = 3;
+
+/// The slot of zone `z`: the plan's zones share the last one.
+fn slot(z: u8) -> usize {
+    usize::from(z).min(SLOTS - 1)
+}
+
+/// Remaining distance to each slot's boundary (negative: outside), `None`
 /// where it cannot be evaluated: the radius needs home and a horizontal
-/// position, the ceiling the vertical estimate only. Zone order is the
-/// index order ([`GeofenceConfig::ZONE_RADIUS`] first).
-fn zone_remaining(g: &GeofenceConfig, f: &FenceInput) -> [Option<f32>; 2] {
+/// position, the ceiling the vertical estimate only, the plan its own
+/// measure (a plan without zones is never near).
+struct Remaining {
+    /// What the verdict is judged on (the plan's: with the prediction).
+    judged: [Option<f32>; SLOTS],
+    /// Where the vehicle is (the backup fence's measure).
+    now: [Option<f32>; SLOTS],
+    /// The zone number of each slot.
+    zone: [u8; SLOTS],
+}
+
+fn zone_remaining(g: &GeofenceConfig, f: &FenceInput) -> Remaining {
     let radius = (f.home_set && f.horizontal_valid).then(|| {
         let [n, e] = f.offset_ne_m;
         g.max_radius_m - libm::sqrtf(n * n + e * e)
     });
     let ceiling = f.vertical_valid.then_some(g.max_alt_m - f.height_m);
+    let (plan_zone, judged, now) = match f.plan {
+        PlanDistance::NoZones => (ZONE_PLAN_FIRST, Some(f32::INFINITY), Some(f32::INFINITY)),
+        PlanDistance::Unknown => (ZONE_PLAN_FIRST, None, None),
+        PlanDistance::Known {
+            zone,
+            judged_m,
+            now_m,
+        } => (zone, Some(judged_m), Some(now_m)),
+    };
     // NaN position: cannot be checked.
-    [radius, ceiling].map(|r| r.filter(|v| !v.is_nan()))
+    let clean = |r: Option<f32>| r.filter(|v| !v.is_nan());
+    Remaining {
+        judged: [radius, ceiling, judged].map(clean),
+        now: [radius, ceiling, now].map(clean),
+        zone: [
+            GeofenceConfig::ZONE_RADIUS,
+            GeofenceConfig::ZONE_CEILING,
+            plan_zone,
+        ],
+    }
 }
 
-/// Classifies the vehicle against the cylinder; the most severe zone wins,
+/// Classifies the vehicle against the cylinder and the plan's zones (as
+/// [`FenceInput::plan`] gives them); the most severe zone wins,
 /// and `Unknown` beats `Inside` (a fence that cannot be checked is not
 /// "inside"). Without memory: [`Compliance::evaluate`] also holds a breach
 /// while its zone cannot be evaluated.
@@ -417,14 +498,13 @@ pub fn classify(g: &GeofenceConfig, f: &FenceInput) -> GeofenceVerdict {
     classify_remaining(g, &zone_remaining(g, f))
 }
 
-fn classify_remaining(g: &GeofenceConfig, remaining: &[Option<f32>; 2]) -> GeofenceVerdict {
+fn classify_remaining(g: &GeofenceConfig, z: &Remaining) -> GeofenceVerdict {
     if !g.enabled {
         return GeofenceVerdict::Inside;
     }
-    let zones = [GeofenceConfig::ZONE_RADIUS, GeofenceConfig::ZONE_CEILING];
     let mut unknown = false;
     let mut closest: Option<(u8, f32)> = None;
-    for (zone, r) in zones.into_iter().zip(remaining.iter().copied()) {
+    for (zone, r) in z.zone.into_iter().zip(z.judged.iter().copied()) {
         match r {
             Some(r) if r < 0.0 => return GeofenceVerdict::Outside { zone },
             Some(r) => {

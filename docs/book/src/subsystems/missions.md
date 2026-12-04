@@ -10,8 +10,10 @@ execution by the navigator ([Navigation](navigation.md)).
 A vehicle keeps three plans (ADR-0057 NP1): the mission, the fence and
 the rally points, each uploaded and downloaded over the MAVLink mission
 protocol by its `MAV_MISSION_TYPE` ([MAVLink: Plans](../reference/mavlink.md#plans-mission-fence-rally)).
-The fence and the rally points are stored and served only; using them is
-NP6 (geofence) and NP5 (Return to a rally point).
+The fence is enforced since NP6 ([Compliance](compliance.md#the-fence-plan-adr-0057-np6):
+handed to the core as `Inputs::fence`, kept in storage it lends, 24 B an
+item); the rally points are stored and served only, Return to a rally
+point is NP5.
 
 - **Items:** mission waypoint, take-off, land, return (`MissionItem`);
   fence polygon vertex, circle, return point (`FenceItem`); rally point

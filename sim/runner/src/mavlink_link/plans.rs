@@ -63,6 +63,8 @@ pub struct SimPlans {
     shelf: Shelf<'static>,
     transfer: Transfer,
     file: Option<FileMedium>,
+    /// The fence version the core was last handed (ADR-0057 NP6).
+    fence_seen: u32,
 }
 
 impl Default for SimPlans {
@@ -89,6 +91,7 @@ impl SimPlans {
             }),
             transfer: Transfer::new(),
             file: None,
+            fence_seen: 0,
         }
     }
 
@@ -104,6 +107,17 @@ impl SimPlans {
             sim.upload_mission(mission);
         }
         self.file = Some(file);
+        self.hand_fence(sim);
+    }
+
+    /// Hands the core the fence in force when it changed since the last
+    /// time, as the board does (ADR-0057 NP6).
+    fn hand_fence(&mut self, sim: &mut Sim) {
+        let v = self.shelf.fence_version();
+        if v != self.fence_seen {
+            self.fence_seen = v;
+            sim.upload_fence(self.shelf.fence().to_vec());
+        }
     }
 
     /// The plans as a ground station sees them.
@@ -115,7 +129,9 @@ impl SimPlans {
     /// A frame from the ground station; the reply, if one goes back now.
     pub fn handle(&mut self, f: &Frame, now_ms: u64, sim: &mut Sim) -> Option<Reply> {
         let medium = self.file.as_mut().map(|f| f as &mut (dyn Medium + 'static));
-        match self.transfer.handle(f, now_ms, &mut self.shelf, medium) {
+        let action = self.transfer.handle(f, now_ms, &mut self.shelf, medium);
+        self.hand_fence(sim);
+        match action {
             Action::None => None,
             Action::Send(r) => Some(r),
             Action::MissionToCore(n) => {

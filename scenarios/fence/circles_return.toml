@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP6: circles from the fence plan. An inclusion circle of 60 m
+# around home and an exclusion circle of 8 m, 25 m north of it. The pilot
+# flies north in AltHold; GF_PREDICT 0. The exclusion circle is met first
+# (its near edge 17 m out): the breach is its zone (2 + item 1: 3), Return
+# is forced, home, landed (the stick let go at 16 s, before Return's
+# descent). The inclusion circle is never left.
+
+[scenario]
+name = "fence_circles_return"
+description = "Inclusion and exclusion circles: flown into the exclusion, Return is forced and lands home"
+duration_s = 60.0
+params = { GF_PREDICT = 0, RTL_RETURN_ALT = 10.0 }
+vehicle = "quad_x_2kg"
+seed = 603
+wind_ned_mps = [1.5, 1.0, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 200.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.5
+kind = "fence"
+zones = [
+  { zone = "circle_inclusion", north_m = 0.0, east_m = 0.0, radius_m = 60.0 },
+  { zone = "circle_exclusion", north_m = 25.0, east_m = 0.0, radius_m = 8.0 },
+]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "GeofenceRestored"
+min = 1
+max = 1
+
+[[assert]]
+check = "max_home_dist_m"
+min = 15.0
+max = 30.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 3.0
+from_s = 15.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

@@ -309,7 +309,8 @@ path from the ground station is in
 | 8 | `MotorOutputs` (15) | a motor position of the frame has no output or two (`OUTn_FUNC`), an output beyond the board's, or no mixer for the frame | `motor outputs (OUTn_FUNC)` | `arming_is_refused_when_a_motor_position_has_no_output`, `a_vehicle_whose_motors_give_no_mixer_cannot_arm` |
 | 9 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control; a silent IMU is that too (no usable sample for 50 ms drops the flag, and it comes back on the filter's own check after the samples do, see [IMU loss](#imu-loss)) | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
 | 10 | `NotLevel` (18) | tilted more than 30 degrees or upside down (`ARM_TILT_MAX_RAD`, fixed; not `STAB_TILT_MAX`, so a tuned-down stick tilt does not block arming on a slope); a wrong IMU rotation shows here first | `not level (or IMU rotation wrong)` | `arming_is_refused_upside_down_or_tilted_and_allowed_level`, `the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter` |
-| 11 | `ComplianceDenied` (3) | outside the geofence, or Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
+| 10a | `OutsideFence` (29) | outside the geofence: beyond the radius or the ceiling, outside every inclusion zone of the fence plan or inside one of its exclusion zones ([Compliance](compliance.md#the-fence-plan-adr-0057-np6), ADR-0057 NP6) | `outside the fence` | `arming_inside_an_exclusion_zone_of_the_fence_plan_is_refused_with_its_reason`; scenario `fence/prearm_outside_refused.toml` |
+| 11 | `ComplianceDenied` (3) | Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
 | 11a | `NoPosition` (28) | `ARM_POS_REQ` 0 and no horizontal position (no GNSS fix yet); with 1 (default) the arm is accepted and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`, ADR-0035 amendment) | `no position (ARM_POS_REQ 0)` | `the_strict_parameter_refuses_to_arm_without_a_position`; scenario `strict_arm_needs_position.toml` |
 | 12 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell; never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
 | 13 | `RcMissing` (11) | `RC_NEED` 1 (default) and no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
@@ -718,7 +719,11 @@ until it is under 0.5 m/s, and the fence limiter does not pull it back
 in, so it is not restored before the touchdown (ADR-0035; measured 36.7 m
 from home at a 30 m fence). SITL: `tests_compliance.rs`; scenarios
 `scenarios/position/geofence_breach_return.toml`,
-`geofence_breach_land.toml`, `geofence_poshold_stops_inside.toml`.
+`geofence_breach_land.toml`, `geofence_poshold_stops_inside.toml`. The
+zones of the fence plan (polygons and circles, inclusion and exclusion,
+ADR-0057 NP6) breach the same way and force the same action; they are
+judged where the vehicle would stop (`GF_PREDICT`), so the action starts
+before the boundary: `scenarios/fence/*.toml`.
 
 **When the action does not bring the vehicle back** (ADR-0035
 amendment D7c, review item F2). At the breach the compliance module sets

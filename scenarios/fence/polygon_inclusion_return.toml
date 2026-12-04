@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP6: an inclusion polygon from the fence plan. The ground
+# station uploads a 60 m square around home (the cylinder is 200 m, out of
+# the way). The pilot flies north out of it in AltHold from 11 s, stick
+# held until 25 s. GF_PREDICT 0: the breach is found at the edge, as the
+# cylinder's radius is. Return is forced (the plan's zone number is 2 + its
+# first item: 2), brings it back inside (GeofenceRestored), home, and lands
+# it.
+
+[scenario]
+name = "fence_polygon_inclusion_return"
+description = "AltHold flown out of an inclusion polygon of the fence plan: Return is forced, it comes back inside and lands home"
+duration_s = 70.0
+params = { GF_PREDICT = 0, RTL_RETURN_ALT = 10.0 }
+vehicle = "quad_x_2kg"
+seed = 601
+wind_ned_mps = [1.5, 1.0, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 200.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.5
+kind = "fence"
+zones = [
+  { zone = "polygon_inclusion", vertices = [[-30.0, -30.0], [-30.0, 30.0], [30.0, 30.0], [30.0, -30.0]] },
+]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 25.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.31
+to_s = 12.0
+
+[[assert]]
+check = "events"
+event = "GeofenceRestored"
+min = 1
+max = 1
+
+[[assert]]
+check = "max_home_dist_m"
+min = 30.0
+max = 45.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 3.0
+from_s = 15.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

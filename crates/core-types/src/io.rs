@@ -33,6 +33,7 @@ use crate::event::EventQueue;
 use crate::mission::MissionItem;
 use crate::mode::{ControlMode, FlightMode};
 use crate::param::ParamUpdate;
+use crate::plan::FenceItem;
 use crate::rc::RcInput;
 use crate::sensor::{
     AirspeedSample, BaroSample, BatterySample, EscRpmSample, GnssFix, ImuSample, MagSample,
@@ -81,6 +82,10 @@ pub struct Inputs<'a> {
     /// A new mission replacing the stored one (`Some(&[])` clears it);
     /// `None` = no upload this step.
     pub mission: Option<&'a [MissionItem]>,
+    /// A new fence plan replacing the one in force (`Some(&[])` clears
+    /// it; ADR-0057 NP6); `None` = no new plan this step. The platform
+    /// hands it over whenever the plan in force changes, and at boot.
+    pub fence: Option<&'a [FenceItem]>,
     /// The platform holds the motor outputs: an ESC link session runs or
     /// ended less than 5 s ago (ADR-0018), or the vehicle's power
     /// co-processor reports it charging or on USB power (ADR-0024
@@ -132,6 +137,7 @@ impl<'a> Inputs<'a> {
             params: &[],
             remote_id: None,
             mission: None,
+            fence: None,
             motor_outputs_held: false,
             system_overloaded: false,
             esc_rpm: &[],
