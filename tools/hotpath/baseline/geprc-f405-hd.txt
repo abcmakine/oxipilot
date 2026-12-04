@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	48692 insns	155368 bytes	196 functions
+# total	48605 insns	155016 bytes	198 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	11	24	0	<core::ops::range::RangeTo<usize> as core::slice::index::SliceIndex<[T]>>::index_mut
@@ -43,7 +43,7 @@ fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2380	7160	0	TIM6_DAC
+fn	2440	7368	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -81,21 +81,21 @@ fn	554	1560	0	compiler_builtins::mem::memmove
 fn	16	40	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 fn	8	20	0	core::array::_<impl core::ops::index::IndexMut<I> for [T; N]>::index_mut
 fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
-fn	23	62	0	core::ops::range::RangeInclusive<Idx>::contains
+fn	43	102	0	core::ops::range::RangeInclusive<Idx>::contains
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	7472	24272	0	core_autopilot::Autopilot::step
+fn	7242	23464	0	core_autopilot::Autopilot::step
 fn	93	332	0	core_autopilot::accel_cal::AccelCal::result
 fn	288	864	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
 fn	127	348	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
-fn	1283	4048	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
+fn	1281	4044	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
 fn	161	400	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands
-fn	6106	20732	0	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
+fn	6102	20724	0	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
 fn	38	106	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return
-fn	148	494	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
-fn	216	680	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
-fn	217	720	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
-fn	198	616	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
+fn	147	492	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
+fn	215	678	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
+fn	216	718	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
+fn	197	614	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
 fn	131	378	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
 fn	1140	3984	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
 fn	191	640	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
@@ -137,7 +137,9 @@ fn	131	384	0	core_math::ext::wrap_pi
 fn	27	102	0	core_math::mat::Mat<3_usize,3_usize>::mul_v3
 fn	124	468	0	core_math::mat::Mat<_,_>::mul_mat
 fn	634	2530	0	core_math::mat::Mat<_,_>::symmetrize
-fn	25	72	0	core_mission::Mission::get
+fn	23	68	0	core_mission::Mission::get
+fn	58	172	0	core_mission::valid
+fn	11	36	0	core_mission::valid::_{{closure}}
 fn	44	140	0	core_types::actuator::ActuatorSet::sanitize
 fn	10	26	0	core_types::event::EventQueue::iter
 fn	26	76	0	core_types::event::EventQueue::push
@@ -157,7 +159,7 @@ fn	75	216	0	firmware::log::FrameRing<_>::push
 fn	11	30	0	firmware::log::FrameRing<_>::used
 fn	1065	2856	0	firmware::log::step_frame
 fn	315	754	0	firmware::motors::Motors::follow
-fn	614	1856	0	firmware::motors::Motors::update
+fn	620	1880	0	firmware::motors::Motors::update
 fn	437	1472	0	firmware::nn::Feed::after_on
 fn	98	272	0	firmware::nn::Feed::take_on
 fn	14	36	0	firmware::nn::source
@@ -248,14 +250,15 @@ call	1	<u64 as core::ops::arith::AddAssign>::add_assign	(cold path)
 call	1	TIM6_DAC	(cold path)
 call	3	TIM6_DAC	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
 call	1	TIM6_DAC	__aeabi_memclr4
-call	23	TIM6_DAC	__aeabi_memcpy
+call	25	TIM6_DAC	__aeabi_memcpy
 call	1	TIM6_DAC	__aeabi_memcpy4
 call	6	TIM6_DAC	__aeabi_memcpy8
 call	4	TIM6_DAC	__aeabi_uldivmod
 call	2	TIM6_DAC	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 call	1	TIM6_DAC	core_autopilot::Autopilot::step
 call	1	TIM6_DAC	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
-call	2	TIM6_DAC	core_types::event::EventQueue::iter
+call	1	TIM6_DAC	core_mission::Mission::get
+call	3	TIM6_DAC	core_types::event::EventQueue::iter
 call	12	TIM6_DAC	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 call	2	TIM6_DAC	firmware::log::Feed::flush
 call	1	TIM6_DAC	firmware::log::FrameRing<_>::push
@@ -316,8 +319,9 @@ call	15	core_autopilot::Autopilot::step	core_estimator::Estimator::state
 call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::update
 call	1	core_autopilot::Autopilot::step	core_math::ext::wrap_pi
 call	1	core_autopilot::Autopilot::step	core_mission::Mission::get
+call	1	core_autopilot::Autopilot::step	core_mission::valid
 call	1	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
-call	48	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
+call	45	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
 call	5	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible
 call	9	core_autopilot::Autopilot::step	core_types::vec::Vec3::is_finite
@@ -608,7 +612,9 @@ call	2	core_estimator::nav::Nav::correct	libm::math::sincosf::sincosf
 call	2	core_estimator::nav::Nav::correct	libm::math::sinf::sinf
 call	2	core_estimator::nav::Nav::correct	libm::math::sqrt::sqrtf
 call	1	core_math::ext::wrap_pi	(cold path)
-call	1	core_mission::Mission::get	(cold path)
+call	3	core_mission::valid	core::ops::range::RangeInclusive<Idx>::contains
+call	2	core_mission::valid	core_mission::valid::_{{closure}}
+call	1	core_mission::valid::_{{closure}}	core::ops::range::RangeInclusive<Idx>::contains
 call	1	core_types::event::EventQueue::iter	(cold path)
 call	1	core_types::event::EventQueue::push	(cold path)
 call	3	core_types::geo::LocalOrigin::to_ned	__aeabi_l2f

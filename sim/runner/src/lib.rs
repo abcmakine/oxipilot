@@ -30,6 +30,25 @@ use core_types::{
     SensorId, Severity, StampedCommand, Timestamp, Vec3,
 };
 use sim_physics::{BodyState, Environment, V3};
+
+/// Mission items the SITL's core takes: the largest MCU table's `[plans]
+/// mission` (the H7's, `mcu/stm32h743.toml`; ADR-0057 NP1).
+pub const SITL_MISSION_ITEMS: usize = 1000;
+/// Fence items the SITL keeps (the H7's `[plans] fence`).
+pub const SITL_FENCE_ITEMS: usize = 128;
+/// Rally points the SITL keeps (the H7's `[plans] rally`).
+pub const SITL_RALLY_POINTS: usize = 32;
+
+/// A core with its mission storage lent, as the firmware lends its static
+/// (here allocated once per core and never freed: a process runs a few).
+#[must_use]
+pub fn new_core(cfg: Config) -> Autopilot {
+    let mut ap = Autopilot::new(cfg);
+    ap.lend_mission_storage(Box::leak(
+        vec![MissionItem::Land; SITL_MISSION_ITEMS].into_boxed_slice(),
+    ));
+    ap
+}
 use sim_sensors::{BaroReading, GeoOrigin, GnssReading, ImuReading, MagReading, SensorSuite};
 use sim_vehicles::{QuadParams, QuadX};
 
@@ -418,7 +437,7 @@ impl Sim {
             held: cfg.held,
             throw: None,
             sensors: SensorSuite::new(cfg.seed, cfg.origin),
-            ap: Autopilot::new(ap_cfg),
+            ap: new_core(ap_cfg),
             period_us: (1e6 / cfg.rate_hz) as u64,
             k: 0,
             sample_counts: [0; 4],
@@ -705,7 +724,7 @@ impl Sim {
             reset_cause: core_types::ResetCause::Watchdog,
             ..*self.ap.config()
         };
-        self.ap = Autopilot::new(cfg);
+        self.ap = new_core(cfg);
         self.hung_until_us = None;
         self.last_outputs = Outputs::default();
         self.watchdog.feed(t_us);

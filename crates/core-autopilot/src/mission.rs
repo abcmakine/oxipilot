@@ -31,9 +31,18 @@ impl Autopilot {
         }
     }
 
+    /// Lends the mission its storage (ADR-0057 NP1): the owner sizes it
+    /// from the MCU table (`[plans] mission`) and calls this once, before
+    /// the first step; the mission is then empty. Without it only an empty
+    /// mission is taken (an upload is refused as too many items).
+    pub fn lend_mission_storage(&mut self, storage: core_mission::Storage<'static>) {
+        self.mission.lend(storage);
+        self.nav.mission_replaced();
+    }
+
     /// Stored mission (ground station download, tests).
     #[must_use]
-    pub const fn mission(&self) -> &Mission {
+    pub const fn mission(&self) -> &Mission<'static> {
         &self.mission
     }
 

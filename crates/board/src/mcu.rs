@@ -87,6 +87,27 @@ pub struct McuDef {
     /// 7); absent: nothing ([`crate::nn`]).
     #[serde(default)]
     pub nn: Option<crate::nn::NnBudget>,
+    /// How many items each plan holds (`[plans]`, ADR-0057 NP1): the
+    /// firmware's static storage for the mission, fence and rally plans.
+    /// Absent: no plan is taken (every upload is refused for space).
+    #[serde(default)]
+    pub plans: Option<PlansDef>,
+}
+
+/// The `[plans]` section: the capacity of each plan, in items. The RAM
+/// they take is the firmware's (three copies of the mission: the core's,
+/// the one served to a ground station and the upload being received; two
+/// of the fence and of the rally points), so the numbers are a budget
+/// decision of the chip's RAM.
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PlansDef {
+    /// Mission items (`MAV_MISSION_TYPE_MISSION`).
+    pub mission: u16,
+    /// Fence items: polygon vertices, circles, the return point.
+    pub fence: u16,
+    /// Rally points.
+    pub rally: u16,
 }
 
 /// Ways a chip's ROM loader can be entered ([`RomLoaderDef::entry`]).

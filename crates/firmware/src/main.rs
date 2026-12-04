@@ -41,6 +41,7 @@ mod osd;
 mod params;
 #[cfg(feature = "plain-bench")]
 mod plainbench;
+mod plans;
 mod ports;
 mod rc;
 #[cfg(oxi_family = "stm32h7")]
@@ -768,12 +769,19 @@ fn TIM6_DAC() {
             // The last full 1 s window averaged at or above 80 %.
             system_overloaded: c.load.overloaded(),
             gcs_heartbeat,
+            // A completed mission upload, or the mission loaded at boot
+            // (ADR-0057 NP1, `plans.rs`).
+            mission: plans::offered(),
             #[cfg(feature = "nn")]
             nn_result,
             ..Inputs::empty()
         };
         let before = cycles();
         let o = c.ap.step(t, &inputs);
+        if inputs.mission.is_some() {
+            plans::answered(&o);
+        }
+        plans::serve(&c.ap);
         let c0 = cycles();
         at[1] = c0.wrapping_sub(before);
         c.log.step(t, &inputs, &o);

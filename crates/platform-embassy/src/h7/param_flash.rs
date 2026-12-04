@@ -427,6 +427,59 @@ pub fn stored_osd() -> &'static [u8] {
 /// The boot line when the table loaded: the store's medium.
 pub const LOADED_TEXT: &str = "params: loaded from FRAM";
 
+/// Where the plans' area starts in the FRAM: right after the two
+/// parameter slots (ADR-0057 NP1; the slots stay where they are).
+const PLANS_AT: u32 = 2 * SLOT_LEN as u32;
+
+/// Bytes of the FRAM after the parameter slots, where the plans are kept
+/// (ADR-0057 NP1); 0 without an FRAM.
+#[must_use]
+pub fn plans_len() -> usize {
+    let s = store_ref();
+    if !matches!(s.state, Attach::Ready(..)) {
+        return 0;
+    }
+    s.size.saturating_sub(PLANS_AT) as usize
+}
+
+/// Reads `buf.len()` bytes at `at` of the plans' area; `false` without
+/// an FRAM, past the area or on a bus error. On the I/O executor (or at
+/// boot), as a save.
+pub fn plans_read(at: usize, buf: &mut [u8]) -> bool {
+    // SAFETY: as `request_save`: the boot thread or the one I/O executor,
+    // which does not yield inside this call; no interrupt touches STORE.
+    unsafe { plans_io(at, buf.len(), |f, a| f.read(a, buf).is_ok()) }
+}
+
+/// Writes `data` at `at` of the plans' area (complete when this
+/// returns); `false` as [`plans_read`]. The control step keeps running
+/// above it: SPI2 carries only the FRAM (see the module text).
+pub fn plans_write(at: usize, data: &[u8]) -> bool {
+    // SAFETY: as in `plans_read`.
+    unsafe { plans_io(at, data.len(), |f, a| f.write(a, data).is_ok()) }
+}
+
+/// Runs `op` on the FRAM at the area's byte `at` when `len` bytes from
+/// there are inside it.
+///
+/// # Safety
+/// As [`store_mut`].
+unsafe fn plans_io(
+    at: usize,
+    len: usize,
+    op: impl FnOnce(&mut Fram<SpiDev>, u32) -> bool,
+) -> bool {
+    if at.checked_add(len).is_none_or(|end| end > plans_len()) {
+        return false;
+    }
+    // SAFETY: the function's contract.
+    let s = unsafe { store_mut() };
+    let (Some(f), Ok(a)) = (s.fram.as_mut(), u32::try_from(at)) else {
+        return false;
+    };
+    op(f, PLANS_AT.saturating_add(a))
+}
+
 /// Whether the slot not loaded holds a save of ours that did not
 /// complete (its open mark without the commit). Another program's data
 /// there is not a cut save.

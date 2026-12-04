@@ -1436,6 +1436,12 @@ pub const fn sw_version(major: u8, minor: u8, patch: u8, kind: u8) -> u32 {
 pub mod capability {
     /// Parameters as float (`PARAM_VALUE`'s `REAL32`).
     pub const PARAM_FLOAT: u64 = 2;
+    /// The mission protocol with `MISSION_ITEM_INT` (ADR-0057 NP1).
+    pub const MISSION_INT: u64 = 4;
+    /// Fence plans over the mission protocol (`MAV_MISSION_TYPE_FENCE`).
+    pub const MISSION_FENCE: u64 = 16384;
+    /// Rally plans over the mission protocol (`MAV_MISSION_TYPE_RALLY`).
+    pub const MISSION_RALLY: u64 = 32768;
     /// Integer parameters C-cast into the float field.
     pub const PARAM_ENCODE_C_CAST: u64 = 4096;
     /// MAVLink 2.
@@ -1624,10 +1630,31 @@ pub mod mission_result {
     pub const INVALID: u8 = 5;
     /// Not accepted now (e.g. mission is being flown).
     pub const DENIED: u8 = 14;
+    /// An item came with a sequence number that was not asked for, or a
+    /// download asked for one past the end.
+    pub const INVALID_SEQUENCE: u8 = 13;
+    /// The transfer was given up (the other side stopped answering).
+    pub const OPERATION_CANCELLED: u8 = 15;
+}
+
+/// `MAV_MISSION_TYPE` values: which plan a mission-protocol message is about.
+pub mod mission_type {
+    /// The mission.
+    pub const MISSION: u8 = 0;
+    /// The fence.
+    pub const FENCE: u8 = 1;
+    /// The rally points.
+    pub const RALLY: u8 = 2;
+    /// Every plan (`MISSION_CLEAR_ALL` only).
+    pub const ALL: u8 = 255;
 }
 
 /// `MAV_FRAME` values used for mission items.
 pub mod frame {
+    /// Global, altitude above mean sea level (float lat/lon variant).
+    pub const GLOBAL: u8 = 0;
+    /// Global, altitude above mean sea level, integer lat/lon.
+    pub const GLOBAL_INT: u8 = 5;
     /// Global, altitude relative to home (float lat/lon variant).
     pub const GLOBAL_RELATIVE_ALT: u8 = 3;
     /// Global, altitude relative to home, integer lat/lon.
@@ -1680,6 +1707,19 @@ pub mod cmd {
     /// param3 the hold time, s. No standard command has an open-loop
     /// thrust form (`NAV_TAKEOFF` is a height).
     pub const THRUST_HOP: u16 = 31012;
+    /// `MAV_CMD_NAV_FENCE_RETURN_POINT` (fence plan): where to go on a
+    /// breach.
+    pub const NAV_FENCE_RETURN_POINT: u16 = 5000;
+    /// `MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION` (param1: vertex count).
+    pub const NAV_FENCE_POLYGON_VERTEX_INCLUSION: u16 = 5001;
+    /// `MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION` (param1: vertex count).
+    pub const NAV_FENCE_POLYGON_VERTEX_EXCLUSION: u16 = 5002;
+    /// `MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION` (param1: radius, m).
+    pub const NAV_FENCE_CIRCLE_INCLUSION: u16 = 5003;
+    /// `MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION` (param1: radius, m).
+    pub const NAV_FENCE_CIRCLE_EXCLUSION: u16 = 5004;
+    /// `MAV_CMD_NAV_RALLY_POINT` (rally plan).
+    pub const NAV_RALLY_POINT: u16 = 5100;
 }
 
 /// `MAV_RESULT` values.

@@ -191,6 +191,13 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
         board_functions: header.board_functions,
         platform_fault: header.platform_fault,
     });
+    // Mission storage as large as an upload can be (a count is a u16), so
+    // every mission the vehicle took is taken again (ADR-0057 NP1: the
+    // vehicle's own capacity refused larger ones before the core saw
+    // them).
+    ap.lend_mission_storage(Box::leak(
+        vec![core_types::MissionItem::Land; usize::from(u16::MAX)].into_boxed_slice(),
+    ));
 
     let mut rep = Report {
         header,
