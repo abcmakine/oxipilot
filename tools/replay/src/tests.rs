@@ -421,6 +421,11 @@ fn the_same_infinity_on_both_sides_is_not_a_mismatch() {
     assert_eq!(compare(&a, &b, DEFAULT_TOL).len(), 1);
 }
 
+/// The body of an 8 KB storage unit (16 B of unit head): a unit holds a
+/// whole frame, and the header of a build with the plane and the network
+/// door is past 4 KB since ADR-0052 FW5 (the boards' units are 64 KB).
+const UNIT_BODY: usize = 8192 - 16;
+
 /// The log as a download from flash gives it (`oxi_log::download`): the
 /// frames laid into storage units of `body` bytes, none crossing a unit,
 /// the unwritten end of every unit but the last still erased (`0xFF`).
@@ -443,8 +448,8 @@ fn as_flash_units(log: &[u8], body: usize) -> Vec<u8> {
 #[test]
 fn a_log_read_from_several_flash_units_is_not_called_damaged() {
     let log = sitl_log(0.5, 1);
-    let flash = as_flash_units(&log, 4080);
-    assert!(flash.len() > 3 * 4080, "the image spans several units");
+    let flash = as_flash_units(&log, UNIT_BODY);
+    assert!(flash.len() > 3 * UNIT_BODY, "the image spans several units");
     let r = replay(&flash, DEFAULT_TOL).unwrap();
     assert!(r.erased_bytes > 0);
     assert_eq!(r.damaged_bytes, 0);
@@ -456,8 +461,8 @@ fn a_log_read_from_several_flash_units_is_not_called_damaged() {
 #[test]
 fn damage_in_a_log_read_from_flash_is_still_damage() {
     let log = sitl_log(0.5, 1);
-    let mut flash = as_flash_units(&log, 4080);
-    flash[4080 + 2000] ^= 0x55;
+    let mut flash = as_flash_units(&log, UNIT_BODY);
+    flash[UNIT_BODY + 2000] ^= 0x55;
     let r = replay(&flash, DEFAULT_TOL).unwrap();
     assert!(r.erased_bytes > 0);
     assert!(r.damaged_bytes > 0);

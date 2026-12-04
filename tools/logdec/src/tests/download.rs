@@ -21,7 +21,9 @@ use oxi_mavlink::{
 
 use super::{decode, normal_log, sitl_log, spectrum};
 
-/// 256 KB of flash in 4 KB units.
+/// 256 KB of flash in 8 KB units (the boards' flash has 64 KB units; a
+/// unit holds a whole frame, and the header of a build with the plane and
+/// the network door is past 4 KB since ADR-0052 FW5).
 type Flash = MemStorage<0, 262_144>;
 
 const VEHICLE: Endpoint = Endpoint {
@@ -140,7 +142,7 @@ fn settings() -> Settings {
 fn flights_download_over_a_lossy_link_and_decode_as_written() {
     let sitl = sitl_log(0.5);
     let normal = normal_log(4, false);
-    let flash = boot(boot(Flash::new(4096), &sitl), &normal);
+    let flash = boot(boot(Flash::new(8192), &sitl), &normal);
     let vehicle = Vehicle {
         flash,
         srv: Server::new(),
@@ -180,7 +182,7 @@ fn flights_download_over_a_lossy_link_and_decode_as_written() {
 #[test]
 fn an_empty_flash_lists_no_logs() {
     let vehicle = Vehicle {
-        flash: Flash::new(4096),
+        flash: Flash::new(8192),
         srv: Server::new(),
         parser: Parser::new(),
         out: Vec::new(),

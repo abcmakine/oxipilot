@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW5: a plane's bank is not a multirotor's tilt. With the
+# multirotor's in-flight tilt cut-off on (CRASH_AIR 2: beyond 60 degrees
+# for 0.3 s disarms) and FW_R_LIM 65, the trainer banks to 65 degrees in
+# Stabilize for 4 s and stays armed: the cut-off does not run for a plane.
+
+[scenario]
+name = "plane_stabilize_steep_bank_no_tilt_cut_trainer"
+description = "Trainer, Stabilize, CRASH_AIR 2, FW_R_LIM 65: a 65-degree bank does not trip the multirotor tilt cut-off"
+vehicle = "plane"
+duration_s = 22.0
+seed = 515
+initial_alt_m = 1.8
+params = { CRASH_AIR = 2, FW_R_LIM = 65.0 }
+
+[scenario.geofence]
+radius_m = 5000.0
+ceiling_m = 500.0
+action = "warn"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1300, 1700, 1500]
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[events]]
+t_s = 12.0
+kind = "rc"
+sticks = [2000, 1500, 1700, 1500]
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 1500, 1700, 1500]
+
+[[assert]]
+check = "max_roll_deg"
+min = 62.0
+from_s = 12.0
+to_s = 16.0
+
+[[assert]]
+check = "events"
+event = "TiltCutoff"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+
+[[assert]]
+check = "max_roll_deg"
+max = 5.0
+from_s = 19.0
+
+[[assert]]
+check = "min_alt_m"
+min = 1.0
+from_s = 6.0

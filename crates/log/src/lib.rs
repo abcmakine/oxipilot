@@ -88,19 +88,27 @@ pub const FRAME_OVERHEAD: usize = 2 + 1 + 2 + 4;
 
 /// The recommended buffer size for a single frame. An `Outputs` record is
 /// ~800 bytes; the typical sensor payload in one step is far below that.
-pub const RECOMMENDED_BUF: usize = 4096;
+/// The header is the largest: 5120 since ADR-0052 FW5 (4096 before), when
+/// the plane's stabilize, rate and failsafe parameters took a build with
+/// the plane and the network door to 193 parameters, a 4137 B header.
+pub const RECOMMENDED_BUF: usize = 5120;
 /// The largest frame the firmware passes through its log ring (the header
 /// with the whole parameter table is the largest; a test keeps it below).
 /// 3072 since ADR-0030 (2048 before): the PX4 rate-loop parameters took the
 /// header to 2052 B; the firmware's frame buffers (on the stack of the log
-/// writer and the stream) grow by 1 KB each.
+/// writer and the stream) grow by 1 KB each. 4096 since ADR-0052 FW5: the
+/// plane's 22 `FW_*` stabilize, rate and failsafe parameters (21 B each)
+/// take a plane build's header to about 3465 B. A stopgap: the header's
+/// whole-table frame grows with every stage, and the parameter table
+/// across several frames is a log-format task of its own.
 #[cfg(not(feature = "nn"))]
-pub const MAX_FIRMWARE_FRAME: usize = 3072;
-/// As without the door, and the `NN_*` parameters in the header
-/// (ADR-0054): 3695 B with the platform group of stage NNb; the firmware's
-/// frame buffers grow with it.
-#[cfg(feature = "nn")]
 pub const MAX_FIRMWARE_FRAME: usize = 4096;
+/// As without the door, and the `NN_*` parameters in the header
+/// (ADR-0054): 3695 B with the platform group of stage NNb, 4137 B with
+/// the plane's FW5 parameters too, so 5120 since FW5 (4096 before); the
+/// firmware's frame buffers grow with it.
+#[cfg(feature = "nn")]
+pub const MAX_FIRMWARE_FRAME: usize = 5120;
 
 /// Record kinds. The numbers are part of the schema.
 pub mod kind {
