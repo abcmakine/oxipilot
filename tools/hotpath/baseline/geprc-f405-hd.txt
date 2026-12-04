@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	47797 insns	152110 bytes	196 functions
+# total	47823 insns	152314 bytes	195 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	11	24	0	<core::ops::range::RangeTo<usize> as core::slice::index::SliceIndex<[T]>>::index_mut
@@ -43,7 +43,7 @@ fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2406	7228	0	TIM6_DAC
+fn	2435	7360	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -82,10 +82,9 @@ fn	16	40	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 fn	8	20	0	core::array::_<impl core::ops::index::IndexMut<I> for [T; N]>::index_mut
 fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
 fn	43	102	0	core::ops::range::RangeInclusive<Idx>::contains
-fn	13	32	0	core::slice::copy_from_slice_impl
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	7248	23400	0	core_autopilot::Autopilot::step
+fn	7231	23424	0	core_autopilot::Autopilot::step
 fn	93	332	0	core_autopilot::accel_cal::AccelCal::result
 fn	288	864	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
 fn	127	350	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
@@ -181,7 +180,7 @@ fn	121	472	0	libm::math::sinf::sinf
 fn	74	228	3	libm::math::sqrt::sqrtf
 fn	81	328	0	libm::math::tanf::tanf
 fn	44	116	0	memcmp
-fn	50	148	0	oxi_bus::Topic<T,_>::latest
+fn	77	228	0	oxi_bus::Topic<T,_>::latest
 fn	25	76	0	oxi_bus::Topic<T,_>::publish
 fn	5	14	0	oxi_drivers::esc::dshot::command_frame
 fn	9	26	0	oxi_drivers::esc::dshot::frame
@@ -248,13 +247,14 @@ call	1	<u64 as core::ops::arith::AddAssign>::add_assign	(cold path)
 call	1	TIM6_DAC	(cold path)
 call	3	TIM6_DAC	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
 call	1	TIM6_DAC	__aeabi_memclr4
-call	23	TIM6_DAC	__aeabi_memcpy
+call	25	TIM6_DAC	__aeabi_memcpy
 call	1	TIM6_DAC	__aeabi_memcpy4
 call	6	TIM6_DAC	__aeabi_memcpy8
 call	4	TIM6_DAC	__aeabi_uldivmod
 call	2	TIM6_DAC	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 call	1	TIM6_DAC	core_autopilot::Autopilot::step
 call	1	TIM6_DAC	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
+call	1	TIM6_DAC	core_mission::Mission::get
 call	3	TIM6_DAC	core_types::event::EventQueue::iter
 call	12	TIM6_DAC	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 call	2	TIM6_DAC	firmware::log::Feed::flush
@@ -265,7 +265,7 @@ call	1	TIM6_DAC	firmware::nn::Feed::after_on
 call	1	TIM6_DAC	firmware::nn::Feed::take_on
 call	1	TIM6_DAC	firmware::params::hover_autosave
 call	3	TIM6_DAC	fminf
-call	1	TIM6_DAC	oxi_bus::Topic<T,_>::latest
+call	2	TIM6_DAC	oxi_bus::Topic<T,_>::latest
 call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
 call	2	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
@@ -287,8 +287,6 @@ call	1	__divmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	1	__udivmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	2	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index	(cold path)
 call	1	core::array::_<impl core::ops::index::IndexMut<I> for [T; N]>::index_mut	<core::ops::range::RangeTo<usize> as core::slice::index::SliceIndex<[T]>>::index_mut
-call	1	core::slice::copy_from_slice_impl	(cold path)
-call	1	core::slice::copy_from_slice_impl	__aeabi_memcpy4
 call	8	core_allocation::desaturate	fmaxf
 call	2	core_allocation::desaturate	fminf
 call	2	core_autopilot::Autopilot::step	(cold path)
@@ -297,10 +295,9 @@ call	1	core_autopilot::Autopilot::step	<core_types::vec::Vec3 as core_math::ext:
 call	3	core_autopilot::Autopilot::step	__aeabi_f2lz
 call	1	core_autopilot::Autopilot::step	__aeabi_l2f
 call	1	core_autopilot::Autopilot::step	__aeabi_memclr8
-call	5	core_autopilot::Autopilot::step	__aeabi_memcpy4
+call	6	core_autopilot::Autopilot::step	__aeabi_memcpy4
 call	5	core_autopilot::Autopilot::step	__aeabi_memcpy8
 call	1	core_autopilot::Autopilot::step	__aeabi_memmove4
-call	1	core_autopilot::Autopilot::step	core::slice::copy_from_slice_impl
 call	1	core_autopilot::Autopilot::step	core_autopilot::accel_cal::AccelCal::result
 call	5	core_autopilot::Autopilot::step	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
 call	5	core_autopilot::Autopilot::step	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
@@ -321,7 +318,7 @@ call	1	core_autopilot::Autopilot::step	core_math::ext::wrap_pi
 call	1	core_autopilot::Autopilot::step	core_mission::Mission::get
 call	1	core_autopilot::Autopilot::step	core_mission::valid
 call	1	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
-call	48	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
+call	47	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
 call	5	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible
 call	9	core_autopilot::Autopilot::step	core_types::vec::Vec3::is_finite
@@ -709,9 +706,9 @@ call	1	libm::math::tanf::tanf	__aeabi_f2d
 call	1	libm::math::tanf::tanf	libm::math::k_tanf::k_tanf
 call	1	libm::math::tanf::tanf	libm::math::rem_pio2f::rem_pio2f
 call	1	oxi_bus::Topic<T,_>::latest	(cold path)
-call	1	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy
+call	2	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy
 call	1	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy4
-call	1	oxi_bus::Topic<T,_>::latest	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
+call	2	oxi_bus::Topic<T,_>::latest	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 call	1	oxi_bus::Topic<T,_>::publish	(cold path)
 call	1	oxi_bus::Topic<T,_>::publish	__aeabi_memcpy4
 call	1	oxi_drivers::esc::dshot::command_frame	oxi_drivers::esc::dshot::frame

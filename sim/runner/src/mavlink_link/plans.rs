@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use core_types::{FenceItem, MissionError, MissionItem, RallyPoint};
 use oxi_mavlink::Frame;
 use oxi_report::plans::Medium;
+use oxi_report::plans::transfer::core_item;
 use oxi_report::plans::{Action, Reply, Room, Shelf, Transfer};
 
 use crate::{SITL_FENCE_ITEMS, SITL_MISSION_ITEMS, SITL_RALLY_POINTS, Sim};
@@ -76,12 +77,15 @@ impl SimPlans {
     pub fn new() -> Self {
         Self {
             shelf: Shelf::new(Room {
-                mission: leak(MissionItem::Land, SITL_MISSION_ITEMS),
-                mission_in: leak(MissionItem::Land, SITL_MISSION_ITEMS),
+                mission_capacity: SITL_MISSION_ITEMS,
+                staging: leak(
+                    MissionItem::Land,
+                    SITL_MISSION_ITEMS
+                        .max(SITL_FENCE_ITEMS)
+                        .max(SITL_RALLY_POINTS),
+                ),
                 fence: leak(FenceItem::EMPTY, SITL_FENCE_ITEMS),
-                fence_in: leak(FenceItem::EMPTY, SITL_FENCE_ITEMS),
                 rally: leak(RallyPoint::EMPTY, SITL_RALLY_POINTS),
-                rally_in: leak(RallyPoint::EMPTY, SITL_RALLY_POINTS),
             }),
             transfer: Transfer::new(),
             file: None,
@@ -95,6 +99,8 @@ impl SimPlans {
         let mut file = file;
         let mission = self.shelf.load(&mut file).to_vec();
         if !mission.is_empty() {
+            self.transfer
+                .loaded(u16::try_from(mission.len()).unwrap_or(u16::MAX));
             sim.upload_mission(mission);
         }
         self.file = Some(file);
@@ -116,6 +122,11 @@ impl SimPlans {
                 sim.upload_mission(self.shelf.staged_mission(n).to_vec());
                 None
             }
+            Action::ItemFromCore { seq, peer } => Some(core_item(
+                peer,
+                seq,
+                sim.autopilot().mission().get(usize::from(seq)),
+            )),
         }
     }
 

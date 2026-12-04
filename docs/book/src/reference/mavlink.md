@@ -318,7 +318,7 @@ a time, sequence 0 the first item (no home item, as PX4).
 | `MISSION_ITEM_INT` | the item asked for: checked at once (an unsupported command `UNSUPPORTED` (3), frame `UNSUPPORTED_FRAME` (2), value `INVALID` (5) ends the upload), then the next request; another sequence: the one asked for again; from another sender or of another type: ignored. An item not received in 1 s is asked again, five times, then `OPERATION_CANCELLED` (15) |
 | (last item) | fence and rally: in force, `ACCEPTED`; mission: handed to the core (`Inputs::mission`, so the log has it), `ACCEPTED` when it takes it, `DENIED` while a mission is being flown. The plan in force changes only then: a partial or refused upload leaves it as it was |
 | `MISSION_REQUEST_LIST` | `MISSION_COUNT` of that plan |
-| `MISSION_REQUEST_INT` | the item; one past the end: `INVALID_SEQUENCE` (13) |
+| `MISSION_REQUEST_INT` | the item (a mission item is read from the core's copy); one past the end: `INVALID_SEQUENCE` (13) |
 | `MISSION_CLEAR_ALL` | empties that plan only (type 255: all three); the mission's clear goes through the core like an upload |
 | another `MAV_MISSION_TYPE` | `UNSUPPORTED` |
 

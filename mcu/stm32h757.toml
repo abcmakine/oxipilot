@@ -81,7 +81,7 @@ verified = false
 # --- Plans (ADR-0057 NP1) ---
 #
 # How many items each plan takes (see mcu/stm32f405.toml): 1000 / 128 / 32
-# take about 77 KB of the AXI SRAM. A medium that keeps fewer lowers what
+# take about 49 KB of the AXI SRAM. A medium that keeps fewer lowers what
 # the vehicle accepts (the Cube's 32 KB FRAM, after the parameter slots:
 # 458 mission items).
 [plans]

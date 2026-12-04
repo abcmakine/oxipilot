@@ -5,19 +5,23 @@
 //! store's medium. One home for the firmware and the SITL, as the rest of
 //! this crate.
 //!
-//! - [`Shelf`]: the plans as the ground station sees them, in storage its
-//!   owner lends (the firmware's statics sized from the MCU table, the
-//!   SITL's allocation), and the upload being received, kept apart until
-//!   it is complete, so a partial upload leaves the plan in force;
+//! - [`Shelf`]: the fence and the rally points in force, and the upload
+//!   room the three plans share, in storage its owner lends (the
+//!   firmware's statics sized from the MCU table, the SITL's allocation);
+//!   an upload is kept there until it is complete, so a partial upload
+//!   leaves the plan in force;
 //! - [`transfer`]: the protocol, one transfer at a time;
-//! - [`convert`]: an item to and from `MISSION_ITEM_INT`.
+//! - [`convert`]: an item to and from `MISSION_ITEM_INT`;
+//! - [`staging`]: a fence item or rally point in the shared upload room.
 //!
-//! The core flies the mission from its own copy (`Inputs::mission`, so
-//! the log has it); a completed mission upload is handed to it and is in
-//! force once it answers `MissionAccepted`. Fence and rally are not used
-//! yet (NP5, NP6): they are in force once complete.
+//! The mission in force has one copy, the core's (`Inputs::mission`, so
+//! the log has it): a completed mission upload is handed to it and is in
+//! force once it answers `MissionAccepted`, and a mission download reads
+//! the core's items ([`Action::ItemFromCore`]). Fence and rally are not
+//! used yet (NP5, NP6): they are in force once complete.
 
 pub mod convert;
+pub mod staging;
 pub mod transfer;
 
 pub use core_mission::record::Medium;
@@ -51,40 +55,19 @@ impl<'a, T: Copy> List<'a, T> {
     pub fn capacity(&self) -> usize {
         self.items.len()
     }
-
-    fn set(&mut self, seq: usize, it: T) -> bool {
-        match self.items.get_mut(seq) {
-            Some(s) => {
-                *s = it;
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn copy_from(&mut self, from: &[T]) {
-        if let Some(d) = self.items.get_mut(..from.len()) {
-            d.copy_from_slice(from);
-            self.len = from.len();
-        }
-    }
 }
 
-/// The storage a [`Shelf`] borrows: each plan as kept, and each plan's
-/// upload room.
+/// The storage a [`Shelf`] borrows.
 pub struct Room<'a> {
-    /// The mission as kept (download, saving).
-    pub mission: &'a mut [MissionItem],
-    /// The mission upload being received.
-    pub mission_in: &'a mut [MissionItem],
-    /// The fence as kept.
+    /// Mission items the core holds (the storage lent to it).
+    pub mission_capacity: usize,
+    /// The upload room the three plans share; at least as long as the
+    /// largest plan (a plan's capacity is no more than this).
+    pub staging: &'a mut [MissionItem],
+    /// The fence in force.
     pub fence: &'a mut [FenceItem],
-    /// The fence upload being received.
-    pub fence_in: &'a mut [FenceItem],
-    /// The rally points as kept.
+    /// The rally points in force.
     pub rally: &'a mut [RallyPoint],
-    /// The rally upload being received.
-    pub rally_in: &'a mut [RallyPoint],
 }
 
 /// What happened to the plans kept on the medium at boot, or since.
@@ -98,14 +81,15 @@ pub enum Keeping {
     Failed,
 }
 
-/// The vehicle's three plans and the upload being received.
+/// The fence and rally points in force, the mission's length, and the
+/// upload being received.
 pub struct Shelf<'a> {
-    mission: List<'a, MissionItem>,
-    mission_in: List<'a, MissionItem>,
+    staging: &'a mut [MissionItem],
+    mission_capacity: usize,
+    /// Items of the core's mission (as it last accepted one).
+    mission_len: usize,
     fence: List<'a, FenceItem>,
-    fence_in: List<'a, FenceItem>,
     rally: List<'a, RallyPoint>,
-    rally_in: List<'a, RallyPoint>,
     /// The medium's slots; `None` without a medium.
     layout: Option<Layout>,
     kept: Kept,
@@ -117,34 +101,43 @@ impl<'a> Shelf<'a> {
     #[must_use]
     pub fn new(room: Room<'a>) -> Self {
         Self {
-            mission: List::new(room.mission),
-            mission_in: List::new(room.mission_in),
+            staging: room.staging,
+            mission_capacity: room.mission_capacity,
+            mission_len: 0,
             fence: List::new(room.fence),
-            fence_in: List::new(room.fence_in),
             rally: List::new(room.rally),
-            rally_in: List::new(room.rally_in),
             layout: None,
             kept: Kept::default(),
             keeping: Keeping::NoMedium,
         }
     }
 
+    fn ram_capacity(&self, kind: PlanKind) -> usize {
+        let own = match kind {
+            PlanKind::Mission => self.mission_capacity,
+            PlanKind::Fence => self.fence.capacity(),
+            PlanKind::Rally => self.rally.capacity(),
+        };
+        own.min(self.staging.len())
+    }
+
     /// Loads the plans kept on `m` (boot): from now on every plan put in
     /// force is saved there, and a plan's capacity is no more than the
-    /// medium holds. Returns the mission loaded, for the core.
+    /// medium holds. Returns the mission loaded, in the upload room, for
+    /// the core: hand it over and tell the transfer
+    /// ([`Transfer::loaded`]), so no upload overwrites it before the core
+    /// answers.
     pub fn load(&mut self, m: &mut (dyn Medium + 'static)) -> &[MissionItem] {
-        let room = [
-            self.mission.capacity().min(self.mission_in.capacity()),
-            self.fence.capacity().min(self.fence_in.capacity()),
-            self.rally.capacity().min(self.rally_in.capacity()),
-        ];
+        let room = PlanKind::ALL.map(|k| self.ram_capacity(k));
         let layout = Layout::new(m.len(), room);
         self.layout = Some(layout);
         self.keeping = Keeping::Kept;
-        self.mission.len = record::load(m, &layout, &mut self.kept, self.mission.items);
         self.fence.len = record::load(m, &layout, &mut self.kept, self.fence.items);
         self.rally.len = record::load(m, &layout, &mut self.kept, self.rally.items);
-        self.mission.items()
+        let n = self.ram_capacity(PlanKind::Mission);
+        let room = self.staging.get_mut(..n).unwrap_or(&mut []);
+        let len = record::load(m, &layout, &mut self.kept, room);
+        self.staging.get(..len).unwrap_or(&[])
     }
 
     /// How the plans are kept.
@@ -153,23 +146,19 @@ impl<'a> Shelf<'a> {
         self.keeping
     }
 
-    /// Items plan `kind` takes at most: the smaller of its storage and,
-    /// with a medium, what the medium keeps.
+    /// Items plan `kind` takes at most: the smaller of its storage, the
+    /// upload room and, with a medium, what the medium keeps.
     #[must_use]
     pub fn capacity(&self, kind: PlanKind) -> usize {
-        let ram = match kind {
-            PlanKind::Mission => self.mission.capacity().min(self.mission_in.capacity()),
-            PlanKind::Fence => self.fence.capacity().min(self.fence_in.capacity()),
-            PlanKind::Rally => self.rally.capacity().min(self.rally_in.capacity()),
-        };
+        let ram = self.ram_capacity(kind);
         self.layout.map_or(ram, |l| ram.min(l.room(kind)))
     }
 
     /// Items plan `kind` has in force.
     #[must_use]
-    pub fn len(&self, kind: PlanKind) -> usize {
+    pub const fn len(&self, kind: PlanKind) -> usize {
         match kind {
-            PlanKind::Mission => self.mission.len,
+            PlanKind::Mission => self.mission_len,
             PlanKind::Fence => self.fence.len,
             PlanKind::Rally => self.rally.len,
         }
@@ -179,12 +168,6 @@ impl<'a> Shelf<'a> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         PlanKind::ALL.iter().all(|&k| self.len(k) == 0)
-    }
-
-    /// The mission in force.
-    #[must_use]
-    pub fn mission(&self) -> &[MissionItem] {
-        self.mission.items()
     }
 
     /// The fence in force.
@@ -199,12 +182,13 @@ impl<'a> Shelf<'a> {
         self.rally.items()
     }
 
-    /// Item `seq` of plan `kind` for a download.
+    /// Item `seq` of the fence or the rally points for a download (the
+    /// mission's items are the core's: `None`).
     #[must_use]
     pub fn item(&self, kind: PlanKind, seq: u16) -> Option<MissionItemInt> {
         let i = usize::from(seq);
         match kind {
-            PlanKind::Mission => Some(convert::mission_to_mav(seq, *self.mission.items().get(i)?)),
+            PlanKind::Mission => None,
             PlanKind::Fence => Some(convert::fence_to_mav(seq, *self.fence.items().get(i)?)),
             PlanKind::Rally => Some(convert::rally_to_mav(seq, *self.rally.items().get(i)?)),
         }
@@ -215,16 +199,18 @@ impl<'a> Shelf<'a> {
     /// # Errors
     /// Its `MAV_MISSION_RESULT` when the item is refused.
     pub fn stage(&mut self, kind: PlanKind, seq: u16, m: &MissionItemInt) -> Result<(), u8> {
-        let i = usize::from(seq);
-        let ok = match kind {
-            PlanKind::Mission => self.mission_in.set(i, convert::mission_from_mav(m)?),
-            PlanKind::Fence => self.fence_in.set(i, convert::fence_from_mav(m)?),
-            PlanKind::Rally => self.rally_in.set(i, convert::rally_from_mav(m)?),
+        let it = match kind {
+            PlanKind::Mission => convert::mission_from_mav(m)?,
+            PlanKind::Fence => staging::from_fence(convert::fence_from_mav(m)?),
+            PlanKind::Rally => staging::from_rally(convert::rally_from_mav(m)?),
         };
-        if ok {
-            Ok(())
-        } else {
-            Err(oxi_mavlink::mission_result::NO_SPACE)
+        let fits = usize::from(seq) < self.ram_capacity(kind);
+        match self.staging.get_mut(usize::from(seq)) {
+            Some(s) if fits => {
+                *s = it;
+                Ok(())
+            }
+            _ => Err(oxi_mavlink::mission_result::NO_SPACE),
         }
     }
 
@@ -232,15 +218,12 @@ impl<'a> Shelf<'a> {
     /// core).
     #[must_use]
     pub fn staged_mission(&self, count: u16) -> &[MissionItem] {
-        self.mission_in
-            .items
-            .get(..usize::from(count))
-            .unwrap_or(&[])
+        self.staging.get(..usize::from(count)).unwrap_or(&[])
     }
 
     /// Puts the first `count` uploaded items of plan `kind` in force (for
-    /// the mission: once the core accepted them) and saves the plan on the
-    /// medium, if there is one.
+    /// the mission: once the core accepted them, and only its length is
+    /// noted here) and saves the plan on the medium, if there is one.
     ///
     /// # Errors
     /// The save failed: the plan is in force but not kept ([`Self::keeping`]
@@ -251,32 +234,43 @@ impl<'a> Shelf<'a> {
         count: u16,
         m: Option<&mut (dyn Medium + 'static)>,
     ) -> Result<(), SaveError> {
-        let n = usize::from(count);
+        let staged = self.staging.get(..usize::from(count)).unwrap_or(&[]);
         match kind {
-            PlanKind::Mission => self
-                .mission
-                .copy_from(self.mission_in.items.get(..n).unwrap_or(&[])),
-            PlanKind::Fence => self
-                .fence
-                .copy_from(self.fence_in.items.get(..n).unwrap_or(&[])),
-            PlanKind::Rally => self
-                .rally
-                .copy_from(self.rally_in.items.get(..n).unwrap_or(&[])),
+            PlanKind::Mission => self.mission_len = staged.len(),
+            PlanKind::Fence => {
+                let mut n: usize = 0;
+                for (d, s) in self.fence.items.iter_mut().zip(staged) {
+                    *d = staging::to_fence(*s);
+                    n = n.saturating_add(1);
+                }
+                self.fence.len = n;
+            }
+            PlanKind::Rally => {
+                let mut n: usize = 0;
+                for (d, s) in self.rally.items.iter_mut().zip(staged) {
+                    *d = staging::to_rally(*s);
+                    n = n.saturating_add(1);
+                }
+                self.rally.len = n;
+            }
         }
-        self.save(kind, m)
+        self.save(kind, count, m)
     }
 
     fn save(
         &mut self,
         kind: PlanKind,
+        count: u16,
         m: Option<&mut (dyn Medium + 'static)>,
     ) -> Result<(), SaveError> {
         let (Some(layout), Some(m)) = (self.layout, m) else {
             return Ok(());
         };
-
         let r = match kind {
-            PlanKind::Mission => record::save(m, &layout, &mut self.kept, self.mission.items()),
+            PlanKind::Mission => {
+                let staged = self.staging.get(..usize::from(count)).unwrap_or(&[]);
+                record::save(m, &layout, &mut self.kept, staged)
+            }
             PlanKind::Fence => record::save(m, &layout, &mut self.kept, self.fence.items()),
             PlanKind::Rally => record::save(m, &layout, &mut self.kept, self.rally.items()),
         };

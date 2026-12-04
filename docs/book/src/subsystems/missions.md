@@ -37,10 +37,17 @@ whole through `Inputs::mission`, so it is in the log and a replay flies
 the same mission; the core checks every item and refuses a mission while
 it is being flown (`MissionRejected`), as before.
 
-Besides the core's copy, the ground station's side (`oxi_report::plans::
-Shelf`) holds each plan as kept (for download and saving) and the upload
-being received: three copies of the mission, two of the fence and the
-rally points (about 21 KB of the F405's RAM, 77 KB of the H7's).
+The core's copy is the only copy of the mission in force: a download
+reads its items from the core (on the board, one at a time through the
+control interrupt, `plans::serve`). The ground station's side
+(`oxi_report::plans::Shelf`) holds the fence and the rally points in
+force and one upload room the three plans share (an upload is one plan
+at a time). A fence item or rally point waits there as a mission item
+that carries its fields without loss (`oxi_report::plans::staging`), so
+the room is one typed buffer and a mission upload is handed to the core
+as it is. RAM: two mission-sized buffers (24 B an item), the fence (16 B)
+and the rally points (12 B): about 13 KB on the F405 (GEPRC: 38 KB left
+for the stack, 32 KB required), 49 KB on the H7.
 
 ## Kept across a reboot
 

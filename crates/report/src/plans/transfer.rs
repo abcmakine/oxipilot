@@ -16,16 +16,18 @@
 //! being flown is refused (`DENIED`) as before.
 //!
 //! Download: `MISSION_REQUEST_LIST` gets `MISSION_COUNT`, each
-//! `MISSION_REQUEST_INT` its item (one past the end: `INVALID_SEQUENCE`).
+//! `MISSION_REQUEST_INT` its item (one past the end: `INVALID_SEQUENCE`);
+//! a mission item is read from the core ([`Action::ItemFromCore`]), which
+//! holds the only copy of the mission in force.
 //! `MISSION_CLEAR_ALL` clears one plan, or all three with type 255.
 
-use core_types::{MissionError, PlanKind};
+use core_types::{MissionError, MissionItem, PlanKind};
 use oxi_mavlink::{
     Endpoint, Frame, MissionAck, MissionClearAll, MissionCount, MissionItemInt, MissionRequestInt,
     MissionRequestList, mission_result, mission_type,
 };
 
-use super::Shelf;
+use super::{Shelf, convert};
 use core_mission::record::Medium;
 
 /// An item not received this long after it was asked for is asked again,
@@ -58,6 +60,14 @@ pub enum Action {
     /// [`Shelf::staged_mission`] to the core as `Inputs::mission`, then
     /// call [`Transfer::mission_answered`] with its answer.
     MissionToCore(u16),
+    /// A download asks for item `seq` of the mission: read it from the
+    /// core and send [`core_item`]`(peer, seq, item)`.
+    ItemFromCore {
+        /// The item asked for.
+        seq: u16,
+        /// Who asked.
+        peer: Endpoint,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +83,8 @@ struct Upload {
 #[derive(Clone, Copy, Debug)]
 struct Pending {
     count: u16,
-    peer: Endpoint,
+    /// Who to ack; `None` for the mission loaded at boot.
+    peer: Option<Endpoint>,
     /// The type the ack carries: the mission's, or 255 for a clear of all.
     ack_type: u8,
 }
@@ -94,6 +105,25 @@ fn ack(peer: Endpoint, result: u8, ty: u8) -> Reply {
     })
 }
 
+/// The reply to a download's request for mission item `seq`, `item` as
+/// the core holds it (`None`: it has no such item).
+#[must_use]
+pub fn core_item(peer: Endpoint, seq: u16, item: Option<MissionItem>) -> Reply {
+    match item {
+        Some(it) => {
+            let mut m = convert::mission_to_mav(seq, it);
+            m.target_system = peer.sysid;
+            m.target_component = peer.compid;
+            Reply::Item(m)
+        }
+        None => ack(
+            peer,
+            mission_result::INVALID_SEQUENCE,
+            mission_type::MISSION,
+        ),
+    }
+}
+
 fn request(peer: Endpoint, kind: PlanKind, seq: u16) -> Reply {
     Reply::Request(MissionRequestInt {
         seq,
@@ -111,6 +141,19 @@ impl Transfer {
             upload: None,
             pending: None,
         }
+    }
+
+    /// The mission loaded at boot was handed to the core
+    /// ([`Shelf::load`]): it stays in the upload room, and no upload
+    /// starts, until the core answers ([`Self::mission_answered`], which
+    /// then sends nothing).
+    pub fn loaded(&mut self, count: u16) {
+        self.upload = None;
+        self.pending = Some(Pending {
+            count,
+            peer: None,
+            ack_type: mission_type::MISSION,
+        });
     }
 
     /// Whether an upload is being received or a mission awaits the core.
@@ -147,6 +190,7 @@ impl Transfer {
             }
         } else if let Some(r) = f.parse::<MissionRequestInt>() {
             match PlanKind::from_mav(r.mission_type) {
+                Some(PlanKind::Mission) => Action::ItemFromCore { seq: r.seq, peer },
                 Some(kind) => match shelf.item(kind, r.seq) {
                     Some(mut it) => {
                         it.target_system = peer.sysid;
@@ -268,7 +312,7 @@ impl Transfer {
         if kind == PlanKind::Mission {
             self.pending = Some(Pending {
                 count,
-                peer,
+                peer: Some(peer),
                 ack_type,
             });
             return Action::MissionToCore(count);
@@ -291,6 +335,8 @@ impl Transfer {
         let p = self.pending.take()?;
         let result = match answer {
             Ok(()) => {
+                // The mission loaded at boot is kept already.
+                let medium = if p.peer.is_some() { medium } else { None };
                 let _ = shelf.commit(PlanKind::Mission, p.count, medium);
                 mission_result::ACCEPTED
             }
@@ -298,7 +344,7 @@ impl Transfer {
             Err(MissionError::InvalidItem { .. }) => mission_result::INVALID,
             Err(MissionError::Busy) => mission_result::DENIED,
         };
-        Some(ack(p.peer, result, p.ack_type))
+        Some(ack(p.peer?, result, p.ack_type))
     }
 
     /// Asks again for an item not received in time, or gives the upload

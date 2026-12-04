@@ -781,6 +781,7 @@ fn TIM6_DAC() {
         if inputs.mission.is_some() {
             plans::answered(&o);
         }
+        plans::serve(&c.ap);
         let c0 = cycles();
         at[1] = c0.wrapping_sub(before);
         c.log.step(t, &inputs, &o);

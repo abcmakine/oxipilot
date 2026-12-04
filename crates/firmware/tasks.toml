@@ -785,6 +785,12 @@ writes = ["boot", "control", "mavlink_usb", "radio_link"]
 share = "core"
 work = "a handshake: the link offers (Release), the control interrupt takes and answers; the offered items are read by the step from the I/O side's storage"
 
+[[shared]]
+statics = ["plans::ASK", "plans::GOT"]   # a download's request for an item of the core's mission and the control interrupt's answer
+writes = ["control", "mavlink_usb", "radio_link"]
+share = "core"
+work = "a handshake: the link asks (Release), the control interrupt answers under a critical section; a second core would read the core's mission across cores"
+
 # ports.rs
 
 [[shared]]

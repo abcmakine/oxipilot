@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The plans over the mission protocol: what a ground station sees.
 
-use super::transfer::{Action, RETRIES, RETRY_MS, Reply, Transfer};
+use super::transfer::{Action, RETRIES, RETRY_MS, Reply, Transfer, core_item};
 use super::*;
 use core_types::{FenceShape, MissionError};
 use oxi_mavlink::{
@@ -47,36 +47,29 @@ impl Medium for Ram {
     }
 }
 
-/// Storage for a shelf: 6 mission items, 5 fence items, 3 rally points.
+/// Storage for a shelf: a core of 6 mission items, 5 fence items, 3
+/// rally points, the upload room of 6.
 struct Store {
-    m: [MissionItem; 6],
-    mi: [MissionItem; 6],
+    staging: [MissionItem; 6],
     f: [FenceItem; 5],
-    fi: [FenceItem; 5],
     r: [RallyPoint; 3],
-    ri: [RallyPoint; 3],
 }
 
 impl Store {
     fn new() -> Self {
         Self {
-            m: [MissionItem::Land; 6],
-            mi: [MissionItem::Land; 6],
+            staging: [MissionItem::Land; 6],
             f: [FenceItem::EMPTY; 5],
-            fi: [FenceItem::EMPTY; 5],
             r: [RallyPoint::EMPTY; 3],
-            ri: [RallyPoint::EMPTY; 3],
         }
     }
 
     fn shelf(&mut self) -> Shelf<'_> {
         Shelf::new(Room {
-            mission: &mut self.m,
-            mission_in: &mut self.mi,
+            mission_capacity: 6,
+            staging: &mut self.staging,
             fence: &mut self.f,
-            fence_in: &mut self.fi,
             rally: &mut self.r,
-            rally_in: &mut self.ri,
         })
     }
 }
@@ -178,6 +171,9 @@ fn each_plan_uploads_and_downloads_by_its_own_type() {
         acked(upload(&mut t, &mut shelf, None, 0, &[wp(0), wp(1)])),
         ok
     );
+    // What the core was handed (it holds the mission in force).
+    let core = shelf.staged_mission(2).to_vec();
+    assert_eq!(core[1], convert::mission_from_mav(&wp(1)).unwrap());
     let fence = [vertex(0), vertex(10), vertex(20)];
     assert_eq!(acked(upload(&mut t, &mut shelf, None, 1, &fence)), ok);
     assert_eq!(
@@ -186,7 +182,7 @@ fn each_plan_uploads_and_downloads_by_its_own_type() {
     );
     assert_eq!(
         (
-            shelf.mission().len(),
+            shelf.len(PlanKind::Mission),
             shelf.fence().len(),
             shelf.rally().len()
         ),
@@ -210,7 +206,7 @@ fn each_plan_uploads_and_downloads_by_its_own_type() {
             matches!(a, Action::Send(Reply::Count(MissionCount { count, mission_type, .. })) if count == n && mission_type == ty),
             "{a:?}"
         );
-        let a = t.handle(
+        let mut a = t.handle(
             &frame_of(&MissionRequestInt {
                 seq: n - 1,
                 mission_type: ty,
@@ -220,6 +216,10 @@ fn each_plan_uploads_and_downloads_by_its_own_type() {
             &mut shelf,
             None,
         );
+        if let Action::ItemFromCore { seq, peer } = a {
+            assert_eq!(ty, 0);
+            a = Action::Send(core_item(peer, seq, core.get(usize::from(seq)).copied()));
+        }
         let Action::Send(Reply::Item(it)) = a else {
             panic!("{a:?}")
         };
@@ -227,7 +227,7 @@ fn each_plan_uploads_and_downloads_by_its_own_type() {
             (it.seq, it.mission_type, it.target_system),
             (n - 1, ty, 255)
         );
-        let a = t.handle(
+        let mut a = t.handle(
             &frame_of(&MissionRequestInt {
                 seq: n,
                 mission_type: ty,
@@ -237,11 +237,26 @@ fn each_plan_uploads_and_downloads_by_its_own_type() {
             &mut shelf,
             None,
         );
+        if let Action::ItemFromCore { seq, peer } = a {
+            a = Action::Send(core_item(peer, seq, core.get(usize::from(seq)).copied()));
+        }
         assert_eq!(acked(a), mission_result::INVALID_SEQUENCE);
     }
     // Downloaded items read back as uploaded.
-    assert_eq!(shelf.item(PlanKind::Mission, 1).map(|m| m.x), Some(wp(1).x));
+    assert_eq!(
+        core_item(GCS, 1, core.get(1).copied()),
+        Reply::Item(MissionItemInt {
+            target_system: 255,
+            target_component: 190,
+            ..convert::mission_to_mav(1, core[1])
+        })
+    );
+    assert_eq!(convert::mission_to_mav(1, core[1]).x, wp(1).x);
     assert_eq!(shelf.item(PlanKind::Rally, 0).map(|m| m.z), Some(30.0));
+    assert_eq!(
+        shelf.item(PlanKind::Fence, 2).map(|m| m.x),
+        Some(vertex(20).x)
+    );
 }
 
 #[test]
@@ -298,9 +313,54 @@ fn a_partial_upload_leaves_the_previous_plan_in_force() {
     assert!(
         matches!(last, Reply::Ack(MissionAck { result, .. }) if result == mission_result::OPERATION_CANCELLED)
     );
-    assert_eq!(shelf.mission().len(), 1);
-    assert_eq!(shelf.item(PlanKind::Mission, 0).map(|m| m.x), Some(wp(0).x));
+    // Nothing went to the core: the mission in force is its one item.
+    assert_eq!(shelf.len(PlanKind::Mission), 1);
     assert!(!t.busy());
+}
+
+#[test]
+fn a_partial_fence_upload_leaves_the_fence_and_rally_in_force() {
+    let mut st = Store::new();
+    let mut shelf = st.shelf();
+    let mut t = Transfer::new();
+    upload(
+        &mut t,
+        &mut shelf,
+        None,
+        1,
+        &[vertex(0), vertex(1), vertex(2)],
+    );
+    upload(&mut t, &mut shelf, None, 2, &[rally_pt(4)]);
+    let fence = shelf.fence().to_vec();
+    let rally = shelf.rally().to_vec();
+    // Five announced (the shared upload room is overwritten), two sent.
+    let _ = t.handle(
+        &frame_of(&MissionCount {
+            count: 5,
+            mission_type: 1,
+            ..MissionCount::default()
+        }),
+        0,
+        &mut shelf,
+        None,
+    );
+    for k in 0..2u16 {
+        let _ = t.handle(
+            &frame_of(&MissionItemInt {
+                seq: k,
+                ..vertex(100)
+            }),
+            0,
+            &mut shelf,
+            None,
+        );
+    }
+    let mut now = 0;
+    while !matches!(t.poll(now), Some(Reply::Ack(_))) {
+        now += RETRY_MS;
+    }
+    assert_eq!(shelf.fence(), fence.as_slice());
+    assert_eq!(shelf.rally(), rally.as_slice());
 }
 
 #[test]
@@ -426,7 +486,7 @@ fn a_mission_the_core_refuses_is_acked_with_its_reason_and_not_put_in_force() {
         .mission_answered(Err(MissionError::Busy), &mut shelf, None)
         .unwrap();
     assert!(matches!(r, Reply::Ack(MissionAck { result, .. }) if result == mission_result::DENIED));
-    assert_eq!(shelf.mission().len(), 0);
+    assert_eq!(shelf.len(PlanKind::Mission), 0);
 }
 
 #[test]
@@ -476,6 +536,24 @@ fn a_reboot_keeps_each_plan() {
     let mission = shelf.load(&mut ram).to_vec();
     assert_eq!(mission.len(), 3);
     assert_eq!(mission[2], convert::mission_from_mav(&wp(2)).unwrap());
+    // Handed to the core: no upload overwrites it until the core answers,
+    // and its answer acks no one.
+    let mut t = Transfer::new();
+    t.loaded(3);
+    let busy = t.handle(
+        &frame_of(&MissionCount {
+            count: 1,
+            mission_type: 2,
+            ..MissionCount::default()
+        }),
+        0,
+        &mut shelf,
+        Some(&mut ram),
+    );
+    assert_eq!(acked(busy), mission_result::DENIED);
+    assert_eq!(t.mission_answered(Ok(()), &mut shelf, Some(&mut ram)), None);
+    assert_eq!(shelf.len(PlanKind::Mission), 3);
+    assert!(!t.busy());
     assert_eq!(shelf.fence().len(), 0);
     assert_eq!(shelf.rally().len(), 2);
     assert_eq!(

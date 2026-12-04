@@ -17,19 +17,28 @@
 //! ([`ANSWER`]) from the step's events, and the link acks with it. The
 //! mission loaded at boot is offered the same way, with no one to ack.
 //!
+//! **One copy of the mission.** The core's copy is the mission in force;
+//! a download reads its items from the control interrupt one at a time
+//! ([`ASK`], [`GOT`], [`serve`]), so RAM holds the core's mission, one
+//! upload room shared by the three plans, and the fence and rally points.
+//!
 //! **The medium.** Where the board's parameter store can be written while
 //! the loop runs (the H7's FRAM: `param_flash::plans_*`, the area after
 //! the parameter slots), every plan put in force is saved there and
 //! loaded at boot; elsewhere (the F405, whose store erase stalls the
 //! code) there is none yet and the plans last until the power cycle.
 
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
+use core::cell::Cell;
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
 use core_autopilot::Autopilot;
 use core_types::{Event, FenceItem, FenceShape, MissionError, MissionItem, Outputs, RallyPoint};
+use embassy_sync::blocking_mutex::Mutex as IsrMutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
+use oxi_mavlink::Endpoint;
 use oxi_mavlink::{Frame, MAX_FRAME_LEN, Message, encode};
+use oxi_report::plans::transfer::core_item;
 use oxi_report::plans::{Action, Medium, Reply, Room, Shelf, Transfer};
 use platform_embassy::param_flash;
 use static_cell::ConstStaticCell;
@@ -39,6 +48,12 @@ use crate::link::{Transport, VEHICLE, write};
 const M: usize = crate::layout::PLAN_MISSION;
 const F: usize = crate::layout::PLAN_FENCE;
 const R: usize = crate::layout::PLAN_RALLY;
+/// The upload room: the largest plan.
+const S: usize = max(M, max(F, R));
+
+const fn max(a: usize, b: usize) -> usize {
+    if a > b { a } else { b }
+}
 
 /// All-zero placeholders, so the storage is zero-initialised RAM.
 const NO_ITEM: MissionItem = MissionItem::Takeoff { alt_m: 0.0 };
@@ -48,27 +63,22 @@ const NO_FENCE: FenceItem = FenceItem {
     lon_1e7: 0,
 };
 
-/// The plans' storage: the core's mission, then each plan as kept and its
-/// upload room.
+/// The plans' storage: the core's mission (the one copy of the mission in
+/// force), the upload room the three plans share, the fence and the rally
+/// points in force.
 struct Storage {
     core: [MissionItem; M],
-    mission: [MissionItem; M],
-    mission_in: [MissionItem; M],
+    staging: [MissionItem; S],
     fence: [FenceItem; F],
-    fence_in: [FenceItem; F],
     rally: [RallyPoint; R],
-    rally_in: [RallyPoint; R],
 }
 
 /// Taken once, at boot ([`boot`]).
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage {
     core: [NO_ITEM; M],
-    mission: [NO_ITEM; M],
-    mission_in: [NO_ITEM; M],
+    staging: [NO_ITEM; S],
     fence: [NO_FENCE; F],
-    fence_in: [NO_FENCE; F],
     rally: [RallyPoint::EMPTY; R],
-    rally_in: [RallyPoint::EMPTY; R],
 });
 
 /// The shelf and the transfer, used by the links (both on the I/O
@@ -94,6 +104,16 @@ static OFFER_LEN: AtomicUsize = AtomicUsize::new(0);
 /// [`answer_code`].
 static ANSWER: AtomicU8 = AtomicU8::new(NO_ANSWER);
 const NO_ANSWER: u8 = 0;
+
+/// A download's request for an item of the core's mission: 0, or 1 + its
+/// index (set by the link, Release; cleared by the control interrupt).
+static ASK: AtomicU32 = AtomicU32::new(0);
+/// The control interrupt's answer to [`ASK`]: the index and the core's
+/// item there (`None`: it has none).
+static GOT: IsrMutex<CriticalSectionRawMutex, Cell<Option<(u16, Option<MissionItem>)>>> =
+    IsrMutex::new(Cell::new(None));
+/// How long a download waits for the control interrupt, in 250 µs polls.
+const ASK_POLLS: u32 = 80;
 
 /// The parameter store's medium, where it can hold plans.
 struct Store;
@@ -129,23 +149,23 @@ pub fn boot(ap: &mut Autopilot) {
     let s = STORAGE.take();
     ap.lend_mission_storage(&mut s.core);
     let mut shelf = Shelf::new(Room {
-        mission: &mut s.mission,
-        mission_in: &mut s.mission_in,
+        mission_capacity: M,
+        staging: &mut s.staging,
         fence: &mut s.fence,
-        fence_in: &mut s.fence_in,
         rally: &mut s.rally,
-        rally_in: &mut s.rally_in,
     });
+    let mut transfer = Transfer::new();
     if let Some(mut m) = store() {
         let loaded = shelf.load(&mut m);
         if !loaded.is_empty() {
             offer(loaded);
+            transfer.loaded(u16::try_from(loaded.len()).unwrap_or(u16::MAX));
         }
     }
     if let Ok(mut g) = PLANS.try_lock() {
         *g = Some(Plans {
             shelf,
-            transfer: Transfer::new(),
+            transfer,
             radio: false,
         });
     }
@@ -193,6 +213,36 @@ pub fn answered(o: &Outputs) {
         .unwrap_or(answer_code(MissionError::Busy));
     ANSWER.store(a, Ordering::Relaxed);
     OFFERED.store(false, Ordering::Release);
+}
+
+/// The control interrupt, after the step: answers a download's request
+/// for an item of the core's mission.
+pub fn serve(ap: &Autopilot) {
+    let a = ASK.load(Ordering::Acquire);
+    if a == 0 {
+        return;
+    }
+    let seq = u16::try_from(a.wrapping_sub(1)).unwrap_or(u16::MAX);
+    let item = ap.mission().get(usize::from(seq));
+    GOT.lock(|g| g.set(Some((seq, item))));
+    ASK.store(0, Ordering::Release);
+}
+
+/// Item `seq` of the core's mission, through the control interrupt; `None`
+/// when it did not answer in time (no reply: the peer asks again).
+async fn from_core(seq: u16) -> Option<Option<MissionItem>> {
+    GOT.lock(|g| g.set(None));
+    ASK.store(u32::from(seq).wrapping_add(1), Ordering::Release);
+    for _ in 0..ASK_POLLS {
+        embassy_time::Timer::after_micros(250).await;
+        if let Some((s, item)) = GOT.lock(Cell::take)
+            && s == seq
+        {
+            return Some(item);
+        }
+    }
+    ASK.store(0, Ordering::Relaxed);
+    None
 }
 
 fn take_answer() -> Option<Result<(), MissionError>> {
@@ -243,7 +293,8 @@ pub async fn handle(f: &Frame, radio: bool, class: &mut Transport, seq: &mut u8)
     if !is_plan_frame(f) {
         return false;
     }
-    let reply = {
+    let mut ask: Option<(u16, Endpoint)> = None;
+    let mut reply = {
         let mut g = PLANS.lock().await;
         let Some(p) = g.as_mut() else {
             return true;
@@ -252,6 +303,10 @@ pub async fn handle(f: &Frame, radio: bool, class: &mut Transport, seq: &mut u8)
         let medium = store.as_mut().map(|m| m as &mut (dyn Medium + 'static));
         match p.transfer.handle(f, now_ms(), &mut p.shelf, medium) {
             Action::None => None,
+            Action::ItemFromCore { seq, peer } => {
+                ask = Some((seq, peer));
+                None
+            }
             Action::Send(r) => {
                 if p.transfer.busy() {
                     p.radio = radio;
@@ -265,6 +320,11 @@ pub async fn handle(f: &Frame, radio: bool, class: &mut Transport, seq: &mut u8)
             }
         }
     };
+    if let Some((s, peer)) = ask
+        && let Some(item) = from_core(s).await
+    {
+        reply = Some(core_item(peer, s, item));
+    }
     if let Some(r) = reply {
         send(r, class, seq).await;
     }

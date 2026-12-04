@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	44758 insns	143278 bytes	183 functions
+# total	44763 insns	143294 bytes	182 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -34,7 +34,7 @@ fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver
 fn	116	312	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2438	7352	0	TIM6_DAC
+fn	2456	7408	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -72,10 +72,9 @@ fn	554	1560	0	compiler_builtins::mem::memmove
 fn	16	40	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
 fn	43	102	0	core::ops::range::RangeInclusive<Idx>::contains
-fn	13	32	0	core::slice::copy_from_slice_impl
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	7086	22796	0	core_autopilot::Autopilot::step
+fn	7086	22788	0	core_autopilot::Autopilot::step
 fn	95	336	0	core_autopilot::accel_cal::AccelCal::result
 fn	290	868	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
 fn	127	348	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
@@ -224,13 +223,14 @@ call	1	<u64 as core::ops::arith::AddAssign>::add_assign	(cold path)
 call	1	TIM6_DAC	(cold path)
 call	3	TIM6_DAC	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
 call	1	TIM6_DAC	__aeabi_memclr4
-call	22	TIM6_DAC	__aeabi_memcpy
+call	24	TIM6_DAC	__aeabi_memcpy
 call	1	TIM6_DAC	__aeabi_memcpy4
 call	6	TIM6_DAC	__aeabi_memcpy8
 call	4	TIM6_DAC	__aeabi_uldivmod
 call	2	TIM6_DAC	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 call	1	TIM6_DAC	core_autopilot::Autopilot::step
 call	1	TIM6_DAC	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
+call	1	TIM6_DAC	core_mission::Mission::get
 call	3	TIM6_DAC	core_types::event::EventQueue::iter
 call	12	TIM6_DAC	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 call	2	TIM6_DAC	firmware::log::Feed::flush
@@ -260,8 +260,6 @@ call	1	__aeabi_uldivmod	__udivmoddi4
 call	1	__divmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	1	__udivmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	2	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index	(cold path)
-call	1	core::slice::copy_from_slice_impl	(cold path)
-call	1	core::slice::copy_from_slice_impl	__aeabi_memcpy4
 call	8	core_allocation::desaturate	fmaxf
 call	2	core_allocation::desaturate	fminf
 call	2	core_autopilot::Autopilot::step	(cold path)
@@ -270,10 +268,9 @@ call	1	core_autopilot::Autopilot::step	<core_types::vec::Vec3 as core_math::ext:
 call	3	core_autopilot::Autopilot::step	__aeabi_f2lz
 call	1	core_autopilot::Autopilot::step	__aeabi_l2f
 call	1	core_autopilot::Autopilot::step	__aeabi_memclr8
-call	3	core_autopilot::Autopilot::step	__aeabi_memcpy4
+call	4	core_autopilot::Autopilot::step	__aeabi_memcpy4
 call	4	core_autopilot::Autopilot::step	__aeabi_memcpy8
 call	1	core_autopilot::Autopilot::step	__aeabi_memmove4
-call	1	core_autopilot::Autopilot::step	core::slice::copy_from_slice_impl
 call	1	core_autopilot::Autopilot::step	core_autopilot::accel_cal::AccelCal::result
 call	4	core_autopilot::Autopilot::step	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
 call	4	core_autopilot::Autopilot::step	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command

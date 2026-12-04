@@ -94,10 +94,11 @@ backend = "cpu"
 
 # --- Plans (ADR-0057 NP1) ---
 #
-# How many items each plan takes: the firmware's static storage, three
-# copies of the mission (the core's, the one served to a ground station,
-# the upload being received; 24 B an item) and two of the fence (16 B) and
-# rally points (12 B): 256 / 64 / 16 take about 21 KB of the 128 KB SRAM.
+# How many items each plan takes: the firmware's static storage, the
+# core's mission (the one copy in force; 24 B an item), one upload room
+# the three plans share (as large as the largest), the fence (16 B an
+# item) and the rally points (12 B): 256 / 64 / 16 take about 13 KB of the
+# 128 KB SRAM (the GEPRC keeps 38 KB for the stack; 48 B a mission item).
 # A medium that keeps fewer lowers what the vehicle accepts.
 [plans]
 mission = 256
