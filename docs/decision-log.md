@@ -483,3 +483,5 @@ marked "not used" was not used on `main` when the log was split
 | DL418 | 2026-12-04 | Owner, coordinator | Navigation to cover PX4's capabilities: plan ADR-0057 (proposed), stages NP1..NP13 on the ADR-0056 navigator, five open questions |
 | DL419 | 2026-12-04 | Owner | ADR-0057 accepted with its five recommendations; implementation starts with NP1 |
 | DL420 | 2026-12-04 | Worker session | ADR-0052 FW7: the JSBSim flying wing `oxiwing` (FW4 numbers, servo lag, hand launch in the adapter) and the plane profile in the `jsbsim` gate, checked by sim-runner on the true attitude |
+| DL-new-fw8althold | 2026-12-04 | Worker session | ADR-0052 FW8: the plane's AltHold, an energy controller without airspeed (pitch on the height, throttle around `FW_THR_TRIM` plus the climb's energy, climb and pitch capped at low throttle), and launch detection off by default |
+| DL-new-fw8jsbsim | 2026-12-04 | Worker session | ADR-0052 FW8: the JSBSim plane profile adds launch detection and an AltHold hold and climb; the gate's wing run is 72 s |
