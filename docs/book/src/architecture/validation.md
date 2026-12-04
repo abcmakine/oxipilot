@@ -5,7 +5,7 @@ Plan §6.5 names four tools. Status:
 | Tool | What it proves | Status |
 |---|---|---|
 | **SITL** (`sim-runner`) | The core flies a physics model, faster than real time, in CI | In use: flight, failsafe, compliance, mission, estimator and watchdog tests; TOML regression scenarios |
-| **External simulator** (`oxi-simlink`) | The same core against an independent physics engine | JSBSim gate: hold, landing, and the replay of that flight bit-exact |
+| **External simulator** (`oxi-simlink`) | The same core against an independent physics engine | JSBSim gate: the quad's hold and landing, the flying wing's Stabilize flight (FW7), and the replay of each bit-exact |
 | **Replay** (`replay`) | A logged flight re-runs in the core and gives the same outputs | In use; the log header carries the whole `Config` (ADR-0006) |
 | **SIH** (physics on the MCU) | The core on the real MCU without sensors | Not yet (`sim-physics` is already `no_std` for it) |
 | **HIL** (`platform-hil`) | Real MCU, host physics over a link | Crate exists, not yet used |
@@ -65,6 +65,43 @@ demanded way, full pitch-up held that stalls it (the angle of attack far
 past 14°, the nose falling through the horizon), and the flying wing's
 launch, glide and roll. Stabilize and the plane's failsafes come with
 FW5 on this plant.
+
+## The external simulator: JSBSim
+
+`sim-runner --external ADDR` serves the core over `oxi-simlink` to an
+adapter that owns the physics; `sim/jsbsim/oxi_jsbsim.py` is the JSBSim
+one. Two vehicles, each an aircraft file of our own in
+`sim/jsbsim/aircraft/`:
+
+- **The quad** (`oxiquad`): the rotors are external forces the adapter
+  computes. sim-runner flies the hover profile (5 m in PositionHold, hold,
+  land) and `--expect-hover` checks it.
+- **The flying wing** (`oxiwing`, ADR-0052 FW7): the FW4 plant's
+  `flying_wing_800g` numbers written as a JSBSim aerodynamics file
+  (lift and drag tables in the angle of attack with the same stall,
+  surface, stability and damping coefficients), the elevons behind a
+  25 ms servo lag in the file's flight control, the propeller in the
+  adapter (the plant's thrust law). Written from the coefficient form,
+  not from any bundled aircraft. Run with `--vehicle flying-wing` on
+  sim-runner and `--vehicle wing` on the adapter. The adapter holds the
+  wing still and level 1.8 m up (the accelerometer reads gravity only),
+  then at 6 s a 0.2 s push carries its weight and throws it level at
+  11 m/s, as the FW4 hand. sim-runner's plane profile
+  (`sim_runner::external_plane`): arm, Stabilize, 60 % throttle; level;
+  full right roll 14 - 20 s; centred; pitch stick 30 % back 24 - 28 s
+  (7.5° nose up); the transmitter silent from 32 s. `--expect-plane`
+  checks on the true attitude: wings level 8 - 14 s (roll within ±5°,
+  pitch -3 .. 10°), the bank 16 - 20 s within 35 .. 50° (`FW_R_LIM`
+  45°), level again 22 - 24 s, the pitch 25.5 - 28 s within 4.5 .. 10.5°,
+  the failsafe circle from 42 s within 11 .. 19° (`FW_FS_BANK` 15°) in
+  a failsafe mode, never below 0.3 m after the throw (DL-new).
+
+The `jsbsim` gate runs both and replays each log with tolerance 0
+(`target/jsbsim.oxl`, `target/jsbsim_wing.oxl`). JSBSim's wing and the FW4
+plant share their numbers but not their code: the integration, the
+atmosphere, the axes of lift and drag, the servo lag and the hand are
+JSBSim's or the adapter's, so a controller that only flies because of a
+quirk of our plant shows here.
 
 ## Determinism
 

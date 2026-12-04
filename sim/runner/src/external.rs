@@ -200,7 +200,6 @@ impl ProfileState {
         (rc, cmds)
     }
 }
-
 /// Waits for the external simulator at the `bind` address and flies the profile to the end.
 ///
 /// The run ends if the simulator sends no frame for `idle_timeout`.
@@ -214,11 +213,115 @@ pub fn run_external(
     log: Option<Box<dyn Write>>,
     idle_timeout: StdDuration,
 ) -> io::Result<ExternalSummary> {
+    let mut pilot = HoverPilot {
+        prof: ProfileState {
+            p: profile,
+            phase: Phase::Ground,
+            phase_t_us: 0,
+            hold_ref: f32::NAN,
+            hold_ref_ne: [0.0; 2],
+            next_rc_us: 0,
+        },
+        sum: ExternalSummary::default(),
+        airborne: false,
+    };
+    let link = serve(
+        bind,
+        Autopilot::new(Config::sitl()),
+        log,
+        idle_timeout,
+        &mut pilot,
+    )?;
+    let mut sum = pilot.sum;
+    sum.frames = link.frames;
+    sum.rejected = link.rejected;
+    sum.first_reject = link.first_reject;
+    Ok(sum)
+}
+
+/// What drives an external run: the sticks and commands of every step, and
+/// what it watches of the true state after the core's step.
+pub(crate) trait Pilot {
+    /// This step's RC frame and commands, `last` the core's previous output.
+    fn inputs(&mut self, t_us: u64, last: Option<&Outputs>) -> (Option<RcInput>, Vec<Command>);
+    /// The frame the core stepped on and its output.
+    fn observe(&mut self, f: &SensorFrame, out: &Outputs);
+}
+
+/// The link's own counts of a run.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LinkCounts {
+    pub frames: u64,
+    pub rejected: u64,
+    pub first_reject: Option<(usize, oxi_simlink::Error)>,
+}
+
+struct HoverPilot {
+    prof: ProfileState,
+    sum: ExternalSummary,
+    airborne: bool,
+}
+
+impl Pilot for HoverPilot {
+    fn inputs(&mut self, t_us: u64, last: Option<&Outputs>) -> (Option<RcInput>, Vec<Command>) {
+        self.prof.inputs(t_us, last)
+    }
+
+    fn observe(&mut self, f: &SensorFrame, out: &Outputs) {
+        let (prof, sum) = (&mut self.prof, &mut self.sum);
+        // Summary: based on the true state.
+        sum.armed |= out.mode.allows_armed();
+        sum.poshold |= out.mode == FlightMode::PositionHold;
+        sum.final_mode = out.mode;
+        if f.has(flag::TRUTH) {
+            let alt = -f.truth_pos_ned_m[2];
+            sum.max_alt_m = sum.max_alt_m.max(alt);
+            if alt > 0.5 {
+                self.airborne = true;
+            }
+            // The hold measurement starts after 3 s: at the moment the stick is released the vehicle is still
+            // at climb speed and overshoots the target before settling back; what
+            // we want to measure is the hold error, not the overshoot.
+            let settled = f.t_us.saturating_sub(prof.phase_t_us) >= 3_000_000;
+            if prof.phase == Phase::Hold && settled {
+                let ne = [f.truth_pos_ned_m[0], f.truth_pos_ned_m[1]];
+                if prof.hold_ref.is_nan() {
+                    prof.hold_ref = alt;
+                    prof.hold_ref_ne = ne;
+                }
+                sum.hold_dev_m = sum.hold_dev_m.max((alt - prof.hold_ref).abs());
+                sum.hold_tilt_deg = sum.hold_tilt_deg.max(tilt_deg(f.truth_att));
+                let (dn, de) = (ne[0] - prof.hold_ref_ne[0], ne[1] - prof.hold_ref_ne[1]);
+                sum.hold_horiz_m = sum.hold_horiz_m.max((dn * dn + de * de).sqrt());
+            }
+            if self.airborne && sum.touchdown_mps.is_none() && alt < 0.05 {
+                sum.touchdown_mps = Some(f.truth_vel_ned_mps[2].max(0.0));
+            }
+        }
+        if prof.phase == Phase::Done && !out.mode.allows_armed() {
+            sum.completed = sum.touchdown_mps.is_some();
+        }
+    }
+}
+
+/// Serves the core `ap` to the simulator at `bind` until it falls silent for
+/// `idle_timeout`, with `pilot` at the sticks; the log, when given, starts
+/// with `ap`'s header.
+///
+/// # Errors
+///
+/// If the socket cannot be opened or the log cannot be written.
+pub(crate) fn serve(
+    bind: SocketAddr,
+    mut ap: Autopilot,
+    log: Option<Box<dyn Write>>,
+    idle_timeout: StdDuration,
+    pilot: &mut dyn Pilot,
+) -> io::Result<LinkCounts> {
     let sock = UdpSocket::bind(bind)?;
     // The first frame is awaited longer: the adapter (JSBSim loading, the first-launch
     // scan of a new .exe on Windows) may start late.
     sock.set_read_timeout(Some(idle_timeout.max(StdDuration::from_secs(60))))?;
-    let mut ap = Autopilot::new(Config::sitl());
     let mut log = log;
     if let Some(w) = &mut log {
         let c = ap.config();
@@ -238,18 +341,9 @@ pub fn run_external(
             write_frame(w.as_mut(), |b| oxi_log::write_params(&h.params, k, b))?;
         }
     }
-    let mut prof = ProfileState {
-        p: profile,
-        phase: Phase::Ground,
-        phase_t_us: 0,
-        hold_ref: f32::NAN,
-        hold_ref_ne: [0.0; 2],
-        next_rc_us: 0,
-    };
-    let mut sum = ExternalSummary::default();
+    let mut link = LinkCounts::default();
     let mut last: Option<Outputs> = None;
     let mut last_t: Option<u64> = None;
-    let mut airborne = false;
     let mut buf = [0u8; 2048];
 
     loop {
@@ -273,8 +367,8 @@ pub fn run_external(
             Ok(f) => f,
             Err(e) => {
                 // Foreign or incompatible packet: it is counted, not swallowed silently.
-                sum.rejected += 1;
-                sum.first_reject.get_or_insert((n, e));
+                link.rejected += 1;
+                link.first_reject.get_or_insert((n, e));
                 continue;
             }
         };
@@ -287,12 +381,12 @@ pub fn run_external(
             continue;
         }
         last_t = Some(f.t_us);
-        if sum.frames == 0 {
+        if link.frames == 0 {
             sock.set_read_timeout(Some(idle_timeout))?;
         }
-        sum.frames += 1;
+        link.frames += 1;
 
-        let (rc, cmds) = prof.inputs(f.t_us, last.as_ref());
+        let (rc, cmds) = pilot.inputs(f.t_us, last.as_ref());
         let t = Timestamp::from_micros(f.t_us);
         let commands: Vec<StampedCommand> = cmds
             .into_iter()
@@ -318,45 +412,13 @@ pub fn run_external(
             write_frame(w.as_mut(), |b| oxi_log::write_outputs(&out, b))?;
         }
         sock.send_to(&actuator_frame(&f, &out), from)?;
-
-        // Summary: based on the true state.
-        sum.armed |= out.mode.allows_armed();
-        sum.poshold |= out.mode == FlightMode::PositionHold;
-        sum.final_mode = out.mode;
-        if f.has(flag::TRUTH) {
-            let alt = -f.truth_pos_ned_m[2];
-            sum.max_alt_m = sum.max_alt_m.max(alt);
-            if alt > 0.5 {
-                airborne = true;
-            }
-            // The hold measurement starts after 3 s: at the moment the stick is released the vehicle is still
-            // at climb speed and overshoots the target before settling back; what
-            // we want to measure is the hold error, not the overshoot.
-            let settled = f.t_us.saturating_sub(prof.phase_t_us) >= 3_000_000;
-            if prof.phase == Phase::Hold && settled {
-                let ne = [f.truth_pos_ned_m[0], f.truth_pos_ned_m[1]];
-                if prof.hold_ref.is_nan() {
-                    prof.hold_ref = alt;
-                    prof.hold_ref_ne = ne;
-                }
-                sum.hold_dev_m = sum.hold_dev_m.max((alt - prof.hold_ref).abs());
-                sum.hold_tilt_deg = sum.hold_tilt_deg.max(tilt_deg(f.truth_att));
-                let (dn, de) = (ne[0] - prof.hold_ref_ne[0], ne[1] - prof.hold_ref_ne[1]);
-                sum.hold_horiz_m = sum.hold_horiz_m.max((dn * dn + de * de).sqrt());
-            }
-            if airborne && sum.touchdown_mps.is_none() && alt < 0.05 {
-                sum.touchdown_mps = Some(f.truth_vel_ned_mps[2].max(0.0));
-            }
-        }
-        if prof.phase == Phase::Done && !out.mode.allows_armed() {
-            sum.completed = sum.touchdown_mps.is_some();
-        }
+        pilot.observe(&f, &out);
         last = Some(out);
     }
     if let Some(w) = &mut log {
         w.flush()?;
     }
-    Ok(sum)
+    Ok(link)
 }
 
 struct Samples {

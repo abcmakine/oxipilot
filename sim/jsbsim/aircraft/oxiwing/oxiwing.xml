@@ -1,0 +1,325 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+<!--
+  Oxipilot 0.8 kg flying wing (elevons), JSBSim model (ADR-0052 FW7).
+
+  Written for this project from the textbook coefficient form, with the
+  numbers of the FW4 plant's flying wing (sim-vehicles
+  PlaneParams::flying_wing_800g): 0.9 m span, 0.2 m2 of wing, 0.23 m
+  chord, lift slope 4.0 /rad from CL 0.1, stall at 12 deg (0.21 rad),
+  the lift falling to a flat plate's sin(2a) over the next 10 deg. Rules
+  of thumb, not measured on a vehicle; not taken from any other aircraft
+  file.
+
+  Engine-free: the propeller (thrust along body x, first-order lag,
+  falling linearly with the forward airspeed) lives in the adapter
+  (oxi_jsbsim.py), as the quad's rotors do, and is written every step
+  into the external force `thrust` (lbf). So is the hand that holds and
+  throws the wing (`hand_push`, `hand_lift`).
+
+  Elevons: the adapter writes the core's servo outputs into
+  fcs/elevon-left-cmd-norm (servo 1) and fcs/elevon-right-cmd-norm
+  (servo 2), in [-1, 1], trailing edge down positive. Each follows its
+  command through a 25 ms servo lag. Together they make a roll demand
+  0.5 (left - right) and a pitch demand -0.5 (left + right), the core's
+  flying-wing table (core-vehicle airframe code 1).
+
+  JSBSim structural frame: X aft, Y right, Z up. Force directions are in
+  the body frame (X forward, Y right, Z down). The aerodynamic reference
+  point is the centre of gravity, so the moments are the coefficients'
+  alone.
+-->
+<fdm_config name="oxiwing" version="2.0" release="ALPHA">
+  <fileheader>
+    <author>Oxipilot contributors</author>
+    <description>0.8 kg flying wing with elevons, for the Oxipilot SITL bridge</description>
+  </fileheader>
+
+  <metrics>
+    <wingarea unit="M2">0.2</wingarea>
+    <wingspan unit="M">0.9</wingspan>
+    <chord unit="M">0.23</chord>
+    <location name="AERORP" unit="M"><x>0</x><y>0</y><z>0</z></location>
+    <location name="EYEPOINT" unit="M"><x>0</x><y>0</y><z>0</z></location>
+    <location name="VRP" unit="M"><x>0</x><y>0</y><z>0</z></location>
+  </metrics>
+
+  <mass_balance>
+    <ixx unit="KG*M2">0.015</ixx>
+    <iyy unit="KG*M2">0.012</iyy>
+    <izz unit="KG*M2">0.026</izz>
+    <emptywt unit="KG">0.8</emptywt>
+    <location name="CG" unit="M"><x>0</x><y>0</y><z>0</z></location>
+  </mass_balance>
+
+  <!-- Skid points for a crash only: the wing is thrown, never rolls. -->
+  <ground_reactions>
+    <contact type="STRUCTURE" name="NOSE">
+      <location unit="M"><x>-0.25</x><y>0</y><z>-0.03</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">1000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">100</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="LEFT_TIP">
+      <location unit="M"><x>0.15</x><y>-0.45</y><z>-0.03</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">1000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">100</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="RIGHT_TIP">
+      <location unit="M"><x>0.15</x><y>0.45</y><z>-0.03</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">1000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">100</damping_coeff>
+    </contact>
+    <contact type="STRUCTURE" name="TAIL">
+      <location unit="M"><x>0.2</x><y>0</y><z>-0.03</z></location>
+      <static_friction>0.8</static_friction>
+      <dynamic_friction>0.5</dynamic_friction>
+      <spring_coeff unit="N/M">1000</spring_coeff>
+      <damping_coeff unit="N/M/SEC">100</damping_coeff>
+    </contact>
+  </ground_reactions>
+
+  <propulsion/>
+
+  <external_reactions>
+    <force name="thrust" frame="BODY">
+      <location unit="M"><x>0</x><y>0</y><z>0</z></location>
+      <direction><x>1</x><y>0</y><z>0</z></direction>
+    </force>
+    <force name="hand_push" frame="BODY">
+      <location unit="M"><x>0</x><y>0</y><z>0</z></location>
+      <direction><x>1</x><y>0</y><z>0</z></direction>
+    </force>
+    <force name="hand_lift" frame="BODY">
+      <location unit="M"><x>0</x><y>0</y><z>0</z></location>
+      <direction><x>0</x><y>0</y><z>-1</z></direction>
+    </force>
+  </external_reactions>
+
+  <flight_control name="oxiwing">
+    <property value="0">fcs/elevon-left-cmd-norm</property>
+    <property value="0">fcs/elevon-right-cmd-norm</property>
+    <channel name="Elevons">
+      <lag_filter name="fcs/elevon-left-pos-norm">
+        <input>fcs/elevon-left-cmd-norm</input>
+        <c1>40</c1>
+        <clipto><min>-1</min><max>1</max></clipto>
+      </lag_filter>
+      <lag_filter name="fcs/elevon-right-pos-norm">
+        <input>fcs/elevon-right-cmd-norm</input>
+        <c1>40</c1>
+        <clipto><min>-1</min><max>1</max></clipto>
+      </lag_filter>
+      <fcs_function name="fcs/elevon-roll-norm">
+        <function>
+          <product>
+            <value>0.5</value>
+            <difference>
+              <property>fcs/elevon-left-pos-norm</property>
+              <property>fcs/elevon-right-pos-norm</property>
+            </difference>
+          </product>
+        </function>
+      </fcs_function>
+      <fcs_function name="fcs/elevon-pitch-norm">
+        <function>
+          <product>
+            <value>-0.5</value>
+            <sum>
+              <property>fcs/elevon-left-pos-norm</property>
+              <property>fcs/elevon-right-pos-norm</property>
+            </sum>
+          </product>
+        </function>
+      </fcs_function>
+    </channel>
+  </flight_control>
+
+  <aerodynamics>
+    <axis name="LIFT">
+      <function name="aero/force/lift_alpha">
+        <description>Lift: linear to the stall at 0.21 rad, then towards a flat plate</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <table>
+            <independentVar lookup="row">aero/alpha-rad</independentVar>
+            <tableData>
+              -1.571   0.0000
+              -1.000  -0.9093
+              -0.600  -0.9320
+              -0.385  -0.6961
+              -0.300  -0.6498
+              -0.210  -0.7400
+              -0.150  -0.5000
+              -0.100  -0.3000
+              -0.050  -0.1000
+               0.000   0.1000
+               0.050   0.3000
+               0.100   0.5000
+               0.150   0.7000
+               0.210   0.9400
+               0.300   0.7470
+               0.385   0.6961
+               0.600   0.9320
+               1.000   0.9093
+               1.571   0.0000
+            </tableData>
+          </table>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="DRAG">
+      <function name="aero/force/drag_alpha">
+        <description>Drag: 0.03 + 0.08 CL^2, the flat plate's added past the stall</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <table>
+            <independentVar lookup="row">aero/alpha-rad</independentVar>
+            <tableData>
+              -1.571   1.2217
+              -1.000   0.8713
+              -0.600   0.4042
+              -0.385   0.1909
+              -0.300   0.1265
+              -0.210   0.0738
+              -0.150   0.0500
+              -0.100   0.0372
+              -0.050   0.0308
+               0.000   0.0308
+               0.050   0.0372
+               0.100   0.0500
+               0.150   0.0692
+               0.210   0.1007
+               0.300   0.1533
+               0.385   0.2178
+               0.600   0.4311
+               1.000   0.8982
+               1.571   1.2485
+            </tableData>
+          </table>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="SIDE">
+      <function name="aero/force/side_beta">
+        <description>Side force from sideslip, -0.2 /rad</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>aero/beta-rad</property>
+          <value>-0.2</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="ROLL">
+      <function name="aero/moment/roll_beta">
+        <description>Roll from sideslip (dihedral effect), -0.04 /rad</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/beta-rad</property>
+          <value>-0.04</value>
+        </product>
+      </function>
+      <function name="aero/moment/roll_damping">
+        <description>Roll damping, -0.4 per p b / 2V</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/bi2vel</property>
+          <property>velocities/p-aero-rad_sec</property>
+          <value>-0.4</value>
+        </product>
+      </function>
+      <function name="aero/moment/roll_elevons">
+        <description>Roll from the elevons, 0.06 at a full roll demand</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>fcs/elevon-roll-norm</property>
+          <value>0.06</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="PITCH">
+      <function name="aero/moment/pitch_zero">
+        <description>Pitching moment at zero angle of attack (reflex), 0.035</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <value>0.035</value>
+        </product>
+      </function>
+      <function name="aero/moment/pitch_alpha">
+        <description>Static pitch stability, -0.35 /rad (a small static margin)</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <sin><property>aero/alpha-rad</property></sin>
+          <value>-0.35</value>
+        </product>
+      </function>
+      <function name="aero/moment/pitch_damping">
+        <description>Pitch damping, -4.0 per q c / 2V</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <property>aero/ci2vel</property>
+          <property>velocities/q-aero-rad_sec</property>
+          <value>-4.0</value>
+        </product>
+      </function>
+      <function name="aero/moment/pitch_elevons">
+        <description>Pitch from the elevons, 0.12 at a full pitch demand</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/cbarw-ft</property>
+          <property>fcs/elevon-pitch-norm</property>
+          <value>0.12</value>
+        </product>
+      </function>
+    </axis>
+
+    <axis name="YAW">
+      <function name="aero/moment/yaw_beta">
+        <description>Weathercock stability of the winglets, 0.03 /rad</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/beta-rad</property>
+          <value>0.03</value>
+        </product>
+      </function>
+      <function name="aero/moment/yaw_damping">
+        <description>Yaw damping, -0.05 per r b / 2V</description>
+        <product>
+          <property>aero/qbar-psf</property>
+          <property>metrics/Sw-sqft</property>
+          <property>metrics/bw-ft</property>
+          <property>aero/bi2vel</property>
+          <property>velocities/r-aero-rad_sec</property>
+          <value>-0.05</value>
+        </product>
+      </function>
+    </axis>
+  </aerodynamics>
+</fdm_config>
