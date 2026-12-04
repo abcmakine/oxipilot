@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The triplet the navigator builds (ADR-0056 NV2).
 
+extern crate std;
+
 use super::*;
 use crate::multirotor::navigation::NAV_PROFILE;
 
@@ -30,8 +32,11 @@ fn waypoint(lat_1e7: i32, alt_m: f32, accept_radius_m: f32) -> MissionItem {
     }
 }
 
-fn mission(items: &[MissionItem]) -> Mission {
+fn mission(items: &[MissionItem]) -> Mission<'static> {
     let mut m = Mission::new();
+    m.lend(std::boxed::Box::leak(
+        std::vec![MissionItem::Land; items.len()].into_boxed_slice(),
+    ));
     m.replace(items).unwrap();
     m
 }
