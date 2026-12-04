@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	47763 insns	152148 bytes	193 functions
+# total	48361 insns	154152 bytes	197 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	11	24	0	<core::ops::range::RangeTo<usize> as core::slice::index::SliceIndex<[T]>>::index_mut
@@ -30,7 +30,7 @@ fn	74	202	0	<core_types::sensor::BatterySample as oxi_log::wire::Wire>::put
 fn	123	338	0	<core_types::sensor::GnssFix as oxi_log::wire::Wire>::put
 fn	48	128	0	<core_types::sensor::RangeSample as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	18	56	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate_inv
@@ -42,8 +42,9 @@ fn	38	96	0	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
 fn	93	260	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
+fn	8	24	0	<u32 as core::ops::bit::Shr>::shr
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2378	7156	0	TIM6_DAC
+fn	2381	7196	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -84,23 +85,25 @@ fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for 
 fn	23	62	0	core::ops::range::RangeInclusive<Idx>::contains
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	7311	23728	0	core_autopilot::Autopilot::step
+fn	7329	23796	0	core_autopilot::Autopilot::step
 fn	93	332	0	core_autopilot::accel_cal::AccelCal::result
-fn	288	864	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
+fn	292	872	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
 fn	127	348	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
-fn	1283	4044	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
+fn	1284	4052	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
 fn	161	400	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands
-fn	5957	20140	0	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
+fn	5950	20136	0	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
 fn	38	106	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return
 fn	100	324	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
 fn	169	510	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
 fn	123	376	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
 fn	123	408	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
 fn	131	378	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
-fn	1143	3984	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
-fn	189	644	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
+fn	1146	4000	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
+fn	190	648	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
 fn	360	1220	0	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
-fn	973	3046	0	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on
+fn	953	3042	0	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on
+fn	197	584	0	core_autopilot::multirotor::nn::boot::check
+fn	363	1180	0	core_autopilot::multirotor::nn::strict::_<impl core_autopilot::Autopilot>::nn_arm_refusal
 fn	284	952	0	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
 fn	354	886	0	core_autopilot::params::motor_outputs_valid
 fn	96	260	0	core_autopilot::params::rc_channels_valid
@@ -154,9 +157,10 @@ fn	75	216	0	firmware::log::FrameRing<_>::push
 fn	11	30	0	firmware::log::FrameRing<_>::used
 fn	1065	2856	0	firmware::log::step_frame
 fn	315	754	0	firmware::motors::Motors::follow
-fn	616	1852	0	firmware::motors::Motors::update
-fn	437	1472	0	firmware::nn::Feed::after_on
-fn	98	272	0	firmware::nn::Feed::take_on
+fn	614	1856	0	firmware::motors::Motors::update
+fn	437	1476	0	firmware::nn::Feed::after_on
+fn	123	340	0	firmware::nn::Feed::take_on
+fn	25	64	0	firmware::nn::platform
 fn	14	36	0	firmware::nn::source
 fn	16	42	0	firmware::params::hover_autosave
 fn	11	34	0	fmaxf
@@ -172,13 +176,13 @@ fn	62	216	0	libm::math::k_cosf::k_cosf
 fn	71	224	0	libm::math::k_sinf::k_sinf
 fn	105	344	0	libm::math::k_tanf::k_tanf
 fn	889	2712	0	libm::math::rem_pio2f::rem_pio2f
-fn	23	72	0	libm::math::round::roundf
+fn	29	88	0	libm::math::round::roundf
 fn	154	604	0	libm::math::sincosf::sincosf
 fn	121	472	0	libm::math::sinf::sinf
 fn	74	228	3	libm::math::sqrt::sqrtf
 fn	81	328	0	libm::math::tanf::tanf
 fn	44	116	0	memcmp
-fn	77	228	0	oxi_bus::Topic<T,_>::latest
+fn	50	148	0	oxi_bus::Topic<T,_>::latest
 fn	25	76	0	oxi_bus::Topic<T,_>::publish
 fn	5	14	0	oxi_drivers::esc::dshot::command_frame
 fn	9	26	0	oxi_drivers::esc::dshot::frame
@@ -241,6 +245,7 @@ call	2	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transact
 call	4	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::spi::SpiBus::transfer_byte
 call	2	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::spi::SpiBus::wait_idle
 call	1	<u32 as core::ops::arith::AddAssign>::add_assign	(cold path)
+call	1	<u32 as core::ops::bit::Shr>::shr	(cold path)
 call	1	<u64 as core::ops::arith::AddAssign>::add_assign	(cold path)
 call	1	TIM6_DAC	(cold path)
 call	3	TIM6_DAC	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
@@ -262,7 +267,7 @@ call	1	TIM6_DAC	firmware::nn::Feed::after_on
 call	1	TIM6_DAC	firmware::nn::Feed::take_on
 call	1	TIM6_DAC	firmware::params::hover_autosave
 call	3	TIM6_DAC	fminf
-call	2	TIM6_DAC	oxi_bus::Topic<T,_>::latest
+call	1	TIM6_DAC	oxi_bus::Topic<T,_>::latest
 call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
 call	2	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
@@ -328,6 +333,7 @@ call	1	core_autopilot::Autopilot::step	libm::math::sincosf::sincosf
 call	10	core_autopilot::Autopilot::step	libm::math::sqrt::sqrtf
 call	4	core_autopilot::Autopilot::step	oxi_params::table::Table::set
 call	1	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason	(cold path)
+call	1	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason	core_autopilot::multirotor::nn::strict::_<impl core_autopilot::Autopilot>::nn_arm_refusal
 call	1	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason	core_autopilot::params::motor_outputs_valid
 call	1	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason	core_autopilot::params::rc_channels_valid
 call	2	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason	core_autopilot::rc::_<impl core_autopilot::Autopilot>::rc_ok
@@ -441,13 +447,19 @@ call	1	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::up
 call	2	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed	fmaxf
 call	2	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed	fminf
 call	2	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	(cold path)
-call	5	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	__aeabi_memclr4
-call	3	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	__aeabi_memclr8
+call	4	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	__aeabi_memclr4
+call	4	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	__aeabi_memclr8
 call	1	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	__aeabi_memcpy4
 call	1	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	fmaxf
 call	3	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	fminf
 call	2	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	libm::math::round::roundf
 call	1	core_autopilot::multirotor::nn::_<impl core_autopilot::Autopilot>::nn_ports_on	libm::math::sqrt::sqrtf
+call	1	core_autopilot::multirotor::nn::boot::check	(cold path)
+call	1	core_autopilot::multirotor::nn::boot::check	fminf
+call	1	core_autopilot::multirotor::nn::boot::check	libm::math::round::roundf
+call	5	core_autopilot::multirotor::nn::strict::_<impl core_autopilot::Autopilot>::nn_arm_refusal	core_autopilot::multirotor::nn::boot::check
+call	5	core_autopilot::multirotor::nn::strict::_<impl core_autopilot::Autopilot>::nn_arm_refusal	fminf
+call	5	core_autopilot::multirotor::nn::strict::_<impl core_autopilot::Autopilot>::nn_arm_refusal	libm::math::round::roundf
 call	4	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop	__aeabi_ul2f
 call	2	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop	__aeabi_uldivmod
 call	1	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
@@ -637,7 +649,9 @@ call	1	firmware::motors::Motors::update	platform_embassy::pwm::TimerPwm::set
 call	1	firmware::nn::Feed::after_on	(cold path)
 call	1	firmware::nn::Feed::after_on	core_estimator::Estimator::state
 call	1	firmware::nn::Feed::take_on	__aeabi_memcpy
+call	1	firmware::nn::Feed::take_on	core_autopilot::multirotor::nn::boot::check
 call	2	firmware::nn::Feed::take_on	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
+call	1	firmware::nn::Feed::take_on	firmware::nn::platform
 call	1	firmware::nn::Feed::take_on	firmware::nn::source
 call	1	firmware::params::hover_autosave	oxi_bus::Topic<T,_>::latest
 call	3	libm::math::acosf::acosf	libm::math::acosf::r
@@ -683,6 +697,7 @@ call	1	libm::math::rem_pio2f::rem_pio2f	__aeabi_llsr
 call	1	libm::math::rem_pio2f::rem_pio2f	__aeabi_memclr4
 call	5	libm::math::rem_pio2f::rem_pio2f	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
 call	4	libm::math::rem_pio2f::rem_pio2f	libm::math::generic::scalbn::scalbn
+call	1	libm::math::round::roundf	<u32 as core::ops::bit::Shr>::shr
 call	4	libm::math::sincosf::sincosf	__aeabi_dadd
 call	1	libm::math::sincosf::sincosf	__aeabi_dsub
 call	3	libm::math::sincosf::sincosf	__aeabi_f2d
@@ -700,9 +715,9 @@ call	1	libm::math::tanf::tanf	__aeabi_f2d
 call	1	libm::math::tanf::tanf	libm::math::k_tanf::k_tanf
 call	1	libm::math::tanf::tanf	libm::math::rem_pio2f::rem_pio2f
 call	1	oxi_bus::Topic<T,_>::latest	(cold path)
-call	2	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy
+call	1	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy
 call	1	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy4
-call	2	oxi_bus::Topic<T,_>::latest	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
+call	1	oxi_bus::Topic<T,_>::latest	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 call	1	oxi_bus::Topic<T,_>::publish	(cold path)
 call	1	oxi_bus::Topic<T,_>::publish	__aeabi_memcpy4
 call	1	oxi_drivers::esc::dshot::command_frame	oxi_drivers::esc::dshot::frame

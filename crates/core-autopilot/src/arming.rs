@@ -37,6 +37,16 @@ impl Autopilot {
         self.arm_reject_reason(t)
     }
 
+    /// `NN_STRICT` 1's refusal (ADR-0054); `None` without the door.
+    #[inline(always)]
+    #[allow(clippy::unused_self, reason = "the door's build reads it")]
+    fn nn_strict_refusal(&self) -> Option<RejectReason> {
+        #[cfg(feature = "nn")]
+        return self.nn_arm_refusal();
+        #[cfg(not(feature = "nn"))]
+        None
+    }
+
     /// Whether a sample in which every ESC output answered came within
     /// [`ESC_RPM_ARM_WINDOW_US`] before `t`.
     pub(crate) fn esc_rpm_recent(&self, t: Timestamp) -> bool {
@@ -95,6 +105,10 @@ impl Autopilot {
             // ArduPilot's "Fence requires position"): no horizontal fence
             // and no Return without a position.
             Some(RejectReason::NoPosition)
+        } else if let Some(r) = self.nn_strict_refusal() {
+            // ADR-0054: NN_STRICT 1 and an active network port that is
+            // not fed, or fed by another model (never with NN_STRICT 0).
+            Some(r)
         } else if self.battery.below_warning(params::battery(&self.params)) {
             // Only with a battery sample: no sensor and USB power never
             // block arming.

@@ -65,7 +65,13 @@ use oxi_board::placement::{self, Slot};
 /// passes it from the same files.
 fn check_nn(def: Option<&oxi_board::board::BoardDef>, mcu: &oxi_board::mcu::McuDef) {
     let built = env::var_os("CARGO_FEATURE_NN").is_some();
-    let capable = oxi_board::nn::budget(def, mcu).capable();
+    let budget = oxi_board::nn::budget(def, mcu);
+    let capable = budget.capable();
+    // The per-port boot check reads the budget (`nn::platform`).
+    println!(
+        "cargo:rustc-env=OXI_NN_MACS_PER_MS={}",
+        budget.step_macs_per_ms
+    );
     assert!(
         built == capable,
         "the board's [nn] budget makes this image {}NN-capable, but the build {} the feature nn (tools/fw-build.sh passes it from the board and MCU files)",

@@ -46,6 +46,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
     // The observation vector to a companion (ADR-0054 NNc).
     #[cfg(feature = "nn")]
     let mut nn_tx = nn::LinkTx::new();
+    // The `NN off:` lines already sent (ADR-0054 NNe).
+    #[cfg(feature = "nn")]
+    let mut nn_off = nn::OffTold::new();
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
@@ -184,6 +187,16 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                         severity: severity::INFO,
                         text: Text50(t.b),
                     }
+                });
+                // A port its source cannot feed: once, when it is found
+                // (checked once a second).
+                #[cfg(feature = "nn")]
+                let nn_line = nn_line.or_else(|| {
+                    let mut t = TextBuf { b: [0; 50], n: 0 };
+                    (tick % 50 == 17 && nn_off.next(&mut t)).then_some(StatusText {
+                        severity: severity::WARNING,
+                        text: Text50(t.b),
+                    })
                 });
                 #[cfg(not(feature = "nn"))]
                 let nn_line: Option<StatusText> = None;

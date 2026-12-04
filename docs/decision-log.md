@@ -483,3 +483,5 @@ marked "not used" was not used on `main` when the log was split
 | DL418 | 2026-12-04 | Owner, coordinator | Navigation to cover PX4's capabilities: plan ADR-0057 (proposed), stages NP1..NP13 on the ADR-0056 navigator, five open questions |
 | DL419 | 2026-12-04 | Owner | ADR-0057 accepted with its five recommendations; implementation starts with NP1 |
 | DL420 | 2026-12-04 | Worker session | ADR-0052 FW7: the JSBSim flying wing `oxiwing` (FW4 numbers, servo lag, hand launch in the adapter) and the plane profile in the `jsbsim` gate, checked by sim-runner on the true attitude |
+| DL-new-nnstrict | 2026-12-04 | Worker session | ADR-0054: `NN_STRICT` 1 refuses an arm for an active port that is not fed, fed by another model or over its budget (`NnModelMismatch`, `NnBudget`, `NnNoSource`); 0, shadow and off never refuse |
+| DL-new-nnboot | 2026-12-04 | Worker session | ADR-0054 NNe part: the per-port boot check in the core over the image's runner and budget; the firmware routes no result to a failing port and says `NN off: <port> <why>` once |
