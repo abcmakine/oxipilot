@@ -12,9 +12,17 @@
 # feature `mcu-<mcu>` (Cargo cannot pick a feature from an environment
 # variable), one feature `class-<name>` per vehicle class of the board
 # file's `[board] classes` (absent: multirotor; DL71, ADR-0052), the target from the MCU table's first `[[core]] target`,
-# `OXI_BOARD` for the firmware's build.rs, and one target directory per
-# board (`crates/firmware/target/<mcu>-<board>`), so boards do not rebuild
-# each other.
+# `OXI_BOARD` for the firmware's build.rs.
+#
+# The target directory is one per MCU, shared by every checkout of the
+# repository: `target/fw-cache/<mcu>` under the main checkout (found from
+# git's common directory; `FW_CACHE_DIR` moves the root). The dependencies
+# (Embassy, the PAC) are built once per MCU and feature set and reused by
+# every board of that MCU and every worktree; only the firmware and the
+# repository's own crates are rebuilt. Cargo locks the directory, so two
+# builds into it wait for each other. The ELF and the memory.x of the
+# build are copied to `crates/firmware/target/fw/<board>/` of this
+# checkout, so the next board's build does not overwrite them.
 #
 # Out, on stdout, two lines (paths from the repository root): the ELF, then
 # the memory.x the firmware's build.rs generated from the MCU table. Cargo's
@@ -86,22 +94,38 @@ target="$(awk '/^\[\[core\]\]/ { c = 1; next } /^\[/ { c = 0 }
     c && $1 == "target" { gsub(/"/, "", $3); print $3; exit }' "$table")"
 [[ -n "$target" ]] || { echo "fw-build: $table has no [[core]] target" >&2; exit 1; }
 
-dir="target/$mcu-$board"
-# Relative to crates/firmware, as the build scripts have always been given
-# it (a Git Bash absolute path means nothing to a native cargo).
+common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+if [[ -n "${FW_CACHE_DIR:-}" ]]; then
+    cache="$FW_CACHE_DIR/$mcu"
+elif [[ -n "$common" ]]; then
+    cache="$(dirname "$common")/target/fw-cache/$mcu"
+else
+    cache="$ROOT/target/fw-cache/$mcu"
+fi
 case "$file" in
 /*) rel="$file" ;;
 *) rel="../../$file" ;;
 esac
+out="crates/firmware/target/fw/$board"
+mkdir -p "$out"
+rm -f "$out/firmware" "$out/memory.x" "$out/cargo.json"
+# The JSON messages name this build's own ELF and build-script output
+# directory; the shared directory holds other boards' and checkouts' too.
 (cd crates/firmware && OXI_BOARD="$rel" cargo build --release --target "$target" \
-    --no-default-features --features "$features" --target-dir "$dir" "$@") >&2 || {
+    --no-default-features --features "$features" --target-dir "$cache" \
+    --message-format=json-render-diagnostics "$@") >"$out/cargo.json" || {
     echo "fw-build: the firmware does not build for $board ($features)" >&2
     exit 1
 }
-
-elf="crates/firmware/$dir/$target/release/firmware"
-memx="$(ls -t crates/firmware/"$dir"/"$target"/release/build/firmware-*/out/memory.x 2>/dev/null | head -1)"
-[[ -f "$elf" ]] || { echo "fw-build: no ELF at $elf" >&2; exit 1; }
-[[ -n "$memx" ]] || { echo "fw-build: no generated memory.x under crates/firmware/$dir" >&2; exit 1; }
-echo "$elf"
-echo "$memx"
+json_path() { # reason key: the firmware package's `key` in the message of `reason`
+    grep -F "\"reason\":\"$1\"" "$out/cargo.json" | grep -F '/crates/firmware#' |
+        sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p" | sed 's#\\#/#g' | tail -1
+}
+exe="$(json_path compiler-artifact executable)"
+outdir="$(json_path build-script-executed out_dir)"
+[[ -n "$exe" && -f "$exe" ]] || { echo "fw-build: cargo named no firmware ELF (see $out/cargo.json)" >&2; exit 1; }
+[[ -n "$outdir" && -f "$outdir/memory.x" ]] || { echo "fw-build: no generated memory.x in $outdir" >&2; exit 1; }
+cp "$exe" "$out/firmware"
+cp "$outdir/memory.x" "$out/memory.x"
+echo "$out/firmware"
+echo "$out/memory.x"
