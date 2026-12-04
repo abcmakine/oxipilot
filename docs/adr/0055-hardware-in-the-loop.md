@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 # ADR-0055: Hardware in the loop: the real board, host physics, no motor output
 
-**Status:** Proposed (2026-12-03), by a worker session for the
-coordinator; decision-log row DL399. Docs only, no code. The owner
-decides the open questions in section 10. The owner (2026-12-03):
-kept as a decision for later, not coded for now; the vehicle profile
-(section 4.5) stays in it as an option. Section 12 compares the plan
-with PX4 for when the topic is taken up again. Builds on ADR-0002 (the loop
+**Status:** Accepted (2026-12-04) by the owner: HITL is PX4's
+equivalent (decision-log row DL417). Proposed 2026-12-03 by a worker
+session for the coordinator (DL399), kept for later the same day with a
+vehicle profile as an option (DL400); the owner's decision of
+2026-12-04 answers section 10 with PX4's choices and replaces the build
+feature, the two profiles and the pack refusal of that proposal (section
+11). Section 12 compares the result with PX4 row by row. Builds on ADR-0002 (the loop
 outside the executor), ADR-0003 (the core sees no hardware), ADR-0010
 (the HAL surface), ADR-0026 (the step's machine code), ADR-0031 (OxiBus)
 and ADR-0049 (gates over every board file). Fills the placeholder crate
@@ -59,9 +60,9 @@ set.
 
 **In the HIL platform layer, `crates/platform-hil`, filling the same
 places the real drivers fill.** The core sees `Inputs` as it does today
-and knows nothing (ADR-0003). The firmware's control interrupt keeps its
-source text; what changes in a HIL image is which types and which tasks
-the build puts behind the names it uses.
+and knows nothing (ADR-0003). The same image serves both: what changes
+with `SYS_HITL` 1 (section 4.1) is which tasks the start-up starts and
+which source the IMU device reads, both chosen once at boot.
 
 Today the firmware feeds the step from two kinds of source (`TIM6_DAC`
 in `crates/firmware/src/main.rs`):
@@ -77,12 +78,12 @@ in `crates/firmware/src/main.rs`):
 
 So the substitution is:
 
-| Source today | In a HIL image |
+| Source today | With `SYS_HITL` 1 |
 |---|---|
-| `ImuDev`, the board's IMU driver | `platform_hil::Imu`: same `read(t) -> Result<ImuSample, DriverError>`, reading a stamped ring that the HIL link fills (section 5) |
+| `ImuDev`, the board's IMU driver | not started; `platform_hil::Imu`, chosen at boot and read out of line of the step (section 8): same `read(t) -> Result<ImuSample, DriverError>`, reading a stamped ring that the HIL link fills (section 5) |
 | baro, mag, GNSS tasks (`setup_baro`, the mag and GNSS tasks) | not started; the HIL link task publishes `BARO`, `mag::SAMPLE`, `gnss::FIX` with the same types |
-| the ADC battery monitor into `battery::SAMPLE` | the host's simulated pack into `battery::SAMPLE`; the real monitor feeds only the HIL guard (section 4.4) |
-| `motors::Motors` (DShot, PWM, bidirectional capture, ESC link) | not compiled; a stand-in whose `update` does nothing (section 4.2) |
+| the ADC battery monitor into `battery::SAMPLE` | the battery simulated on the board (`platform-hil`, section 4.5) into `battery::SAMPLE`; the real monitor does not feed the topic |
+| `motors::Motors` (DShot, PWM, bidirectional capture, ESC link) | not started; held at its disarmed values (section 4.2) |
 | `rc::FRAME` from the board's receiver | unchanged: a real receiver, or `MANUAL_CONTROL` from the ground station |
 
 Why the platform layer and not a "HIL driver" chosen in the board file
@@ -90,25 +91,27 @@ Why the platform layer and not a "HIL driver" chosen in the board file
 
 - A driver is a chip on a bus. The HIL data comes from the link, not
   from a bus, and a board file describes hardware. A `type = "hil"` in
-  `boards/cube-orange.toml` would make one board file mean two images, and
-  a wrong file on a real vehicle would feed it simulated data.
+  `boards/cube-orange.toml` would make a hardware description select a
+  simulated vehicle, and a wrong file on a real vehicle would feed it
+  simulated data.
 - The platform layer is where ADR-0003 puts "who fills `Inputs`": SITL,
   SIH, HIL and flight differ only there. The placeholder crate already
   carries this name and purpose.
-- The topics are OxiBus topics (ADR-0031): one writer each. In a HIL
-  image the real driver task for a topic does not exist, so the HIL link
+- The topics are OxiBus topics (ADR-0031): one writer each. With
+  `SYS_HITL` 1 the real driver task for a topic is not started, so the HIL link
   task is that topic's only writer and `boardlint --statics` sees one
   writer, as today.
 
 `platform-hil` is `no_std`, has no allocation and no `unsafe`
 (`#![forbid(unsafe_code)]`), and depends on `core-types` and
 `oxi-mavlink` only. It holds the frame-to-sample mapping, the IMU ring,
-the HIL guard and the counters, all host-tested. The firmware owns the
+the frame filter (section 4.3), the battery simulator and the counters,
+all host-tested. The firmware owns the
 statics and the task (as for every topic, `tasks.toml`).
 
 The board's mount rotation is not exercised: the host sends body-frame
-(FRD) samples, as `HIL_SENSOR` defines them, and the HIL image uses the
-identity mount (open question 6).
+(FRD) samples, as `HIL_SENSOR` defines them, and the board uses the
+identity mount while `SYS_HITL` is 1 (section 4.5).
 
 ## 3. Decision: the message contract
 
@@ -119,9 +122,8 @@ dialect of our own.**
 |---|---|---|
 | host → board | `HIL_SENSOR` (107) | IMU every step; baro, mag, temperature at their own rates, flagged in `fields_updated`; `time_usec` is the **board time** the sample belongs to |
 | host → board | `HIL_GPS` (113) | the GNSS fix at its rate (5 or 10 Hz), integer `lat`/`lon` in 1e-7 degree, `alt` in mm (no `f64`, as the core) |
-| host → board | `BATTERY_STATUS` (147) | the host's simulated pack, so the battery input is not "unknown" (the NN ports refuse an unknown battery as out of distribution, ADR-0054 section 18) |
 | board → host | `HIL_ACTUATOR_CONTROLS` (93) | the core's motor and servo commands, every step, `time_usec` = the step's board time; `mode` carries the armed flag |
-| board → host | `HEARTBEAT` | `base_mode` with `MAV_MODE_FLAG_HIL_ENABLED` (32) set in every HIL image |
+| board → host | `HEARTBEAT` | `base_mode` with `MAV_MODE_FLAG_HIL_ENABLED` (32) set while `SYS_HITL` is 1 |
 
 Why `common.xml`:
 
@@ -149,136 +151,120 @@ What the contract does not carry, and how it is handled:
 - **Several instances** (two IMUs, two compasses) use the `id` field of
   `HIL_SENSOR` and `HIL_GPS`; the first stages send one of each.
 
-`oxi-mavlink` is hand-written; the three messages (and `BATTERY_STATUS`
-where it is missing) are added with their `CRC_EXTRA`, tested against
-known frames. A non-HIL image does not compile their decoders, so a
-flight image ignores a `HIL_*` frame as an unknown message (section 4.3).
+The battery is not on the link: it is simulated on the board (section
+4.5).
+
+`oxi-mavlink` is hand-written; the three messages are added with their
+`CRC_EXTRA` (HL1, `crates/mavlink/src/hil.rs`), tested against frames
+laid out by hand. The parser validates them with the crate feature
+`hil`, which every image turns on from HL4; with `SYS_HITL` 0 the link
+drops them (section 4.3).
 
 ## 4. Decision: safety
 
-### 4.1 A build feature, not a run-time parameter
+### 4.1 A run-time parameter, `SYS_HITL`, in one image
 
-**HIL is an image, built with the firmware feature `hil`**
-(`tools/fw-build.sh <board> --hil`), never a parameter.
+**HIL is switched on by the parameter `SYS_HITL`, read once at boot, in
+the same image that flies** (PX4's `SYS_HITL`; the owner, 2026-12-04).
 
-- A parameter cannot remove code. PX4's `SYS_HITL` leaves the real
-  output driver in the image and relies on the start-up script to start
-  the simulated one instead; a stale parameter on a flight vehicle, or a
-  HIL board reset to defaults, changes what the motor pins do. With a
-  feature, the HIL image has no output driver to start and the flight
-  image has no HIL decoder to accept fake sensors.
-- A non-HIL image is untouched: no `cfg` branch reaches its control
-  step, so `size` and `hotpath` stay byte-identical (section 8).
-- The parameter store is shared between images on one board (ADR-0050).
-  Nothing in it says HIL, so flashing a flight image back gives a flight
-  vehicle with its parameters, no switch to forget.
+| `SYS_HITL` | Meaning |
+|---|---|
+| 0 (default) | Flight: the board's sensor drivers and outputs start as today; every HIL frame is dropped (4.3) |
+| 1 | HITL: the sensors come from the simulator over USB, the real outputs stay off (4.2), the commands go back as `HIL_ACTUATOR_CONTROLS` |
+| 2 | Reserved for SIH (physics on the MCU), a later stage (HL9); until then the range is 0..1 and 2 is refused as out of range |
 
-The `hil` image is never a release artefact: `tools/release.sh` refuses
-it, its version string carries `+hil`, and `fwstamp` packs it under a
-name ending in `-hil`.
+- **Read at boot.** A change takes effect after a reboot, as PX4's
+  start-up reads it; the parameter page marks it so. The step never sees
+  the value change while it runs.
+- **One image.** There is no HIL build and no HIL artefact: the image
+  seen in HIL is, byte for byte, the image that flies, and a simulator
+  written for PX4's HITL follows the same procedure on our board.
+- **A stale value fails to the safe side.** `SYS_HITL` 1 on a vehicle
+  without a simulator gives no IMU and no outputs: the core refuses to
+  arm (no IMU sample) and no motor pin is driven. `SYS_HITL` 0 on a HIL
+  bench (a parameter reset) starts the real drivers and outputs, which
+  is flight: the procedure's first line is to remove the propellers, as
+  PX4's guide says.
 
 ### 4.2 The real motor outputs stay off (the critical rule)
 
-**In a HIL image no code exists that can drive a motor pin.** The rule
-is enforced in layers, each one enough on its own:
+**With `SYS_HITL` 1 the output driver is not started and the outputs
+stay at their disarmed values**, as PX4 does.
 
-1. **Not compiled.** With `hil` the modules `motors` (DShot, PWM),
-   `bdshot` (the capture) and `escid` (the ESC link session, which owns
-   the motor lines) are replaced by a stand-in with the same names: an
-   `update` that returns at once, nothing else. The motor timers and
-   their DMA are never configured; the pins stay in their reset state
-   (analog input on the STM32 families), so an ESC sees no signal and
-   never arms, with or without propellers.
-2. **Refused at build.** `build.rs` refuses `hil` together with any
-   feature or board setting that would bring an output driver back, and
-   refuses `hil` without `class-multirotor` until the other classes have
-   a plant.
-3. **Checked on the binary.** A gate check (proposed for `size`, which
-   already builds every image; `tools/ci` is the coordinator's) builds
-   each board's HIL image and fails when its ELF holds any symbol of the
-   output segment (`Motors::update`, `Dshot::send`, `TimerPwm::set`,
-   `dshot::frame`, `send_bidirectional`) or any write to a motor timer's
-   registers, found as `hotpath` finds its functions. The rule is then
-   proven on every PR, not trusted.
-4. **The outputs leave only as data.** The core's `Outputs` are on
+1. **Not started.** The start-up does not start `motors` (DShot, PWM),
+   `bdshot` (the capture) or `escid` (the ESC link session, which owns
+   the motor lines). The motor timers and their DMA are never configured;
+   the pins stay in their reset state (analog input on the STM32
+   families), so an ESC sees no signal and never arms, with or without
+   propellers.
+2. **Held disarmed.** The motor segment the loop owns is built in its
+   disarmed state and is not updated in HITL; nothing in the HIL path
+   writes a value to it.
+3. **The outputs leave only as data.** The core's `Outputs` are on
    `OUTPUTS` already; the HIL link task reads that topic and sends
    `HIL_ACTUATOR_CONTROLS`. No HIL code writes to a peripheral.
+4. **Seen.** A host test of the start-up decision holds that `SYS_HITL`
+   1 starts no output driver; the HL4 bench check (coordinator) sees no
+   signal on the motor pins with `SYS_HITL` 1.
 
-### 4.3 The other direction: a flight image cannot be fed fake sensors
+The output driver stays in the image (4.1), so this rule rests on the
+start-up decision and its test, not on the binary; PX4 rests on the
+same.
 
-A non-HIL image has no `HIL_*` decoder, so a `HIL_SENSOR` on its link is
-an unknown message and is dropped, as today. A HIL image takes HIL
-frames only on the USB link (the radio's serial link never carries
+### 4.3 With HIL off, HIL sensor messages are never taken
+
+With `SYS_HITL` 0 the link drops every `HIL_SENSOR` and `HIL_GPS` frame
+before it reaches a topic, and counts them; the board's sensors are the
+only writers of their topics (ADR-0031). With `SYS_HITL` 1 HIL frames
+are taken only on the USB link (the radio's serial link never carries
 them), only from the simulator's system id, and only after the first
 `HIL_SENSOR` with the reset bit (bit 31 of `fields_updated`).
 
-### 4.4 Refuse HIL with real propellers (the board profile)
+### 4.4 The set-up: the vehicle as it flies
 
-A board cannot see a propeller, so the rule is a refusal on what it can
-see, behind the first two layers above (no signal, no armed ESC):
+PX4's set-up: the flight controller stays in the airframe, wired as it
+flies, and the vehicle is on the bench as if live, with the receiver,
+the radio, the GNSS and the power path in place. A board alone on a desk
+on USB is the same image and the same parameter with fewer things
+connected, not a separate profile.
 
-- **A powered vehicle is refused.** The real power monitor still runs in
-  a HIL image and feeds only the HIL guard. While it reads a pack (above
-  2.5 V, where a USB-powered board reads near 0) the HIL source stops
-  publishing: the step sees no IMU, the core refuses to arm and, armed,
-  treats it as an IMU loss. A status text says
-  `HIL refused: battery connected`.
-- **ESC replies are refused.** A HIL image has no capture to see them;
-  where an ESC sends telemetry on a serial port the board file names,
-  any byte on it is refused the same way.
-- **The procedure.** The book's HIL guide (HL6) begins with: propellers
-  off, ESC power off, USB only.
+- **No pack refusal.** PX4 has none; a pack and powered ESCs may be
+  connected. The ESCs see no signal (4.2). The guide (HL6) begins with:
+  remove the propellers.
+- **The other peripherals run as in flight**: the receiver, the
+  telemetry radio, the OSD, the buzzer. The board's sensor drivers (IMU,
+  baro, mag, GNSS) are not started, as PX4 skips them, so the HIL link
+  task is the only writer of their topics.
 
-### 4.5 Optional: the vehicle profile (the whole vehicle on the bench)
+### 4.5 What else HITL changes on the board
 
-Section 4.4 describes the **board profile**: the flight controller alone
-on a desk, USB only. PX4's HITL is set up the other way: the flight
-controller stays in the airframe, wired as it flies, and the vehicle is
-on the bench as if live, with the receiver, the radio, the GNSS and the
-power path in place. The owner asked (2026-12-03) for that set-up as an
-option beside the board profile, not instead of it.
-
-**The vehicle profile is a second HIL image**, the firmware feature
-`hil-vehicle` (it implies `hil`; `tools/fw-build.sh <board> --hil
-vehicle`). It differs from the board profile in three ways only:
-
-- **A connected pack is allowed.** The refusal of section 4.4 above
-  2.5 V is dropped. The real power monitor feeds the core, so the
-  battery input is the real pack, and the host sends no
-  `BATTERY_STATUS` (open question 3 is then answered by the hardware).
-- **ESC telemetry is read, not refused.** Where the board file names an
-  ESC telemetry port, its bytes are decoded as in flight (voltage,
-  current, temperature), still without any output driver.
-- **The real peripherals stay live.** The receiver, the telemetry
-  radio, the OSD, the GNSS receiver and the buzzer run as in flight.
-  The GNSS still does not feed the estimator (the host's `HIL_GPS`
-  does), but its parser and UART are exercised and logged.
-
-**What does not change:** the motor rule of section 4.2 holds in full.
-The vehicle profile has no output driver either, the binary check of
-4.2 covers it, and an ESC with power sees no signal and does not arm.
-PX4 does the same (its HITL disables the real outputs). The book's
-procedure still begins with propellers off.
-
-**Later, and only by the owner's decision:** a third variant in which
-the motors follow the simulated outputs with propellers off (a sound and
-current check of the whole chain). It would bring the output driver
-back into a HIL image and so break the rule of 4.2; it is not part of
-this ADR and needs its own decision row before any code.
+- **The battery is simulated on the board** (PX4's battery simulator):
+  a small model in `platform-hil` drains a pack from full with the
+  commanded thrust and publishes `battery::SAMPLE`; the board's power
+  monitor does not feed the topic. The battery input is never unknown
+  (the NN ports refuse an unknown battery as out of distribution,
+  ADR-0054 section 18) and the battery failsafes can be flown. Its
+  parameters are settled in HL3. The host sends no `BATTERY_STATUS`.
+- **The Remote ID arming check is off** while `SYS_HITL` is 1 (PX4's
+  default), whatever `RID_REQUIRED` holds; the stored value does not
+  change.
+- **The mount rotation is zero**: the simulator sends body-frame (FRD)
+  samples, as `HIL_SENSOR` defines them, and the board's rotation is not
+  applied while `SYS_HITL` is 1; the stored rotation does not change.
 
 ### 4.6 What the board says
 
 - **The boot line** (the first status text after boot, and the boot
-  bench line): `HIL: motors off, sensors from USB` (34 bytes, under the
-  50-byte limit), then every 10 s in the status slots so a ground station
-  that connects late sees it.
-- **The heartbeat** has `MAV_MODE_FLAG_HIL_ENABLED` set from the first
-  frame.
-- **The version** (`AUTOPILOT_VERSION`, the status line) ends in
-  `+hil`.
-- **The log** (ADR-0006) carries the version string in its header, so a
-  HIL log is never read as a flight log; if the header has no such field
-  today, HL4 adds one with a schema bump.
+  bench line) with `SYS_HITL` 1: `HIL: motors off, sensors from USB` (34
+  bytes, under the 50-byte limit), then every 10 s in the status slots
+  so a ground station that connects late sees it.
+- **The heartbeat** has `MAV_MODE_FLAG_HIL_ENABLED` (32) set from the
+  first frame while `SYS_HITL` is 1.
+- **The log** (ADR-0006) carries the parameter table in its header
+  (DL414), `SYS_HITL` among them, so a HIL log is never read as a flight
+  log; `logdec` and `replay` say so.
+- **OxiDeck** may show a HIL banner from the heartbeat flag (optional,
+  separate repository); PX4's ground station shows nothing HIL-specific.
 
 ## 5. Decision: timing
 
@@ -401,7 +387,8 @@ sim-runner --hil PORT [--gcs ADDR] [--hil-delay-ms D] [--scenario FILE] [--log F
 - the GNSS receiver's parser and its UART (the fix arrives decoded);
 - the motors, the ESCs, DShot and its replies, the output timers;
 - vibration, power, magnetic interference, temperature on a real airframe;
-- the board's mount rotation (section 2);
+- the board's mount rotation (section 4.5);
+- the real battery and power path (the battery is simulated, 4.5);
 - the physics: it is the SITL's, with the SITL's limits.
 
 ## 7. Stages
@@ -411,27 +398,37 @@ that runs on a board is seen on the board before it merges (DL303).
 
 | Stage | Area and files | Done when | Gates |
 |---|---|---|---|
-| HL1: the messages | Protocols: `crates/mavlink` | `HIL_SENSOR`, `HIL_GPS`, `HIL_ACTUATOR_CONTROLS` and `BATTERY_STATUS` encode and decode, tested against known frames and `CRC_EXTRA` | `protocols` (`nostd`, `loom` and `quick`) |
+| HL1: the messages | Protocols: `crates/mavlink` (`hil.rs`) | `HIL_SENSOR`, `HIL_GPS`, `HIL_ACTUATOR_CONTROLS` encode and decode, tested against frames laid out by hand and `CRC_EXTRA` computed from the definitions; `mode_flag::HIL_ENABLED`; the parser validates them only with the crate feature `hil`, so no image moves before HL4 | `protocols` (`nostd`, `loom` and `quick`) |
 | HL2: the plant on its own | Simulation: `sim/runner` (the plant/pilot split, the HIL wire mapping, the delay and the ring as a host model) | an in-process loopback (the core on the host behind encoded HIL frames, with `D` and jitter injected) flies the hover profile and matches the SITL with the same added delay; every scenario still passes | `quick`, then `scenarios`, `jsbsim` |
-| HL3: the platform layer | Firmware and platform: `crates/platform-hil` | the IMU ring, the frame-to-sample mapping, the HIL guard and the counters, host-tested (late, dry, early, reset, wrong system id, powered pack) | `firmware` (`size`, `hotpath` unchanged: nothing uses the crate yet) |
-| HL4: the HIL image | Firmware: `crates/firmware` (`Cargo.toml` feature, `build.rs`, the stand-in modules, the link task, `tasks.toml`), `tools/fw-build.sh --hil`, `tools/release.sh` refusal; the proposed binary check in `gates.sh` (coordinator) | `fw-build.sh cube-orange --hil` builds; the HIL ELF has no output symbol; every non-HIL image's `size` figures and `hotpath` baselines byte-identical without `HOTPATH_WRITE`. Bench (coordinator): the Cube boots the HIL image, the boot line and heartbeat flag are seen, the motor pins carry no signal | `firmware` |
-| HL5: the first closed loop | Simulation: `sim-runner --hil PORT --gcs ADDR` | Bench (coordinator, Cube, USB only, no ESC power): arm, take-off to 2 m from the ground station, hover 30 s, land, disarm; dry steps counted; the board's log replays on the host bit for bit | `quick`, `scenarios` |
-| HL6: scenarios and the NN door on the board | Simulation (`--hil --scenario`); Docs: book `architecture/validation.md` row, a new guide `guides/hil.md` (the procedure of section 4.4) | a set of scenarios passes on the Cube; the NN hover port seen active in the air on the board (ADR-0054) | `quick`, `scenarios`; `docs` |
+| HL3: the platform layer | Firmware and platform: `crates/platform-hil` | the IMU ring, the frame-to-sample mapping, the frame filter of 4.3 (`SYS_HITL` 0 drops, USB only, system id, reset bit), the battery simulator and the counters, host-tested (late, dry, early, reset, wrong system id, HIL off) | `firmware` (`size`, `hotpath` unchanged: nothing uses the crate yet) |
+| HL4: `SYS_HITL` on the board | Core (`SYS_HITL` in its group, `paramgen`; the Remote ID check and the mount rotation off with it); Firmware: `crates/firmware` (the start-up decision, the IMU source chosen at boot with the HIL read out of line, the link task, the boot line and heartbeat flag, `oxi-mavlink/hil` on, `tasks.toml`) | with `SYS_HITL` 0 every board behaves as before (bench: drivers and outputs as today); a host test holds that 1 starts no output driver; `size` within every region and `hotpath` accepted once with the reason of section 8. Bench (coordinator): the Cube with `SYS_HITL` 1 shows the boot line and the heartbeat flag, and its motor pins carry no signal | `core`, `firmware` |
+| HL5: the first closed loop | Simulation: `sim-runner --hil PORT --gcs ADDR` | Bench (coordinator, Cube, `SYS_HITL` 1, propellers off): arm, take-off to 2 m from the ground station, hover 30 s, land, disarm; dry steps counted; the board's log replays on the host bit for bit | `quick`, `scenarios` |
+| HL6: scenarios, the NN door, the guide | Simulation (`--hil --scenario`); Docs: book `architecture/validation.md` row, a new guide `guides/hil.md` (propellers off, `SYS_HITL` 1, reboot, start the simulator) | a set of scenarios passes on the Cube; the NN hover port seen active in the air on the board (ADR-0054) | `quick`, `scenarios`; `docs` |
 | HL7 (optional): other boards | Firmware and Boards | the GEPRC F405 (USB full speed, smaller RAM) runs HL5; the budget measured | `firmware` |
-| HL8 (optional): the vehicle profile | Firmware (`hil-vehicle` feature, the power and ESC-telemetry paths kept live), `tools/fw-build.sh --hil vehicle`; Docs: the vehicle section of `guides/hil.md` | the binary check of 4.2 passes for the vehicle image too. Bench (coordinator, the owner's yes, propellers off): the Cube in an airframe with a pack and powered ESCs flies HL5's profile; the real pack and the ESC telemetry are logged; no ESC arms | `firmware`; `docs` |
+| HL8 | merged into the base set-up | DL400's vehicle profile is how every HITL run is set up now (4.4); the id is not reused | - |
+| HL9 (later, own decision): SIH | Core and Firmware | `SYS_HITL` 2: the plant on the MCU, no link; needs its own decision row and budget before any code | - |
 
-## 8. Gates: non-HIL images stay byte-identical
+## 8. Gates: the HIL path is in every image
 
-- **`size`** builds every board's normal image as today; its figures do
-  not move in HL3 and HL4. From HL4 it also builds each board's HIL
-  image against the same regions (proposed; the coordinator's) and runs
-  the binary check of section 4.2.
-- **`hotpath`** compares every normal image with its baseline; a HIL PR
-  that needs `HOTPATH_WRITE` for a normal image is wrong. The HIL image
-  gets no baseline: its step is not the flight step (section 6).
-- **`boardlint --statics`**: the HIL statics are listed in `tasks.toml`
-  under the feature; how the manifest marks a feature-only static is
-  settled in HL4.
+With a parameter the HIL code (`platform-hil`, the link's HIL handling,
+the battery simulator) is linked into every image; there is no HIL
+build.
+
+- **`size`** builds every board's image as today. Its figures move once,
+  in HL4, when the firmware links the HIL path; the move is accepted if
+  every board stays within its regions, and HL4's notes in this ADR give
+  the growth per board.
+- **`hotpath`**: HL4 moves the step's machine code by one branch on a
+  flag set at boot, around the IMU read and the motor update. The HIL
+  read (the ring) is a function kept out of line of the step (ADR-0026:
+  plain index loops, no inlining into the step), so the flight path's
+  instructions are those of today plus the branch. HL4 accepts the
+  baselines once with `HOTPATH_WRITE=1` and the reason
+  `ADR-0055 HL4: SYS_HITL branch`; a later HIL change that moves the
+  step's code beyond that needs its own reason. A HITL step is not a
+  flight step (section 6), so no HITL timing is a baseline.
+- **`boardlint --statics`**: the HIL statics are ordinary statics listed
+  in `tasks.toml`; none is feature-only.
 - **`unsafe`**: `platform-hil` has none.
 
 ## 9. Consequences
@@ -439,8 +436,11 @@ that runs on a board is seen on the board before it merges (DL303).
 - The core runs in the air on the real MCU before any propeller turns;
   the first real flight starts from a step, a link and a log already
   seen flying.
-- One more image per board, never released; the HIL feature is one more
-  build in `size`.
+- No extra image: the image tested in HIL is the image that flies. The
+  price is the HIL path's flash in every image and one boot-flag branch
+  in the step (section 8).
+- The motor rule rests on the start-up decision and its test (4.2), as in
+  PX4, not on code being absent.
 - `sim-runner` gets a plant/pilot split that SITL also uses.
 - The USB link carries about 77 KB/s of `HIL_SENSOR` in and 93 KB/s of
   `HIL_ACTUATOR_CONTROLS` out at a 1 kHz loop, beside telemetry and the
@@ -448,66 +448,76 @@ that runs on a board is seen on the board before it merges (DL303).
 - A HIL step is shorter than a flight step; every timing figure from HIL
   says so.
 
-## 10. Open questions for the owner
+## 10. Questions answered by the owner (2026-12-04)
 
-1. **Build feature or parameter.** Recommended: the feature (section 4.1).
-   PX4 uses a parameter (`SYS_HITL`).
-2. **The default delay `D`.** Recommended 5 ms; whether a real-time host
-   kernel is expected for HIL work on the bench PC.
-3. **The simulated battery.** Recommended: the host's pack model in
-   `BATTERY_STATUS`. The alternative is a battery model on the board in
-   the HIL image (PX4 does this).
-4. **Remote ID in HIL.** `RID_REQUIRED` 0 for the bench, as on
-   2026-12-03, or the host sends a simulated Remote ID report.
-5. **OxiDeck.** A HIL banner from the heartbeat flag, and later a HIL
-   button that starts `sim-runner --hil` (separate repository).
-6. **The mount rotation.** Leave it out (recommended for HL5), or let the
-   host apply the inverse of the board's rotation so the step's mount
-   code is exercised too.
-7. **The ground station's way in.** Forwarding through `sim-runner`
-   (recommended), or a second USB CDC interface on the board.
-8. **The refusal threshold** for a connected pack in the board profile (2.5 V proposed).
-9. **The vehicle profile** (section 4.5). Recommended: as an optional
-   second image after HL5, with motors still off. The variant in which
-   the motors follow the simulation is left for a later decision.
+The owner decided that HITL is PX4's equivalent; each question takes
+PX4's answer.
+
+1. **Build feature or parameter:** the parameter `SYS_HITL` (0 off, 1
+   HITL, 2 reserved for SIH) in one image (4.1).
+2. **The default delay `D`:** 5 ms; real time, no lock-step; no
+   real-time host kernel is expected (5.2, 5.3).
+3. **The simulated battery:** on the board, as PX4 (4.5); the host sends
+   no `BATTERY_STATUS`.
+4. **Remote ID in HIL:** its arming check is off while `SYS_HITL` is 1
+   (4.5).
+5. **OxiDeck:** a HIL banner from the heartbeat flag is optional (4.6);
+   a start button is not planned.
+6. **The mount rotation:** zero in HITL; the simulator sends body frame
+   (4.5).
+7. **The ground station's way in:** forwarding through the simulator,
+   `sim-runner` (5.4).
+8. **The refusal threshold for a pack:** none; there is no refusal (4.4).
+9. **The vehicle profile:** it is the set-up (4.4); separate profiles are
+   dropped, and with them HL8. A variant where the motors follow the
+   simulation is still not part of this ADR.
 
 ## 11. Alternatives and why they were rejected
 
-- **A run-time parameter (PX4's `SYS_HITL`).** Leaves the output driver
-  in the image and lets a parameter decide what the motor pins do;
-  section 4.1.
+- **A build feature `hil` with no output driver compiled** (this ADR's
+  first proposal, 2026-12-03). Stricter on paper, but a second image per
+  board to build, load and keep apart from the release, and the image
+  seen in HIL would not be the one that flies. Rejected by the owner
+  (2026-12-04): PX4 parity and one image.
+- **A board profile and a vehicle profile with a pack refusal**
+  (2026-12-03). PX4 has one set-up and no refusal; the ESCs see no
+  signal either way (4.2), and the procedure removes the propellers.
+- **The host's pack model in `BATTERY_STATUS`.** PX4 simulates the
+  battery on the board; one source fewer on the link.
 - **A HIL driver chosen in the board file.** Makes a hardware
   description mean a simulated vehicle; section 2.
 - **Lock-step with the board waiting.** Makes USB the clock and
   contradicts ADR-0002; section 5.2.
 - **Our own dialect.** Spoken only by `sim-runner`; `common.xml` already
   has the messages and other simulators speak them; section 3.
-- **SIH (physics on the MCU) instead of HIL.** Stays on the validation
-  list; it proves the step on the MCU without a link but takes flash,
-  RAM and step time from the board and does not exercise the link or a
-  companion. HIL comes first because the plant already exists on the
-  host and the board's budget is untouched.
+- **SIH (physics on the MCU) instead of HIL.** Not instead: kept as
+  `SYS_HITL` 2 for a later stage (HL9). HIL comes first because the
+  plant already exists on the host and the board's budget is untouched.
 - **Raw sensor bytes (feeding the drivers simulated register reads).**
   Would exercise the drivers, but needs a simulated chip per driver and
   bus timing over USB that a desktop OS cannot give.
 
 ## 12. Comparison with PX4
 
-Written 2026-12-03 for when the topic is taken up again. PX4 here means
-its HITL as its user guide describes it; the reads are logged in
-`docs/clean-room-policy.md`.
+PX4 here means its HITL as its user guide and sources describe it; the
+reads are logged in `docs/clean-room-policy.md` (2026-12-03). Since the
+owner's decision of 2026-12-04 every row is parity or a stated
+difference.
 
-| Topic | PX4 | This ADR | Difference |
+| Topic | PX4 | This ADR | Parity or difference |
 |---|---|---|---|
-| How HIL is switched on | The parameter `SYS_HITL` on the flight firmware; the start-up script then starts the simulated drivers and keeps the real outputs off | A separate image (feature `hil`) with no output driver compiled (4.1, 4.2) | Stricter: a stale parameter cannot bring the motor pins back; the cost is a separate image to load |
-| The set-up | The flight controller in the vehicle, wired as it flies, the vehicle on the bench as if live | The board profile (desk, USB only) first; the vehicle profile as an option (4.5) | The vehicle profile matches PX4; the board profile is ours |
-| Motor outputs | Disabled in HITL | Not compiled, checked on the binary | Same result, enforced at build instead of at start-up |
-| Timing | No lock-step in HITL (lock-step is SITL's), real time | No lock-step; the host sends ahead by a fixed delay `D`, 5 ms (5.2) | Same base; our margin is explicit |
-| Messages | `HIL_SENSOR`, `HIL_GPS`, `HIL_ACTUATOR_CONTROLS` (`common.xml`) | The same, plus `BATTERY_STATUS` in the board profile (3) | Same contract, so other simulators can speak to the board |
-| Battery | Simulated on the board | Board profile: the host's pack model; vehicle profile: the real pack (4.5) | Either way is possible (open question 3) |
-| Remote ID | Its arming check is off by default | `RID_REQUIRED` 0 on the bench | Same result |
-| Mount rotation | The simulator sends body-frame data; the board rotation stays zero in HITL | Left out at first (open question 6) | Same |
-| Ground station | Connects through the simulator, which forwards | `sim-runner` forwards (open question 7) | Same |
-| A pack connected | No refusal; the guide says to remove the propellers | Board profile: refused above 2.5 V (4.4); vehicle profile: allowed | Stricter in the board profile |
-| Ground station display | No HIL-specific view | A HIL banner in OxiDeck from the heartbeat flag, later a start button (open question 5) | Ours is extra |
-| Physics on the MCU | SIH (`SYS_HITL` 2) | Rejected for now, on the validation list (section 11) | PX4 has it; we do not yet |
+| How HIL is switched on | `SYS_HITL` on the flight firmware, read at start-up | `SYS_HITL` 0/1, read at boot, one image (4.1) | Parity |
+| The set-up | The flight controller in the vehicle, wired as it flies | The same; a desk board on USB is a case of it (4.4) | Parity |
+| Motor outputs | Real output driver not started, outputs at disarmed values | The same (4.2) | Parity |
+| Sensor drivers | Skipped; the simulator's messages fill the sensor topics | The same; the HIL link task is the topics' only writer (2) | Parity |
+| HIL frames with HIL off | Accepted only while HIL is on for the link | Dropped with `SYS_HITL` 0; with 1 only on USB, from the simulator's system id, after the reset bit (4.3) | Difference: our filter is narrower |
+| Timing | Real time, no lock-step (lock-step is SITL's) | The same; the host runs ahead by a fixed `D` = 5 ms into a ring (5.2) | Parity; the margin `D` is our stated addition |
+| Messages | `HIL_SENSOR`, `HIL_GPS`, `HIL_ACTUATOR_CONTROLS` | The same (3) | Parity |
+| Battery | Simulated on the board | Simulated on the board (4.5) | Parity |
+| Remote ID | Its arming check off | Off while `SYS_HITL` is 1 (4.5) | Parity |
+| Mount rotation | Zero; the simulator sends body frame | The same (4.5) | Parity |
+| Ground station | Connects through the simulator, which forwards | `sim-runner` forwards (5.4) | Parity |
+| A pack connected | No refusal; the guide says remove the propellers | The same (4.4) | Parity |
+| Ground station display | No HIL-specific view | An optional OxiDeck banner from the heartbeat flag (4.6) | Difference: optional extra |
+| Simulator | jMAVSim, Gazebo Classic and third-party ones | `sim-runner --hil` (5.4); the others can speak the same messages | Difference: our own plant, same contract |
+| Physics on the MCU | SIH (`SYS_HITL` 2) | Value 2 reserved, a later stage (HL9) | Difference: not yet |
