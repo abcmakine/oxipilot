@@ -102,7 +102,7 @@ one. Two vehicles, each an aircraft file of our own in
   the height 34 - 40 s within ±1.5 m of the height it was entered at
   and 48 - 52 s 4 .. 8 m above it (FW8), the failsafe circle from 62 s
   within 11 .. 19° (`FW_FS_BANK` 15°) in a failsafe mode, never below
-  0.3 m after the throw (DL420, DL-new-fw8jsbsim).
+  0.3 m after the throw (DL420, DL427).
 
 The `jsbsim` gate runs both and replays each log with tolerance 0
 (`target/jsbsim.oxl`, `target/jsbsim_wing.oxl`). JSBSim's wing and the FW4

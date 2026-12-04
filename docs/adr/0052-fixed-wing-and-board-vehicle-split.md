@@ -380,8 +380,8 @@ run beside FW4 (other area). FW5 needs FW2 and FW4. FW6 needs FW3 and
 FW5. FW7 and FW8 need FW5. Navigation (Position, Return, Mission, Land,
 geofence) is its own ADR after FW8.
 
-**FW8 as built (2026-12-04, decision-log rows DL-new-fw8althold and
-DL-new-fw8jsbsim).** AltHold (`plane/althold.rs`) is section 4 item 4 and
+**FW8 as built (2026-12-04, decision-log rows DL426 and
+DL427).** AltHold (`plane/althold.rs`) is section 4 item 4 and
 section 5 as written: pitch on the barometric height through a climb rate
 (`FW_T_ALT_TC`, `FW_T_CLMB_MAX`, `FW_T_SINK_MAX`; the pitch stick moves
 the target), an integrator for the level-flight pitch, the throttle
