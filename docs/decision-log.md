@@ -464,5 +464,7 @@ marked "not used" was not used on `main` when the log was split
 |---|---|---|---|
 | DL400 | 2026-12-03 | Owner | HIL (ADR-0055) kept as a decision, not coded for now; optional vehicle profile (HL8, motors still off); PX4 comparison in the ADR |
 | DL401 | 2026-12-03 | Worker session | F405: CPU-only zero-initialised statics (`log::RING`, `log::STREAM`) in the CCM RAM through `[[memory]] cpu_statics`, zeroed in `__pre_init`; stack room 19 -> 43 KB |
+| DL402 | 2026-12-04 | Worker session | Navigation (ADR-0056, proposed): a vehicle-independent navigator module in the step, owning home, mission execution, Return, Land, hold/loiter, take-off and the fence reaction's routing, output a PX4-like previous/current/next set-point triplet (local NED and `_1e7`, no `f64`), class differences by a `NavProfile`; today's multirotor code moved behind it with bit-identical scenario logs; stages NV1..NV7 |
+| DL403 | 2026-12-04 | Owner | ADR-0056 accepted with its six recommendations; conditions: strict simulation testing of every stage (7a) and every choice documented and changeable (7b) |
 | DL-new | 2026-12-04 | Worker session | ADR-0052 FW4: the plane plant in the SITL (layout table equal to the core's, trainer and flying wing), hand launch, `--vehicle plane`, Manual scenarios |
 | DL-new-pitchsign | 2026-12-04 | Coordinator | Plane pitch stick: forward is nose down, as on the multirotor and in PX4 (FW2 had it reversed) |
