@@ -85,6 +85,15 @@ oxi_params::table! {
         /// The vehicle class, in a build with more than one (ADR-0052).
         #[cfg(feature = "plane")]
         pub class: crate::plane::params::ClassParams,
+        /// Plane Stabilize: stick angles, attitude loop (ADR-0052 FW5).
+        #[cfg(feature = "plane")]
+        pub fw_att: crate::plane::params::FwAttParams,
+        /// Plane rate controller (ADR-0052 FW5).
+        #[cfg(feature = "plane")]
+        pub fw_rate: crate::plane::params::FwRateParams,
+        /// Plane failsafe circle (ADR-0052 FW5).
+        #[cfg(feature = "plane")]
+        pub fw_fs: crate::plane::params::FwFailsafeParams,
         /// Neural network (ADR-0054).
         #[cfg(feature = "nn")]
         pub nn: crate::nn::params::NnParams,
@@ -501,9 +510,10 @@ mod tests {
         // (DL358, arm switch band), GYRO_RPM_EN, GYRO_RPM_HMC and
         // GYRO_RPM_MIN (the gyro's RPM notch), which the image predates;
         // with the plane class (ADR-0052) also FW_AIRFRAME, the three
-        // FW_TRIM_* and FRAME_CLASS; with the neural-network door
+        // FW_TRIM_* and FRAME_CLASS, and FW5's 7 stabilize, 12 rate and
+        // 3 failsafe FW_* parameters; with the neural-network door
         // (ADR-0054) the 32 NN_* parameters.
-        let plane = if cfg!(feature = "plane") { 5 } else { 0 };
+        let plane = if cfg!(feature = "plane") { 27 } else { 0 };
         let nn = if cfg!(feature = "nn") { 32 } else { 0 };
         assert_eq!(Params::COUNT, 134 + plane + nn);
         let old = ParamId::from_name("ALLOC_AIRMODE");

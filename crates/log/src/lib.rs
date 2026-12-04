@@ -103,9 +103,10 @@ pub const RECOMMENDED_BUF: usize = 4096;
 /// The largest frame the firmware passes through its log ring; a test
 /// keeps every record the firmware writes below it. Up to schema 32 the
 /// header with the whole parameter table was the largest and this grew
-/// with the table (2048, 3072, 4096 B; 5120 with the network door); since schema 33 the table is
-/// in `PARAMS` frames ([`MAX_PARAMS_FRAME`]) and the largest is an
-/// `OUTPUTS` record ([`MAX_OUTPUTS_FRAME`]), whatever the parameter count.
+/// with the table (2048, 3072, 4096 B; 5120 with the network door, the
+/// stopgap of ADR-0052 FW5); since schema 33 the table is in `PARAMS`
+/// frames ([`MAX_PARAMS_FRAME`]) and the largest is an `OUTPUTS` record
+/// ([`MAX_OUTPUTS_FRAME`]), whatever the parameter count.
 pub const MAX_FIRMWARE_FRAME: usize = MAX_OUTPUTS_FRAME;
 
 /// Record kinds. The numbers are part of the schema.

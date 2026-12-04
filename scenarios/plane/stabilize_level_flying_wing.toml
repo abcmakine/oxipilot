@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0052 FW5: Stabilize holds the wings level with the sticks centred.
+# The flying wing is held at 1.8 m, armed, in Stabilize, throttle 60 %,
+# thrown at 11 m/s at 6 s. The attitude loop holds roll and pitch at zero
+# (the stick's angles); the rate loop's integrator finds the elevator the
+# plant's trim needs. It climbs out slowly, never near the stall.
+
+[scenario]
+name = "plane_stabilize_level_flying_wing"
+description = "Flying wing, Stabilize: centred sticks hold the wings level after a hand launch"
+vehicle = "flying_wing"
+duration_s = 40.0
+seed = 502
+initial_alt_m = 1.8
+
+[scenario.geofence]
+radius_m = 5000.0
+ceiling_m = 500.0
+action = "warn"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1600, 1500]
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.4
+
+[[assert]]
+check = "max_roll_deg"
+max = 3.0
+from_s = 6.0
+
+[[assert]]
+check = "min_roll_deg"
+min = -3.0
+from_s = 6.0
+
+[[assert]]
+check = "max_pitch_deg"
+max = 8.0
+from_s = 6.0
+
+[[assert]]
+check = "min_pitch_deg"
+min = -3.0
+from_s = 6.0
+
+[[assert]]
+check = "min_airspeed_mps"
+min = 10.0
+from_s = 6.3
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+
+[[assert]]
+check = "min_alt_m"
+min = 1.0
+from_s = 6.0
+
+[[assert]]
+check = "max_alpha_deg"
+max = 9.0
+from_s = 6.3
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0

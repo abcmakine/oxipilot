@@ -21,7 +21,9 @@ use oxi_mavlink::{
 
 use super::{decode, normal_log, sitl_log, spectrum};
 
-/// 256 KB of flash in 4 KB units.
+/// 256 KB of flash in 4 KB units (the boards' flash has 64 KB units; a
+/// unit holds a whole frame, and since log schema 33 no frame grows with
+/// the parameter table).
 type Flash = MemStorage<0, 262_144>;
 
 const VEHICLE: Endpoint = Endpoint {

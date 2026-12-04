@@ -272,6 +272,43 @@ the class's name.
 |---|---|---|---|---|---|---|---|
 | `FRAME_CLASS` | int32 | -1 | -1 .. 1 | - | yes | common | Vehicle class from the next boot: -1 the board's default class (the first of its board file's classes), 0 multirotor, 1 plane; a class this firmware was not built with is not taken |
 
+## Plane stabilize
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `FW_R_LIM` | float | 45 | 20 .. 65 | deg | no | plane | Stabilize: bank angle at full roll stick, also the largest bank the attitude loop is asked for (PX4 FW_R_LIM) |
+| `FW_P_LIM_MAX` | float | 25 | 0 .. 60 | deg | no | plane | Stabilize: pitch angle at full back stick, nose up (PX4 FW_P_LIM_MAX) |
+| `FW_P_LIM_MIN` | float | -25 | -60 .. 0 | deg | no | plane | Stabilize: pitch angle at full forward stick, nose down, negative (PX4 FW_P_LIM_MIN) |
+| `FW_R_TC` | float | 0.4 | 0.2 .. 1 | s | no | plane | Roll attitude time constant: the roll rate asked for is the roll error over it (PX4 FW_R_TC) |
+| `FW_P_TC` | float | 0.4 | 0.2 .. 1 | s | no | plane | Pitch attitude time constant: the pitch rate asked for is the pitch error over it (PX4 FW_P_TC) |
+| `FW_AIRSPD_TRIM` | float | 12 | 5 .. 40 | m/s | no | plane | Airspeed the rate gains are tuned at and the turn coordination assumes, no airspeed sensor (PX4 FW_AIRSPD_TRIM) |
+| `FW_THR_TRIM` | float | 0.6 | 0 .. 1 | - | no | plane | Throttle of level flight, the failsafe circle's (PX4 FW_THR_TRIM) |
+
+## Plane rate controller
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `FW_RR_P` | float | 0.05 | 0 .. 1 | - | no | plane | Roll rate proportional gain, per rad/s (PX4 FW_RR_P) |
+| `FW_RR_I` | float | 0.1 | 0 .. 1 | - | no | plane | Roll rate integral gain, per rad (PX4 FW_RR_I) |
+| `FW_RR_FF` | float | 0.5 | 0 .. 2 | - | no | plane | Roll rate feed-forward, per rad/s (PX4 FW_RR_FF) |
+| `FW_RR_IMAX` | float | 0.2 | 0 .. 1 | - | no | plane | Roll rate integrator limit (PX4 FW_RR_IMAX) |
+| `FW_PR_P` | float | 0.08 | 0 .. 1 | - | no | plane | Pitch rate proportional gain, per rad/s (PX4 FW_PR_P) |
+| `FW_PR_I` | float | 0.1 | 0 .. 1 | - | no | plane | Pitch rate integral gain, per rad (PX4 FW_PR_I) |
+| `FW_PR_FF` | float | 0.5 | 0 .. 2 | - | no | plane | Pitch rate feed-forward, per rad/s (PX4 FW_PR_FF) |
+| `FW_PR_IMAX` | float | 0.4 | 0 .. 1 | - | no | plane | Pitch rate integrator limit (PX4 FW_PR_IMAX) |
+| `FW_YR_P` | float | 0.05 | 0 .. 1 | - | no | plane | Yaw rate proportional gain, per rad/s; an airframe with no yaw surface has no yaw loop (PX4 FW_YR_P) |
+| `FW_YR_I` | float | 0.1 | 0 .. 1 | - | no | plane | Yaw rate integral gain, per rad (PX4 FW_YR_I) |
+| `FW_YR_FF` | float | 0.3 | 0 .. 2 | - | no | plane | Yaw rate feed-forward, per rad/s (PX4 FW_YR_FF) |
+| `FW_YR_IMAX` | float | 0.2 | 0 .. 1 | - | no | plane | Yaw rate integrator limit (PX4 FW_YR_IMAX) |
+
+## Plane failsafe
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `FW_FS_BANK` | float | 15 | 5 .. 45 | deg | no | plane | Failsafe: bank of the circle flown after the hold, right wing down (ADR-0052 FW_FS_BANK) |
+| `FW_FS_LOIT_T` | float | 120 | 0 .. 3600 | s | no | plane | Failsafe: time the circle is flown at FW_THR_TRIM before the motor stops and it glides down circling |
+| `FW_FS_PITCH` | float | -4 | -20 .. 10 | deg | no | plane | Failsafe: pitch held in the gliding circle, motor off, negative nose down |
+
 ## Neural network
 
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |

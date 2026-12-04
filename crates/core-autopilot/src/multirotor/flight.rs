@@ -153,7 +153,8 @@ impl Autopilot {
         let stick = sr.abs() > ALT_DEADBAND || sp.abs() > ALT_DEADBAND;
         // A forced Return's cruise keeps its target (home); the stick only
         // adds a sideways speed (ADR-0035 amendment).
-        let cruise = self.mode == FlightMode::ReturnToLaunch && self.rtl_phase == RtlPhase::Return;
+        let cruise =
+            self.mode == FlightMode::ReturnToLaunch && self.nav.rtl_phase == RtlPhase::Return;
         // Stick: forward = pitch stick up, right = roll stick right.
         let stick_ne = {
             let (fwd, right) = if stick { (sp, sr) } else { (0.0, 0.0) };
@@ -296,7 +297,7 @@ impl Autopilot {
         let fast = self.params.altitude.vel_down_mps;
         let low = self.params.landing.final_alt_m;
         let high = self.params.landing.slow_alt_m.max(low);
-        let h = st.altitude_m() - self.home_alt_m;
+        let h = st.altitude_m() - self.nav.home_alt_m;
         if !h.is_finite() || h <= low {
             slow
         } else if h >= high {
