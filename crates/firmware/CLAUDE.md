@@ -20,8 +20,10 @@ cargo build --release                  # here: the default board (GEPRC F405)
 
 `tools/fw-build.sh <board>` (ADR-0049) is the build the gates and the
 bench script use: the feature `mcu-<mcu>` from the board's `mcu`, the
-target from the MCU table, `OXI_BOARD`, and `target/<mcu>-<board>` as
-the target directory; it prints the ELF and the generated `memory.x`.
+target from the MCU table, `OXI_BOARD`, and one target directory per
+MCU shared by every checkout (`target/fw-cache/<mcu>` under the main
+checkout, DL406); it copies the ELF and the generated `memory.x` to
+`crates/firmware/target/fw/<board>/` and prints their paths.
 
 The drivers an image carries are its board file's (ADR-0047 DM2: the
 `type` and `alternatives` of its sensors, the sets in `[drivers]
