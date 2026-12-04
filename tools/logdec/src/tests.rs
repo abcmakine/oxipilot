@@ -11,7 +11,7 @@ mod flights;
 
 use super::*;
 use core_types::{Inputs, LinkQuality, SensorId, Vec3};
-use oxi_log::{BlockWriter, NoteReason, write_header, write_note, write_outputs};
+use oxi_log::{BlockWriter, NoteReason, write_header_frames, write_note, write_outputs};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -141,8 +141,7 @@ fn normal_log(seconds: u32, raw: bool) -> Vec<u8> {
         }
     };
     unit_head(&mut log);
-    let n = write_header(&normal_header(), &mut b).unwrap();
-    log.extend_from_slice(&b[..n]);
+    write_header_frames(&normal_header(), &mut b, |f| log.extend_from_slice(f)).unwrap();
     let mut block: BlockWriter<512> = BlockWriter::new();
     let mut in_block = 0;
     let mut out = Outputs::default();
@@ -416,4 +415,39 @@ fn records_before_any_header_are_refused_and_those_under_one_are_read() {
     assert!(d.refused());
     assert_eq!(d.counts.steps, alone.counts.steps);
     assert_eq!(d.outputs.len(), alone.outputs.len());
+}
+
+#[test]
+fn a_schema_31_log_decodes() {
+    // The table inline in the header (the build before schema 33).
+    let d = decode(include_bytes!(
+        "../../../crates/log/tests/data/schema31.oxl"
+    ));
+    assert!(!d.refused(), "{:?}", d.refusal());
+    assert_eq!(d.schemas, [31]);
+    assert_eq!(d.headers.len(), 1);
+    assert_eq!(d.headers[0].params.rate.rp_p, 0.25);
+    assert_eq!((d.counts.step_frames, d.counts.param_frames), (1, 0));
+}
+
+#[test]
+fn a_header_whose_table_stops_short_is_no_header() {
+    let mut log = normal_log(1, false);
+    // Drop the header's last `PARAMS` frame.
+    let frames: Vec<(usize, u8)> = {
+        let base = log.as_ptr() as usize;
+        oxi_log::Frames::new(&log)
+            .map(|f| (f.payload.as_ptr() as usize - base - 5, f.kind))
+            .collect()
+    };
+    let last = frames
+        .iter()
+        .rposition(|&(_, k)| k == oxi_log::kind::PARAMS)
+        .unwrap();
+    let (start, end) = (frames[last].0, frames[last + 1].0);
+    log.drain(start..end);
+    let d = decode(&log);
+    assert!(d.headers.is_empty());
+    assert!(d.refused());
+    assert_eq!(d.counts.steps, 0);
 }

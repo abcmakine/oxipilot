@@ -54,7 +54,7 @@ fn main() -> ExitCode {
         Ok(r) => r,
         Err(ReplayError::OtherSchema { log }) => {
             eprintln!(
-                "{path}: the log is schema {log}, this build reads schema {} only: refused, not misread (replay it with the build that wrote it)",
+                "{path}: the log is schema {log}, which this build (schema {}) does not read: refused, not misread (replay it with the build that wrote it)",
                 oxi_log::SCHEMA_VERSION
             );
             return ExitCode::from(2);

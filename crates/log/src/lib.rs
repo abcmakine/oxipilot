@@ -41,31 +41,42 @@ extern crate std;
 
 pub mod block;
 pub mod download;
+pub mod header;
 #[cfg(feature = "nn")]
 pub mod nn_tail;
 pub mod pace;
 pub mod store;
 pub mod wire;
 
-use core_types::{ComplianceConfig, Inputs, Outputs, Timestamp};
-use core_vehicle::Vehicle;
+use core_types::{Inputs, Outputs, Timestamp};
 use wire::{Reader, Wire, Writer};
 
+pub use header::{
+    HeaderReader, LogHeader, MAX_PARAMS_FRAME, PARAMS_PER_FRAME, ReadHeader, SPLIT_PARAMS_SINCE,
+    decode_whole_header, read_header, write_header, write_header_frames, write_params,
+};
 pub use wire::{DecodeError, UnknownParams};
 
 /// Log schema version. Increased on every backward-incompatible change in the encoding.
+/// 33: the header's parameter table moved into `PARAMS` frames
+/// ([`header`]); the other records are schema 31's.
 #[cfg(not(feature = "nn"))]
-pub const SCHEMA_VERSION: u16 = 31;
-/// 32: the neural-network door (ADR-0054), only in a build with the `nn`
-/// feature: a `STEP` payload may end with `Inputs::nn_result`, an
-/// `OUTPUTS` payload with the ports' status ([`nn_tail`]). Without them
-/// the records are schema 31's, which such a build also reads.
+pub const SCHEMA_VERSION: u16 = 33;
+/// 34: schema 33 with the neural-network door (ADR-0054), only in a build
+/// with the `nn` feature: a `STEP` payload may end with
+/// `Inputs::nn_result`, an `OUTPUTS` payload with the ports' status
+/// ([`nn_tail`]). Without them the records are schema 33's, which such a
+/// build also reads (32 was the door with the table inline).
 #[cfg(feature = "nn")]
-pub const SCHEMA_VERSION: u16 = 32;
+pub const SCHEMA_VERSION: u16 = 34;
 
-/// The schema before the neural-network door, read by a build with it.
+/// The schema without the neural-network door, read by a build with it.
 #[cfg(feature = "nn")]
-pub const SCHEMA_VERSION_WITHOUT_NN: u16 = 31;
+pub const SCHEMA_VERSION_WITHOUT_NN: u16 = 33;
+
+/// The last schema with the parameter table inline in the header (the
+/// records are this build's otherwise), still read.
+pub const SCHEMA_VERSION_INLINE_PARAMS: u16 = 31;
 
 /// The firmware's buffer for one `OUTPUTS` record (both log modes encode
 /// the outputs through it); a test keeps the largest record within it.
@@ -89,18 +100,13 @@ pub const FRAME_OVERHEAD: usize = 2 + 1 + 2 + 4;
 /// The recommended buffer size for a single frame. An `Outputs` record is
 /// ~800 bytes; the typical sensor payload in one step is far below that.
 pub const RECOMMENDED_BUF: usize = 4096;
-/// The largest frame the firmware passes through its log ring (the header
-/// with the whole parameter table is the largest; a test keeps it below).
-/// 3072 since ADR-0030 (2048 before): the PX4 rate-loop parameters took the
-/// header to 2052 B; the firmware's frame buffers (on the stack of the log
-/// writer and the stream) grow by 1 KB each.
-#[cfg(not(feature = "nn"))]
-pub const MAX_FIRMWARE_FRAME: usize = 3072;
-/// As without the door, and the `NN_*` parameters in the header
-/// (ADR-0054): 3695 B with the platform group of stage NNb; the firmware's
-/// frame buffers grow with it.
-#[cfg(feature = "nn")]
-pub const MAX_FIRMWARE_FRAME: usize = 4096;
+/// The largest frame the firmware passes through its log ring; a test
+/// keeps every record the firmware writes below it. Up to schema 32 the
+/// header with the whole parameter table was the largest and this grew
+/// with the table (2048, 3072, 4096 B; 5120 with the network door); since schema 33 the table is
+/// in `PARAMS` frames ([`MAX_PARAMS_FRAME`]) and the largest is an
+/// `OUTPUTS` record ([`MAX_OUTPUTS_FRAME`]), whatever the parameter count.
+pub const MAX_FIRMWARE_FRAME: usize = MAX_OUTPUTS_FRAME;
 
 /// Record kinds. The numbers are part of the schema.
 pub mod kind {
@@ -114,6 +120,9 @@ pub mod kind {
     pub const BLOCK: u8 = 3;
     /// A logger note: inputs off, frames dropped (ADR-0013).
     pub const NOTE: u8 = 4;
+    /// A part of the header's parameter table, right after the header
+    /// (schema 33, [`crate::header`]).
+    pub const PARAMS: u8 = 5;
 }
 
 /// Encoding error.
@@ -125,117 +134,24 @@ pub enum EncodeError {
     TooLarge,
 }
 
-/// The first record of the log: everything needed to rebuild the core in the same form.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct LogHeader {
-    /// Nominal frequency of the control loop, Hz.
-    pub loop_rate_hz: f32,
-    /// The RNG seed of the core.
-    pub rng_seed: u64,
-    /// The vehicle plug-in and its parameters.
-    pub vehicle: Vehicle,
-    /// Compliance module configuration (geofence, Remote ID policy).
-    pub compliance: ComplianceConfig,
-    /// Parameter values at start-up.
-    pub params: core_autopilot::params::Params,
-    /// Why the processor started (blocks arming after a fault reset).
-    pub reset_cause: core_types::ResetCause,
-    /// Outputs the board drives (0: not known).
-    pub board_outputs: u8,
-    /// The board file's default function of each output (0: not given;
-    /// `Config::board_functions`, ADR-0048). Schema 28 (24..27: the frame
-    /// positions of eight outputs).
-    pub board_functions: [u16; core_autopilot::params::OUTPUTS],
-    /// The platform found a fault at boot; arming is refused
-    /// (`Config::platform_fault`). Schema 12.
-    pub platform_fault: bool,
-}
-
-impl LogHeader {
-    /// The schema version a header payload names, whatever it is (`None`:
-    /// not a header, the magic bytes are missing). For a reader to say
-    /// which version it refuses.
-    #[must_use]
-    pub fn schema_of(payload: &[u8]) -> Option<u16> {
-        let mut r = Reader::new(payload);
-        if r.bytes(4).ok()? != MAGIC {
-            return None;
-        }
-        u16::get(&mut r).ok()
-    }
-
-    /// Decodes the header payload; checks the magic bytes and the schema version.
-    ///
-    /// # Errors
-    ///
-    /// A different schema version or magic bytes: [`DecodeError::BadHeader`].
-    pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
-        Self::decode_reporting(payload).map(|(h, _)| h)
-    }
-
-    /// As [`decode`](Self::decode), and the parameters of the log this
-    /// build does not have (ADR-0043): their values are dropped, the rest
-    /// of the table is the log's. A log with any is not re-run bit-exact.
-    ///
-    /// # Errors
-    ///
-    /// As [`decode`](Self::decode).
-    pub fn decode_reporting(payload: &[u8]) -> Result<(Self, UnknownParams), DecodeError> {
-        let mut unknown = UnknownParams::default();
-        let mut r = Reader::new(payload);
-        if r.bytes(4)? != MAGIC || !reads_schema(u16::get(&mut r)?) {
-            return Err(DecodeError::BadHeader);
-        }
-        let h = Self {
-            loop_rate_hz: Wire::get(&mut r)?,
-            rng_seed: Wire::get(&mut r)?,
-            vehicle: Wire::get(&mut r)?,
-            compliance: Wire::get(&mut r)?,
-            params: wire::get_params(&mut r, &mut unknown)?,
-            reset_cause: Wire::get(&mut r)?,
-            board_outputs: Wire::get(&mut r)?,
-            board_functions: Wire::get(&mut r)?,
-            platform_fault: Wire::get(&mut r)?,
-        };
-        r.finish()?;
-        Ok((h, unknown))
-    }
-}
-
-/// Whether this build reads a log of schema `v`.
+/// Whether this build reads a log of schema `v`: its own, and schema 31
+/// (the table inline in the header).
 #[cfg(not(feature = "nn"))]
 #[must_use]
 pub const fn reads_schema(v: u16) -> bool {
-    v == SCHEMA_VERSION
+    v == SCHEMA_VERSION || v == SCHEMA_VERSION_INLINE_PARAMS
 }
 
-/// Whether this build reads a log of schema `v`: its own, and the one
-/// before the door (whose records simply carry no tail).
+/// Whether this build reads a log of schema `v`: its own, the one without
+/// the door (whose records simply carry no tail), and both of these with
+/// the table inline in the header (32, 31).
 #[cfg(feature = "nn")]
 #[must_use]
 pub const fn reads_schema(v: u16) -> bool {
-    v == SCHEMA_VERSION || v == SCHEMA_VERSION_WITHOUT_NN
-}
-
-/// Writes the header record into `out`; returns the number of bytes written.
-///
-/// # Errors
-///
-/// [`EncodeError::BufferTooSmall`] if the buffer is too small.
-pub fn write_header(h: &LogHeader, out: &mut [u8]) -> Result<usize, EncodeError> {
-    write_frame(kind::HEADER, out, |w| {
-        w.bytes(&MAGIC);
-        SCHEMA_VERSION.put(w);
-        h.loop_rate_hz.put(w);
-        h.rng_seed.put(w);
-        h.vehicle.put(w);
-        h.compliance.put(w);
-        h.params.put(w);
-        h.reset_cause.put(w);
-        h.board_outputs.put(w);
-        h.board_functions.put(w);
-        h.platform_fault.put(w);
-    })
+    v == SCHEMA_VERSION
+        || v == SCHEMA_VERSION_WITHOUT_NN
+        || v == 32
+        || v == SCHEMA_VERSION_INLINE_PARAMS
 }
 
 /// Writes a step record (`t` and the whole of `Inputs`) into `out`.
@@ -361,7 +277,7 @@ fn put_slice<T: Wire>(w: &mut Writer<'_>, s: &[T]) {
     }
 }
 
-fn write_frame(
+pub(crate) fn write_frame(
     kind: u8,
     out: &mut [u8],
     f: impl FnOnce(&mut Writer<'_>),
@@ -399,6 +315,17 @@ pub fn crc32(data: &[u8]) -> u32 {
         crc = CRC32_TABLE[usize::from(crc.to_le_bytes()[0] ^ b)] ^ (crc >> 8);
     }
     !crc
+}
+
+/// One more piece of a CRC-32 computed in parts: start from `!0`, feed
+/// every piece, and invert at the end ([`crc32`] of the whole). Apart from
+/// [`crc32`], which is on the control step's path, so that path is not
+/// moved.
+pub(crate) fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
+    for &b in data {
+        crc = CRC32_TABLE[usize::from(crc.to_le_bytes()[0] ^ b)] ^ (crc >> 8);
+    }
+    crc
 }
 
 /// CRC-32 (IEEE, reflected, polynomial 0xEDB88320) per low byte.

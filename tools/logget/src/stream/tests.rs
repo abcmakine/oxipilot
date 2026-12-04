@@ -157,6 +157,30 @@ fn a_repeated_header_is_dropped_and_a_new_one_starts_a_new_log() {
 }
 
 #[test]
+fn a_repeated_header_is_dropped_with_its_params_frames() {
+    // Schema 33: the header frame, then its table in `PARAMS` frames.
+    let params = [frame(KIND_PARAMS, 490, 7), frame(KIND_PARAMS, 120, 8)];
+    let mut frames = vec![frame(KIND_HEADER, 120, 5)];
+    frames.extend(params.iter().cloned());
+    frames.push(frame(3, 300, 6));
+    // A reconnect: the same header and table again, then the flight.
+    let again = frames[..3].to_vec();
+    frames.extend(again);
+    frames.push(frame(3, 310, 9));
+    let mut ring = Ring {
+        frames: frames.clone().into(),
+        pos: 0,
+    };
+    let msgs = pack(&mut Packer::new(), &mut ring);
+    let (out, new, st) = assemble(&msgs);
+    assert_eq!(st.repeated_headers, 1);
+    assert_eq!(out.len(), frames.len() - 3);
+    assert_eq!(out[..4], frames[..4]);
+    assert_eq!(out[4], frames[7]);
+    assert_eq!(new.iter().filter(|n| **n).count(), 0);
+}
+
+#[test]
 fn the_vehicles_drop_notes_are_kept_and_counted() {
     let frames = flight(10, 2);
     let mut ring = Ring {

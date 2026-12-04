@@ -506,6 +506,12 @@ reads = ["control", "log_writer", "mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
+statics = ["log::HEADER"]
+writes = ["boot"]
+reads = ["log_writer"]
+share = "image"
+
+[[shared]]
 statics = ["log::STREAM"]
 writes = ["log_writer"]
 reads = ["mavlink_usb", "radio_link"]

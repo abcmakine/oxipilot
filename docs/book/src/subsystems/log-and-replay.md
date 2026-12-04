@@ -39,7 +39,8 @@ zero.
 
 | Frame | Content |
 |---|---|
-| `HEADER` (0) | Magic, schema version, `Config` |
+| `HEADER` (0) | Magic, schema version, `Config` without the parameter table: the table's entry count and CRC-32 |
+| `PARAMS` (5) | Part of the header's parameter table, right after it: `first` (index of its first entry), `n` (at most 23), `n` x (name, value) (schema 33) |
 | `STEP` (1) | Time and `Inputs` of one `step()` |
 | `OUTPUTS` (2) | That step's `Outputs` (may be thinned) |
 | `NOTE` (4) | Logger note: inputs off (and how many input frames were dropped), frames lost |
@@ -49,11 +50,34 @@ Blocks halve the input data (76.5 -> 39 B per step in SITL); with
 outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 ~44 KB/s, about 6 minutes on a 16 MB flash, and still replays exactly.
 
-**Schema version** (`oxi_log::SCHEMA_VERSION`, now **27**). It changes with any
+**Schema version** (`oxi_log::SCHEMA_VERSION`, now **33**). It changes with any
 field added to the header, to `Inputs` or to `Outputs`, or a new wire tag
 (an event, a reject reason, a command, a flight mode, a frame;
 `crates/log/src/wire.rs`). A log of a different version is refused, never
 misread. A tag is never reused.
+
+**Schema 33, the parameter table in its own frames** (DL-new). Up to
+schema 32 the `HEADER` frame carried the whole parameter table, 21 B a
+parameter, and the largest frame the firmware passes through its log
+ring and the USB stream (`MAX_FIRMWARE_FRAME`, the frame buffers on its
+stack and in the log tasks' futures) grew with every parameter: 2048,
+3072 (ADR-0030), 4096 (the plane's FW5 parameters; 4096 and then 5120
+with the network door, ADR-0054).
+Since 33 the `HEADER` frame carries the table's entry count and the
+CRC-32 of its entries, and the entries follow it at once in `PARAMS`
+frames of at most 23 entries (496 B, `oxi_log::header`). A parameter
+more adds bytes to the last `PARAMS` frame or one frame more, never a
+larger frame: `MAX_FIRMWARE_FRAME` is the `OUTPUTS` record's 512 B
+(640 with the network door). A header is whole only when its count and
+CRC match the `PARAMS` frames that follow it, in order; a lost or
+foreign one leaves the log without a header, as a damaged `HEADER`
+frame did. Readers take the frames through `oxi_log::HeaderReader` (or
+`read_header`, which leaves the frames at the first step). Schema 31
+(and 32 in a build with the door) still read: their table is inline in
+the `HEADER` frame where the count stands now (a real schema-31 log,
+`crates/log/tests/data/schema31.oxl`, is decoded by a test). The other
+records are unchanged. With the door the version is 34 (33 with the
+tail), and such a build reads 34, 33, 32 and 31.
 
 **Schema 32, the neural-network door** (ADR-0054 NNa), only in a build
 with `oxi-log`'s `nn` feature (the host tools; no board image yet): a
@@ -245,7 +269,9 @@ reproduce it exactly; exact replay stays with the flash.
 - **Starts by itself.** Whenever it is the destination and a host reads
   the port. Every new link session (the host opened the port, after
   writes had timed out) and every `MAV_CMD_LOGGING_START` start it over:
-  the queue is cleared and the header goes first, so a capture started
+  the queue is cleared and the header goes first (its `HEADER` and
+  `PARAMS` frames, written again from a copy of the boot header, so no
+  frame buffer the size of the table is kept), so a capture started
   late decodes. `MAV_CMD_LOGGING_STOP` holds it until the next start or
   reconnect. A restart in the middle of a frame skips a sequence number,
   so the receiver drops the cut frame instead of joining it to the next.
@@ -285,7 +311,9 @@ cargo run --release -p logdec -- target/hop.oxl
 until Enter or `--seconds`, and prints every second the bytes, frames,
 sequence gaps, the vehicle's drop notes and the ATTITUDE and HEARTBEAT
 rates; at the end a summary (frames cut by gaps, frames skipped before
-the first header, repeated headers dropped). A vehicle that reboots
+the first header, repeated headers dropped with the `PARAMS` frames
+that follow them: the `HEADER` frame names the table's CRC, so an
+identical one stands for an identical table). A vehicle that reboots
 during a capture continues in `hop.2.oxl`. `--tlog` does the same with
 the LOGGING_DATA in a ground station's `.tlog` (default output: the same
 name with `.oxl`). Host tests: `tools/logget/src/stream/tests.rs` (clean,
@@ -436,8 +464,10 @@ What was compared before the stop is still printed. Stepping on instead
 would compare a flight that was not flown.
 
 **Another schema** (DL253): the header's version is read first and a log
-of another version is refused by its number (`the log is schema 26, this
-build reads schema 28 only`), exit 2. An old log is replayed with the
+of a version this build does not read is refused by its number (`the
+log is schema 26, which this build (schema 33) does not read`), exit 2.
+A build reads its own schema and 31, which differs only in where the
+header keeps its parameter table. An old log is replayed with the
 build that wrote it; nothing is converted.
 
 **What is compared** (DL254): every field of `Outputs` except

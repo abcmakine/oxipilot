@@ -477,6 +477,9 @@ impl Sim {
             k: 0,
         };
         sink.write(|b| oxi_log::write_header(&h, b));
+        for k in 0..h.param_frames() {
+            sink.write(|b| oxi_log::write_params(&h.params, k, b));
+        }
         if let Some(e) = sink.err.take() {
             return Err(e);
         }

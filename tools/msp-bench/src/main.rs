@@ -158,8 +158,15 @@ fn run() -> Result<(), String> {
                 platform_fault: c.platform_fault,
             };
             let mut b = vec![0u8; oxi_log::RECOMMENDED_BUF];
-            let n = oxi_log::write_header(&h, &mut b).map_err(|e| format!("{e:?}"))?;
-            w.write_all(&b[..n]).map_err(|e| e.to_string())?;
+            // The header frame, then its parameter table's frames.
+            let mut io = Ok(());
+            oxi_log::write_header_frames(&h, &mut b, |f| {
+                if io.is_ok() {
+                    io = w.write_all(f);
+                }
+            })
+            .map_err(|e| format!("{e:?}"))?;
+            io.map_err(|e| e.to_string())?;
             Some(w)
         }
         None => None,

@@ -469,3 +469,4 @@ marked "not used" was not used on `main` when the log was split
 | DL404 | 2026-12-04 | Worker session | ADR-0052 FW4: the plane plant in the SITL (layout table equal to the core's, trainer and flying wing), hand launch, `--vehicle plane`, Manual scenarios |
 | DL405 | 2026-12-04 | Coordinator | Plane pitch stick: forward is nose down, as on the multirotor and in PX4 (FW2 had it reversed) |
 | DL406 | 2026-12-04 | Coordinator | Firmware builds share one target directory per MCU across checkouts (`target/fw-cache/<mcu>`); outputs copied per board |
+| DL-new | 2026-12-04 | Worker session | Log schema 33: the header's parameter table in `PARAMS` frames of 23 entries; the largest firmware frame no longer grows with the table |
