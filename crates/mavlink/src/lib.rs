@@ -189,6 +189,12 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         LoggingData::ID => Some(LoggingData::CRC_EXTRA),
         ComponentMetadata::ID => Some(ComponentMetadata::CRC_EXTRA),
         AutopilotVersion::ID => Some(AutopilotVersion::CRC_EXTRA),
+        #[cfg(feature = "hil")]
+        HilActuatorControls::ID => Some(HilActuatorControls::CRC_EXTRA),
+        #[cfg(feature = "hil")]
+        HilSensor::ID => Some(HilSensor::CRC_EXTRA),
+        #[cfg(feature = "hil")]
+        HilGps::ID => Some(HilGps::CRC_EXTRA),
         #[cfg(feature = "nn")]
         OxiNnSnapshot::ID => Some(OxiNnSnapshot::CRC_EXTRA),
         #[cfg(feature = "nn")]
@@ -1573,6 +1579,10 @@ msg!(
     }
 );
 
+pub mod hil;
+pub use hil::{
+    Controls16, HIL_CONTROLS, HilActuatorControls, HilGps, HilSensor, hil_sensor_updated,
+};
 pub mod logging;
 #[cfg(feature = "nn")]
 pub mod nn;
@@ -1690,6 +1700,8 @@ pub mod result {
 pub mod mode_flag {
     /// The custom mode (custom_mode) is valid.
     pub const CUSTOM_MODE_ENABLED: u8 = 1;
+    /// Hardware in the loop is on (`SYS_HITL` 1, ADR-0055).
+    pub const HIL_ENABLED: u8 = 32;
     /// Motors armed.
     pub const SAFETY_ARMED: u8 = 128;
 }

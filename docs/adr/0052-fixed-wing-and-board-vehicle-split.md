@@ -310,6 +310,21 @@ wings are built.
    quad. The independent engine checks what our own plant might share
    with our controller.
 
+**FW7 as built (2026-12-04, decision-log row DL420).** The aircraft file
+`sim/jsbsim/aircraft/oxiwing/oxiwing.xml` is the FW4 flying wing's
+numbers (0.8 kg, 0.9 m span, 0.2 m2, stall at 12 degrees) in JSBSim's
+coefficient form, with a 25 ms servo lag on each elevon; the propeller
+and the hand launch are in the adapter, as the quad's rotors. The
+external profile and its checks are sim-runner's
+(`sim_runner::external_plane`, `--vehicle flying-wing --expect-plane`),
+as the quad's, not the script's: the core is stepped there and the log
+it writes is the one replayed. The conventional trainer has no JSBSim
+file; the wing is the airframe with the weaker yaw stability and no fin.
+Measured on the first run (seed 1): level roll 0.0 .. 0.1 degrees and pitch
+3.0 .. 4.7, the full-stick bank 41.9 .. 43.2, the pitch step 7.7 .. 8.1
+for 7.5 asked, the RC-loss circle 13.5 .. 15.1 for 15 asked, lowest 1.6 m
+after the throw; replay identical.
+
 ## 8. Size
 
 DL71 asked for a measurement when the split is made. FW2 measures on
