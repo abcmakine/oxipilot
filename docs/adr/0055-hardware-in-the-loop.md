@@ -2,7 +2,7 @@
 # ADR-0055: Hardware in the loop: the real board, host physics, no motor output
 
 **Status:** Accepted (2026-12-04) by the owner: HITL is PX4's
-equivalent (decision-log row DL-new). Proposed 2026-12-03 by a worker
+equivalent (decision-log row DL417). Proposed 2026-12-03 by a worker
 session for the coordinator (DL399), kept for later the same day with a
 vehicle profile as an option (DL400); the owner's decision of
 2026-12-04 answers section 10 with PX4's choices and replaces the build

@@ -16,6 +16,18 @@ pub const FLASH_SECTIONS: &[&str] = &[".vector_table", ".text", ".rodata", ".dat
 /// Sections whose bytes take static RAM.
 pub const RAM_SECTIONS: &[&str] = &[".data", ".bss", ".uninit"];
 
+/// The least RAM the stack must have after the static data, in bytes
+/// (the `size` gate's stack-room check). The firmware has no
+/// measured worst-case stack: the figure rests on two bench facts. With
+/// the NN door the stack had shrunk to about 19 KB on the F405 and ran
+/// into `.bss` at boot (DL401); with the log rings in CCM it is about
+/// 50 KB and the firmware runs (GEPRC F405, 2026-12-04). 32 KiB is above the failing 19 KB with
+/// the margin a frame of the I/O executors needs (the control state, 13
+/// KB, is built in a call that returns before they start, `main.rs`
+/// `install_ctrl`), and below what the smallest board has today. Raise
+/// it when a stack measurement gives a higher worst case.
+pub const STACK_MIN_B: u64 = 32 * 1024;
+
 /// One section of an ELF file: its name and size in bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -202,6 +214,26 @@ pub fn region_length(memory_x: &str, region: &str) -> Option<u64> {
     None
 }
 
+/// The bytes the stack has: where `memory.x` puts the initial stack
+/// pointer (`_stack_start = ORIGIN(R) + LENGTH(R)`) in a region `R` other
+/// than `RAM`, that region's whole length (it holds nothing else); with no
+/// such line the stack is the top of `RAM` (cortex-m-rt's default) and has
+/// what the static data (`ram_used`) leaves. `None`: no RAM region, a
+/// named stack region that is not in the `MEMORY` block, or static data
+/// larger than `RAM`.
+#[must_use]
+pub fn stack_room(memory_x: &str, ram_used: u64) -> Option<u64> {
+    let region = memory_x.lines().find_map(|l| {
+        let rest = l.trim_start().strip_prefix("_stack_start")?;
+        let at = rest.find("ORIGIN(")? + "ORIGIN(".len();
+        rest.get(at..)?.split(')').next().map(str::trim)
+    });
+    match region {
+        Some(r) if r != "RAM" => region_length(memory_x, r),
+        _ => region_length(memory_x, "RAM")?.checked_sub(ram_used),
+    }
+}
+
 /// `0x90000`, `589824`, `576K`, `1M`.
 #[must_use]
 pub fn number(s: &str) -> Option<u64> {
@@ -243,6 +275,18 @@ mod tests {
         let m = "/* FLASH : ORIGIN = 0, LENGTH = 1 */\nMEMORY { RAM : ORIGIN = 0, LENGTH = 64K }";
         assert_eq!(region_length(m, "FLASH"), None);
         assert_eq!(region_length(m, "RAM"), Some(65536));
+    }
+
+    #[test]
+    fn without_a_stack_region_the_stack_is_what_ram_leaves() {
+        assert_eq!(stack_room(F405, 0x1000), Some(0x1c000 - 0x1000));
+        assert_eq!(stack_room(F405, 0x2_0000), None);
+    }
+
+    #[test]
+    fn a_stack_region_of_its_own_counts_whole() {
+        let m = "MEMORY\n{\n  FLASH : ORIGIN = 0x08020000, LENGTH = 0xa0000\n  RAM   : ORIGIN = 0x24000000, LENGTH = 0x80000\n  DTCM : ORIGIN = 0x20000000, LENGTH = 0x20000\n}\n_stack_start = ORIGIN(DTCM) + LENGTH(DTCM);\n_stack_end = ORIGIN(DTCM);\n";
+        assert_eq!(stack_room(m, 0x70000), Some(0x20000));
     }
 
     #[test]
