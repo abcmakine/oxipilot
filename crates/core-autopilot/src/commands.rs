@@ -431,6 +431,37 @@ impl Autopilot {
                 ramp_s,
                 hold_s,
             } => self.thrust_hop(t, ceiling, ramp_s, hold_s, events),
+            Command::SetMode(FlightMode::Hold) => self.enter_hold(t, events),
+            Command::SetMode(FlightMode::Takeoff) => self.enter_takeoff(t, events),
+            Command::Reposition {
+                lat_1e7,
+                lon_1e7,
+                alt_m,
+                amsl,
+                speed_mps,
+                yaw_rad,
+            } => {
+                let g = navigator::GuidedTarget {
+                    lat_1e7,
+                    lon_1e7,
+                    alt_m,
+                    amsl,
+                };
+                self.reposition(t, g, speed_mps, yaw_rad, events);
+            }
+            Command::ChangeAltitude { alt_m, amsl } => {
+                if alt_m.is_finite() {
+                    let g = navigator::GuidedTarget {
+                        lat_1e7: 0,
+                        lon_1e7: 0,
+                        alt_m,
+                        amsl,
+                    };
+                    self.reposition(t, g, f32::NAN, f32::NAN, events);
+                } else {
+                    reject(events, RejectReason::OutOfRange);
+                }
+            }
             // SafetyOverride is forced by the core, never asked for.
             Command::SetMode(FlightMode::SafetyOverride) => {
                 let reason = if self.attitude_ok(t) {

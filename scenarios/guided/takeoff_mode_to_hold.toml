@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4: the Takeoff mode (PX4's AUTO_TAKEOFF). Armed on the
+# ground, the ground station selects Takeoff (mode 10): the vehicle climbs
+# in place to TKO_ALT_MAX above home (5 m here) and then holds there in
+# Hold (mode 9), nobody on the sticks. Light wind with gusts, so holding
+# the point is a position hold, not a still air float.
+
+[scenario]
+name = "guided_takeoff_mode_to_hold"
+description = "Takeoff mode from the ground: climbs in place to TKO_ALT_MAX, then Hold at that point"
+vehicle = "quad_x_2kg"
+params = { TKO_ALT_MAX = 5.0 }
+duration_s = 40.0
+seed = 5701
+wind_ned_mps = [1.5, 0.5, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "set_mode"
+flight_mode = "Takeoff"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Takeoff"
+from_s = 5.6
+to_s = 7.0
+
+[[assert]]
+check = "mode"
+equals = "Hold"
+from_s = 15.0
+
+# The take-off height, not more: the climb stops at 5 m.
+[[assert]]
+check = "max_alt_m"
+min = 4.3
+max = 6.0
+
+[[assert]]
+check = "min_alt_m"
+min = 4.0
+from_s = 15.0
+
+# It climbed in place and holds the take-off point.
+[[assert]]
+check = "max_home_dist_m"
+max = 1.5
+
+[[assert]]
+check = "no_touchdown"
+from_s = 8.0

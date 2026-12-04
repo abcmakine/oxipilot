@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4, a fault: the position is lost in Hold. After the Takeoff
+# mode and a reposition 15 m north, the GNSS receiver goes off for good.
+# Hold needs a position (as Mission and Return): after the dead-reckoning
+# time the position is invalid and the failsafe's level descent lands the
+# vehicle near the point it held, and it disarms.
+
+[scenario]
+name = "guided_hold_position_lost"
+description = "GNSS lost for good in Hold: the failsafe's descent near the held point, disarmed on the ground"
+vehicle = "quad_x_2kg"
+params = { TKO_ALT_MAX = 5.0 }
+duration_s = 70.0
+seed = 5708
+wind_ned_mps = [1.0, 0.5, 0.0]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "set_mode"
+flight_mode = "Takeoff"
+
+[[events]]
+t_s = 15.0
+kind = "command"
+command = "reposition"
+north_m = 15.0
+east_m = 0.0
+
+[[events]]
+t_s = 30.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Hold"
+from_s = 15.0
+to_s = 30.0
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 38.0
+to_s = 40.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+min = 10.0
+max = 20.0
+from_s = 30.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

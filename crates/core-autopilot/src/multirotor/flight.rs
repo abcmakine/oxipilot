@@ -210,8 +210,16 @@ impl Autopilot {
                 POS_P * (self.pos_sp_ne[1] - pos[1]),
             ];
             let n = libm::sqrtf(v[0] * v[0] + v[1] * v[1]);
-            if n > POS_HOLD_MAX_MPS && n.is_finite() {
-                [v[0] * POS_HOLD_MAX_MPS / n, v[1] * POS_HOLD_MAX_MPS / n]
+            // Hold flies a reposition at the speed it asked for, if
+            // slower (ADR-0057 NP4).
+            let cruise = self.nav.triplet.current.cruise_mps;
+            let v_lim = if self.mode == FlightMode::Hold && cruise > 0.0 {
+                cruise.min(POS_HOLD_MAX_MPS)
+            } else {
+                POS_HOLD_MAX_MPS
+            };
+            if n > v_lim && n.is_finite() {
+                [v[0] * v_lim / n, v[1] * v_lim / n]
             } else if n.is_finite() {
                 v
             } else {

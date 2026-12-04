@@ -66,7 +66,9 @@ const fn drive(mode: FlightMode) -> Drive {
         FlightMode::Mission
         | FlightMode::ReturnToLaunch
         | FlightMode::Land
-        | FlightMode::SafetyOverride => Drive::Failsafe,
+        | FlightMode::SafetyOverride
+        | FlightMode::Hold
+        | FlightMode::Takeoff => Drive::Failsafe,
     }
 }
 

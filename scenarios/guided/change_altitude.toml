@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4: DO_CHANGE_ALTITUDE. Climbed out with the Takeoff mode to
+# 5 m and holding, the ground station asks for 15 m above home: the
+# vehicle climbs to it over the same point and holds; then 3 m, down to it.
+
+[scenario]
+name = "guided_change_altitude"
+description = "DO_CHANGE_ALTITUDE in Hold: up to 15 m and down to 3 m over the same point"
+vehicle = "quad_x_2kg"
+params = { TKO_ALT_MAX = 5.0 }
+duration_s = 50.0
+seed = 5703
+wind_ned_mps = [1.5, 0.5, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "set_mode"
+flight_mode = "Takeoff"
+
+[[events]]
+t_s = 15.0
+kind = "command"
+command = "change_altitude"
+alt_m = 15.0
+
+[[events]]
+t_s = 32.0
+kind = "command"
+command = "change_altitude"
+alt_m = 3.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Hold"
+from_s = 15.0
+
+[[assert]]
+check = "max_alt_m"
+min = 14.3
+max = 16.0
+from_s = 15.0
+to_s = 32.0
+
+[[assert]]
+check = "min_alt_m"
+min = 14.0
+from_s = 26.0
+to_s = 32.0
+
+[[assert]]
+check = "max_alt_m"
+min = 2.5
+max = 3.7
+from_s = 45.0
+
+[[assert]]
+check = "min_alt_m"
+min = 2.3
+from_s = 32.0
+
+# Over the same point throughout.
+[[assert]]
+check = "max_home_dist_m"
+max = 2.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 8.0

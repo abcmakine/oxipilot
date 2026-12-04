@@ -879,12 +879,16 @@ pub(crate) async fn handle_frame(f: &Frame, radio: bool, class: &mut Transport, 
         return;
     }
     if let Some(c) = f.parse::<CommandLong>() {
-        handle_command(&c, class, seq).await;
+        handle_command(&c, None, class, seq).await;
     } else if let Some(m) = f.parse::<SetMode>() {
         // The same handler and rules as `DO_SET_MODE` (answered with its
         // COMMAND_ACK, as PX4 does).
         let c = CommandLong::from_set_mode(&m);
-        handle_command(&c, class, seq).await;
+        handle_command(&c, None, class, seq).await;
+    } else if let Some(i) = f.parse::<CommandInt>() {
+        // The same handler, the integer point kept for the guided
+        // commands (ADR-0057 NP4).
+        handle_command(&i.to_long(), Some(&i), class, seq).await;
     } else if let Some(m) = f.parse::<ManualControl>() {
         let _ = rc::virtual_sticks(m.sticks(), syslink::rssi_dbm());
     } else if let Some(h) = f.parse::<Heartbeat>() {

@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	45735 insns	146384 bytes	190 functions
+# total	46966 insns	150384 bytes	197 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -21,7 +21,7 @@ fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::G
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	18	56	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate_inv
@@ -35,7 +35,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	286	796	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2441	7304	0	TIM6_DAC
+fn	2447	7324	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -76,24 +76,30 @@ fn	43	102	0	core::ops::range::RangeInclusive<Idx>::contains
 fn	12	34	0	core::result::Result<T,E>::map_err
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	7117	22968	0	core_autopilot::Autopilot::step
+fn	7121	22976	0	core_autopilot::Autopilot::step
 fn	93	332	0	core_autopilot::accel_cal::AccelCal::result
 fn	289	868	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
 fn	127	348	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
-fn	1280	4040	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
+fn	1336	4208	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
 fn	161	400	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands
-fn	6078	20612	0	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
+fn	6170	21052	0	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
 fn	38	106	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return
 fn	152	506	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
 fn	218	680	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
 fn	217	720	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
+fn	37	118	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_guided
+fn	255	798	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold
+fn	240	746	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff
+fn	286	908	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition
 fn	200	618	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
 fn	131	378	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
-fn	1129	3936	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
-fn	192	652	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
+fn	15	40	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle
+fn	1140	3984	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
+fn	191	660	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
 fn	360	1220	0	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
 fn	287	956	0	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
-fn	131	428	0	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint
+fn	79	258	0	core_autopilot::navigator::loiter::_<impl core_autopilot::navigator::Navigator>::hold_at
+fn	110	342	0	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint
 fn	336	846	0	core_autopilot::params::motor_outputs_valid
 fn	96	260	0	core_autopilot::params::rc_channels_valid
 fn	237	638	0	core_autopilot::params::set_vec3
@@ -129,6 +135,7 @@ fn	27	102	0	core_math::mat::Mat<3_usize,3_usize>::mul_v3
 fn	124	468	0	core_math::mat::Mat<_,_>::mul_mat
 fn	634	2530	0	core_math::mat::Mat<_,_>::symmetrize
 fn	23	68	0	core_mission::Mission::get
+fn	43	144	0	core_mission::local_target
 fn	58	172	0	core_mission::valid
 fn	11	36	0	core_mission::valid::_{{closure}}
 fn	44	140	0	core_types::actuator::ActuatorSet::sanitize
@@ -178,7 +185,7 @@ fn	9	26	0	oxi_drivers::esc::dshot::frame
 fn	38	136	0	oxi_drivers::esc::dshot::throttle
 fn	19	44	0	oxi_drivers::imu::clipped
 fn	58	172	0	oxi_log::block::BlockWriter<_>::finish
-fn	2031	5682	0	oxi_log::block::BlockWriter<_>::push
+fn	2160	6068	0	oxi_log::block::BlockWriter<_>::push
 fn	63	174	0	oxi_log::block::put_varint
 fn	1459	4038	0	oxi_log::write_outputs
 fn	31	86	0	oxi_params::check
@@ -239,7 +246,7 @@ call	1	TIM6_DAC	(cold path)
 call	3	TIM6_DAC	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
 call	3	TIM6_DAC	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Port>::acc_read
 call	1	TIM6_DAC	__aeabi_memclr4
-call	23	TIM6_DAC	__aeabi_memcpy
+call	26	TIM6_DAC	__aeabi_memcpy
 call	1	TIM6_DAC	__aeabi_memcpy4
 call	6	TIM6_DAC	__aeabi_memcpy8
 call	4	TIM6_DAC	__aeabi_uldivmod
@@ -338,6 +345,9 @@ call	4	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_comma
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
+call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold
+call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff
+call	2	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
 call	5	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::rc::_<impl core_autopilot::Autopilot>::rc_ok
@@ -350,24 +360,25 @@ call	7	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_comma
 call	5	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands	core_types::event::EventQueue::push
 call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	(cold path)
 call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
-call	9	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	8	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
 call	8	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_f2lz
 call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_l2f
 call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_ldivmod
 call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memclr4
-call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy4
+call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy4
 call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy8
 call	10	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_ul2f
 call	5	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_uldivmod
 call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_allocation::desaturate
 call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
 call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
+call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle
 call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
 call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
-call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
+call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
 call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
 call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_compliance::Compliance::limit_climb
-call	7	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::reset
+call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::reset
 call	5	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::update
 call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::update_rate
 call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::update_yaw_rate
@@ -376,13 +387,13 @@ call	7	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_
 call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::tilt_compensate
 call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_mission::Mission::get
 call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::actuator::ActuatorSet::sanitize
-call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::event::EventQueue::push
+call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::event::EventQueue::push
 call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::nav::Setpoint::at_local
 call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::nav::estimator_origin
 call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::rc::RcInput::normalized
 call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_vehicle::Frame::geometry
 call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_vehicle::Vehicle::safe_state
-call	33	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	fmaxf
+call	32	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	fmaxf
 call	42	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	fminf
 call	9	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	libm::math::sqrt::sqrtf
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return	core_estimator::Estimator::state
@@ -401,6 +412,29 @@ call	2	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
 call	2	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	core_types::nav::estimator_origin
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	fmaxf
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	fminf
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_guided	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	3	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold	core_estimator::Estimator::state
+call	2	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold	core_types::event::EventQueue::push
+call	2	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold	core_types::nav::Setpoint::at_local
+call	2	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold	core_types::nav::estimator_origin
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold	fminf
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	3	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff	core_estimator::Estimator::state
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff	core_types::event::EventQueue::push
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff	core_types::nav::Setpoint::at_local
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff	core_types::nav::estimator_origin
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff	fmaxf
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff	fminf
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_guided
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	core_autopilot::navigator::loiter::_<impl core_autopilot::navigator::Navigator>::hold_at
+call	3	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	core_estimator::Estimator::state
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	core_math::ext::wrap_pi
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	core_mission::local_target
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	core_types::event::EventQueue::push
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	core_types::nav::estimator_origin
+call	1	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition	libm::math::sqrt::sqrtf
 call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
 call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
 call	2	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint
@@ -413,6 +447,8 @@ call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
 call	2	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission	core_estimator::Estimator::state
 call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission	core_mission::Mission::get
 call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission	core_types::event::EventQueue::push
+call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle	core_control::AttitudeController::reset
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	(cold path)
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_compliance::Compliance::outward_unit
@@ -421,7 +457,7 @@ call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::po
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_mission::Mission::get
 call	3	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_types::rc::RcInput::normalized
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	fmaxf
-call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	fminf
+call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	fminf
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	libm::math::atan2f::atan2f
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	libm::math::cosf::cosf
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	libm::math::sinf::sinf
@@ -445,10 +481,11 @@ call	1	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::e
 call	2	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop	core_types::event::EventQueue::push
 call	3	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop	fmaxf
 call	2	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop	fminf
-call	1	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_types::geo::LocalOrigin::to_ned
+call	2	core_autopilot::navigator::loiter::_<impl core_autopilot::navigator::Navigator>::hold_at	core_types::nav::Setpoint::at_local
+call	2	core_autopilot::navigator::loiter::_<impl core_autopilot::navigator::Navigator>::hold_at	core_types::nav::estimator_origin
+call	1	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_mission::local_target
 call	3	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_types::nav::Setpoint::at_local
 call	3	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_types::nav::estimator_origin
-call	1	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	libm::math::cosf::cosf
 call	1	core_autopilot::params::motor_outputs_valid	(cold path)
 call	3	core_autopilot::params::motor_outputs_valid	core_vehicle::Frame::geometry
 call	6	core_autopilot::params::set_vec3	oxi_params::table::Table::set
@@ -588,6 +625,8 @@ call	2	core_estimator::nav::Nav::correct	libm::math::sincosf::sincosf
 call	2	core_estimator::nav::Nav::correct	libm::math::sinf::sinf
 call	2	core_estimator::nav::Nav::correct	libm::math::sqrt::sqrtf
 call	1	core_math::ext::wrap_pi	(cold path)
+call	1	core_mission::local_target	core_types::geo::LocalOrigin::to_ned
+call	1	core_mission::local_target	libm::math::cosf::cosf
 call	3	core_mission::valid	core::ops::range::RangeInclusive<Idx>::contains
 call	2	core_mission::valid	core_mission::valid::_{{closure}}
 call	1	core_mission::valid::_{{closure}}	core::ops::range::RangeInclusive<Idx>::contains

@@ -121,6 +121,20 @@ follows NV5; NP9 follows NP4; NP10..NP13 last, as they need hardware for
 the bench (each is tested fully in simulation first). NV3..NV7 of
 ADR-0056 go on in their own order between these.
 
+**NP4 note** (2026-12-04, DL-new-np4modes, DL-new-np4takeoff,
+DL-new-np4guided, DL-new-np4wire). Modes 9 Hold and 10 Takeoff, fly the
+multirotor's Mission branch without items; `DO_REPOSITION` and
+`DO_CHANGE_ALTITUDE` (board and SITL, `COMMAND_LONG` and `COMMAND_INT`)
+enter Hold at the point. Eight scenarios in `scenarios/guided/` (each
+mode and command; disarmed, on the ground, no position, beyond the fence,
+the position lost in Hold) and two SITL bridge tests of the ground
+station's "go here"; the existing scenarios pass unchanged. Sizes: GEPRC
+F405 flash 400580 B, RAM 93604 B; Cube Orange flash 449468 B, RAM
+166588 B; every board within its regions. `hotpath` accepted with "NP4:
+Hold, Takeoff and the guided commands are reached from the step's command
+handling": about 2.6 % more instructions on every board (GEPRC 48605 to
+49845, Cube 48902 to 50120), from the new handlers, not the per-step path.
+
 ## 5. Where we stay different from PX4, and why
 
 | Topic | PX4 | Here | Why |

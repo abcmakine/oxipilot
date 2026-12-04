@@ -260,7 +260,9 @@ impl Autopilot {
             | FlightMode::Manual
             | FlightMode::Stabilize
             | FlightMode::AltHold
-            | FlightMode::PositionHold => false,
+            | FlightMode::PositionHold
+            | FlightMode::Hold
+            | FlightMode::Takeoff => false,
         }
     }
 

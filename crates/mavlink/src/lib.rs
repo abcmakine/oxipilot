@@ -163,6 +163,7 @@ pub const fn known_crc_extra(msgid: u32) -> Option<u8> {
         LocalPositionNed::ID => Some(LocalPositionNed::CRC_EXTRA),
         ManualControl::ID => Some(ManualControl::CRC_EXTRA),
         CommandLong::ID => Some(CommandLong::CRC_EXTRA),
+        CommandInt::ID => Some(CommandInt::CRC_EXTRA),
         CommandAck::ID => Some(CommandAck::CRC_EXTRA),
         ParamRequestRead::ID => Some(ParamRequestRead::CRC_EXTRA),
         ParamRequestList::ID => Some(ParamRequestList::CRC_EXTRA),
@@ -1053,6 +1054,66 @@ msg!(
 );
 
 msg!(
+    /// COMMAND_INT (#75): a command whose position is integer latitude
+    /// and longitude (`DO_REPOSITION` from a map).
+    CommandInt, id = 75, crc = 158, len = 35, {
+        /// Parameter 1.
+        param1: f32,
+        /// Parameter 2.
+        param2: f32,
+        /// Parameter 3.
+        param3: f32,
+        /// Parameter 4.
+        param4: f32,
+        /// Latitude, 1e-7 degree (`INT32_MAX`: not used).
+        x: i32,
+        /// Longitude, 1e-7 degree (`INT32_MAX`: not used).
+        y: i32,
+        /// Altitude, m, in `frame` (NaN: not used).
+        z: f32,
+        /// `MAV_CMD`.
+        command: u16,
+        /// Target system.
+        target_system: u8,
+        /// Target component.
+        target_component: u8,
+        /// `MAV_FRAME` of `x`, `y`, `z`.
+        frame: u8,
+        /// Not used (0).
+        current: u8,
+        /// Not used (0).
+        autocontinue: u8,
+    }
+);
+
+impl CommandInt {
+    /// The same command as a `COMMAND_LONG` (param5/6 the latitude and
+    /// longitude in degrees, param7 the altitude), for the commands that
+    /// take no position: one handler for both forms, as PX4 has.
+    #[must_use]
+    pub fn to_long(&self) -> CommandLong {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "a position command is decoded from the integers, not from these"
+        )]
+        let deg = |v: i32| v as f32 * 1e-7;
+        CommandLong {
+            param1: self.param1,
+            param2: self.param2,
+            param3: self.param3,
+            param4: self.param4,
+            param5: deg(self.x),
+            param6: deg(self.y),
+            param7: self.z,
+            command: self.command,
+            target_system: self.target_system,
+            target_component: self.target_component,
+            confirmation: 0,
+        }
+    }
+}
+
+msg!(
     /// COMMAND_ACK (#77) (extensions omitted).
     CommandAck, id = 77, crc = 143, len = 3, {
         /// The `MAV_CMD` being answered.
@@ -1585,6 +1646,8 @@ msg!(
     }
 );
 
+/// The guided commands (ADR-0057 NP4): `DO_REPOSITION`, `DO_CHANGE_ALTITUDE`.
+pub mod guided;
 pub mod hil;
 pub use hil::{
     Controls16, HIL_CONTROLS, HilActuatorControls, HilGps, HilSensor, hil_sensor_updated,
@@ -1680,6 +1743,12 @@ pub mod cmd {
     pub const NAV_TAKEOFF: u16 = 22;
     /// DO_SET_MODE (param1 base_mode, param2 custom_mode).
     pub const DO_SET_MODE: u16 = 176;
+    /// `MAV_CMD_DO_CHANGE_ALTITUDE` (param1 the height, param2 its
+    /// `MAV_FRAME`).
+    pub const DO_CHANGE_ALTITUDE: u16 = 186;
+    /// `MAV_CMD_DO_REPOSITION` (param1 ground speed, param2
+    /// `MAV_DO_REPOSITION_FLAGS`, param4 yaw, x/y/z the point).
+    pub const DO_REPOSITION: u16 = 192;
     /// `MAV_CMD_NAV_WAYPOINT`.
     pub const NAV_WAYPOINT: u16 = 16;
     /// `MAV_CMD_PREFLIGHT_CALIBRATION` (param1 1: gyro).
@@ -1778,6 +1847,11 @@ pub mod custom_mode {
     pub const LAND: u32 = 7;
     /// SafetyOverride (failsafe).
     pub const SAFETY_OVERRIDE: u32 = 8;
+    /// Hold: loiter at a point (PX4's AUTO_LOITER).
+    pub const HOLD: u32 = 9;
+    /// Takeoff: climb to the take-off height, then Hold (PX4's
+    /// AUTO_TAKEOFF).
+    pub const TAKEOFF: u32 = 10;
 }
 
 #[cfg(test)]

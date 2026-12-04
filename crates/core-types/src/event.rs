@@ -595,6 +595,9 @@ pub enum RejectReason {
     /// `ARM_POS_REQ` is 0 and there is no horizontal position (no GNSS fix
     /// yet): the horizontal fence and Return would be unavailable.
     NoPosition,
+    /// The command needs the vehicle in the air (`DO_REPOSITION`,
+    /// `DO_CHANGE_ALTITUDE`): on the ground take off first (ADR-0057 NP4).
+    OnGround,
 }
 
 /// Fixed-capacity event queue.

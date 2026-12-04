@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4, a fault: every guided mode and command while disarmed.
+# Hold, Takeoff, a reposition and a change of altitude are each refused
+# (not armed); nothing arms, no motor turns. Then armed on the ground: a
+# reposition and a change of altitude are refused there too (on the
+# ground: take off first), and the vehicle stays on the ground.
+
+[scenario]
+name = "guided_commands_while_disarmed"
+description = "Hold, Takeoff, DO_REPOSITION, DO_CHANGE_ALTITUDE refused disarmed; the two commands refused on the ground"
+vehicle = "quad_x_2kg"
+duration_s = 12.0
+seed = 5705
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 4.0
+kind = "command"
+command = "set_mode"
+flight_mode = "Hold"
+
+[[events]]
+t_s = 4.2
+kind = "command"
+command = "set_mode"
+flight_mode = "Takeoff"
+
+[[events]]
+t_s = 4.4
+kind = "command"
+command = "reposition"
+north_m = 10.0
+east_m = 0.0
+alt_m = 5.0
+
+[[events]]
+t_s = 4.6
+kind = "command"
+command = "change_altitude"
+alt_m = 5.0
+
+[[events]]
+t_s = 6.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 6.5
+kind = "command"
+command = "reposition"
+north_m = 10.0
+east_m = 0.0
+alt_m = 5.0
+
+[[events]]
+t_s = 6.7
+kind = "command"
+command = "change_altitude"
+alt_m = 5.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+min = 4
+max = 4
+to_s = 5.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+to_s = 5.9
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0
+to_s = 5.9
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+min = 2
+max = 2
+from_s = 6.4
+
+[[assert]]
+check = "max_alt_m"
+max = 0.3

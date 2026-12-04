@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4: Hold (mode 9, PX4's AUTO_LOITER) loiters at the point
+# where it was selected. The pilot climbs in AltHold and flies forward in
+# PositionHold; at 18 s, with the stick still forward and the vehicle
+# moving, Hold is selected: the vehicle brakes, comes back to the point
+# where Hold was selected and stays there; the sticks no longer move it.
+# Then the transmitter falls silent: in Hold, as in Mission, that is the
+# failsafe's hold, then Return home and a landing.
+
+[scenario]
+name = "guided_hold_where_selected"
+description = "Hold selected in forward flight: holds the point of selection, ignores the sticks; RC loss there is the failsafe's"
+vehicle = "quad_x_2kg"
+params = { RTL_RETURN_ALT = 10.0 }
+duration_s = 80.0
+seed = 5704
+wind_ned_mps = [1.5, 0.5, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 10.0
+kind = "command"
+command = "set_mode"
+flight_mode = "PositionHold"
+
+[[events]]
+t_s = 12.0
+kind = "rc"
+sticks = [1500, 1800, 1500, 1500]
+
+[[events]]
+t_s = 18.0
+kind = "command"
+command = "set_mode"
+flight_mode = "Hold"
+
+[[events]]
+t_s = 30.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 40.0
+kind = "rc_off"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Hold"
+from_s = 18.01
+to_s = 40.0
+
+# The stick held forward from 18 s to 30 s does not move it: from 24 s,
+# braked and back, it stays within a metre and a half of one point.
+[[assert]]
+check = "max_drift_m"
+max = 1.5
+from_s = 24.0
+to_s = 40.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 10.0
+to_s = 45.0
+
+# RC lost in Hold: the failsafe's hold, then Return.
+[[assert]]
+check = "events"
+event = "RcLost"
+min = 1
+from_s = 40.0
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 47.0
+to_s = 50.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 3.0
+from_s = 45.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

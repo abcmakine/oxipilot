@@ -285,7 +285,14 @@ impl Autopilot {
             return;
         };
         let here = match self.mode {
-            FlightMode::PositionHold | FlightMode::Land | FlightMode::SafetyOverride => true,
+            // Hold's point and Takeoff's climb were taken where the
+            // vehicle was (a reposition's point moves with them, as
+            // PositionHold's; its global point stays in the triplet).
+            FlightMode::PositionHold
+            | FlightMode::Land
+            | FlightMode::SafetyOverride
+            | FlightMode::Hold
+            | FlightMode::Takeoff => true,
             FlightMode::ReturnToLaunch => self.nav.rtl_phase == RtlPhase::Climb,
             FlightMode::Disarmed
             | FlightMode::Manual
@@ -312,7 +319,11 @@ impl Autopilot {
         // move locally, their global point stays.
         if matches!(
             self.mode,
-            FlightMode::Land | FlightMode::SafetyOverride | FlightMode::ReturnToLaunch
+            FlightMode::Land
+                | FlightMode::SafetyOverride
+                | FlightMode::ReturnToLaunch
+                | FlightMode::Hold
+                | FlightMode::Takeoff
         ) {
             self.nav.follow_reset(d, here, height_here);
         }

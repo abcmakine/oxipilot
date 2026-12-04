@@ -488,3 +488,7 @@ marked "not used" was not used on `main` when the log was split
 | DL423 | 2026-12-04 | Worker session | NP1 capacities: F405 256 mission / 64 fence / 16 rally, H7 1000 / 128 / 32; the medium may lower them (Cube FRAM: 458 mission items) |
 | DL424 | 2026-12-04 | Worker session | NP1: plans kept in the Cube's FRAM after the parameter slots, two slots per plan, header last; none on the F405 yet; SITL `--plans FILE` |
 | DL425 | 2026-12-04 | Worker session | NP1: one mission protocol for board and SITL in `oxi_report::plans`, types 0, 1, 2; `AUTOPILOT_VERSION` announces the mission, fence and rally bits |
+| DL-new-np4modes | 2026-12-04 | Worker session | NP4: modes 9 Hold and 10 Takeoff, the Mission branch without items; position and home needed; Mission's failsafes |
+| DL-new-np4takeoff | 2026-12-04 | Worker session | NP4: the Takeoff mode climbs to `TKO_ALT_MAX` (or holds a higher height), then Hold; `NAV_TAKEOFF` unchanged |
+| DL-new-np4guided | 2026-12-04 | Worker session | NP4: `DO_REPOSITION`, `DO_CHANGE_ALTITUDE` enter Hold; refused on the ground (`OnGround`), below home, beyond the fence; `COMMAND_INT`; one decoder |
+| DL-new-np4wire | 2026-12-04 | Worker session | NP4: log wire tags appended for the modes, the reason and the two commands; schema version kept |

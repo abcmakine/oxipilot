@@ -70,7 +70,9 @@ impl Autopilot {
             | FlightMode::Mission
             | FlightMode::ReturnToLaunch
             | FlightMode::Land
-            | FlightMode::SafetyOverride => true,
+            | FlightMode::SafetyOverride
+            | FlightMode::Hold
+            | FlightMode::Takeoff => true,
         };
         match level {
             CrashAir::Off => false,

@@ -53,6 +53,8 @@ forced landing while the fence forces it). Any armed mode -> Disarmed.
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
 | Land | attitude, vertical estimate | "Land here, now" (PX4 Land), see [below](#land) |
+| Hold | position, home | Loiters at the point where it was selected (PX4's AUTO_LOITER), or where a take-off or a `DO_REPOSITION` put it; see [Hold, Takeoff and "go here"](#hold-takeoff-and-go-here) |
+| Takeoff | position, home | Climbs in place to `TKO_ALT_MAX` above home, then Hold there (PX4's AUTO_TAKEOFF); see [below](#hold-takeoff-and-go-here) |
 | SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost); with a silent IMU a sink thrust without torque, see [IMU loss](#imu-loss) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
@@ -60,9 +62,10 @@ They are `FlightMode::code` (`core-types`), written once; a mode request
 (`DO_SET_MODE` on the board and in SITL, an `RC_MODEn` position) is
 decoded by `FlightMode::from_set_mode` / `from_selected_code`, which
 accept only the modes `FlightMode::is_selectable` lists (Manual ..
-Land). A request that is not a number, negative, a fraction, 0 or 8 is
-refused: a malformed mode request never disarms and never asks for
-SafetyOverride.
+Land, Hold, Takeoff). A request that is not a number, negative, a
+fraction, 0 or 8 is refused: a malformed mode request never disarms and
+never asks for SafetyOverride. `RC_MODEn` may name 9 and 10 as any other
+mode.
 
 PositionHold, Return and Land are flown together in SITL by
 `scenarios/position/` (roadmap D5, D6): 3.4 m/s wind with 1 m/s gusts,
@@ -154,6 +157,43 @@ needs a distance sensor and is not taken. Measured in SITL
 (`rtl_command_climbs_returns_home_lands_and_disarms`): a Return from
 PX4's `RTL_RETURN_ALT` of 60 m descends in 44.9 s (67.9 s from the
 command, 30 m out); at one rate of 0.7 m/s the descent took 86 s.
+
+### Hold, Takeoff and "go here"
+
+ADR-0057 NP4, PX4's AUTO_LOITER, AUTO_TAKEOFF and its guided commands
+(`core-autopilot/src/guided.rs`, the navigator's `loiter.rs` and
+`reposition.rs`). Each needs what Return needs: the attitude, armed, a
+valid position and home (`refused: no position, height or heading`
+otherwise), and none is taken while the fence's action is in force.
+
+- **Hold** (mode 9) holds the point and height where it was selected;
+  a vehicle in motion brakes and comes back to it. The sticks do not
+  move it (PX4 leaves Hold for Position on a stick, `COM_RC_OVERRIDE`;
+  not yet here). On the ground it idles and disarms after
+  `DISARM_IDLE`.
+- **Takeoff** (mode 10) climbs where the vehicle stands to `TKO_ALT_MAX`
+  above home (PX4's `MIS_TAKEOFF_ALT`; under the fence ceiling; already
+  higher: its present height), then the mode becomes Hold at that
+  point. Taken on the ground or in the air; refused while a thrust hop
+  runs. `NAV_TAKEOFF` stays the AltHold take-off of
+  [below](#commanded-take-off).
+- **`DO_REPOSITION`** ("go here") flies to the point at the asked ground
+  speed (slower than 3 m/s only, today's position hold limit) and holds
+  it in Hold, the heading turned when one is given. A point or height
+  not given keeps Hold's (or, from another mode, where the vehicle is).
+  Refused on the ground (`on the ground: take off first`), below home,
+  and beyond the fence: outside its radius or above its ceiling, each
+  less its buffer (`compliance`).
+- **`DO_CHANGE_ALTITUDE`** is a reposition with only a height.
+
+Like Mission and Return, Hold and Takeoff go to the failsafe when the
+position is lost (the level descent), when the attitude is lost, and
+when the supervising link is lost (its hold, then Return). Flown in
+SITL by `scenarios/guided/`: Takeoff ends within 0.11 m of its 5 m and
+0.35 m from where it stood; a reposition 26.9 m out arrives and holds
+within 0.1 m; Hold selected at speed holds within 0.21 m with the stick
+still forward; and the faults (disarmed, on the ground, no position,
+beyond the fence, the position lost in Hold).
 
 ### Commanded take-off
 
