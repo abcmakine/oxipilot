@@ -17,5 +17,9 @@ workspace = true
 # only an NN-capable image parses and sends them, so the others stay the
 # images built before the door.
 nn = []
+# Hardware in the loop (ADR-0055 HL1, `hil.rs`): the parser validates
+# HIL_SENSOR, HIL_GPS and HIL_ACTUATOR_CONTROLS. The types are always
+# compiled; the vehicle takes HIL frames only with `SYS_HITL` 1.
+hil = []
 
 [dependencies]

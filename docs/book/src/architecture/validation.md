@@ -8,7 +8,7 @@ Plan §6.5 names four tools. Status:
 | **External simulator** (`oxi-simlink`) | The same core against an independent physics engine | JSBSim gate: hold, landing, and the replay of that flight bit-exact |
 | **Replay** (`replay`) | A logged flight re-runs in the core and gives the same outputs | In use; the log header carries the whole `Config` (ADR-0006) |
 | **SIH** (physics on the MCU) | The core on the real MCU without sensors | Not yet (`sim-physics` is already `no_std` for it) |
-| **HIL** (`platform-hil`) | Real MCU, host physics over a link | Crate exists, not yet used |
+| **HIL** (`platform-hil`) | Real MCU, host physics over a link | ADR-0055 (PX4's HITL): the parameter `SYS_HITL` 1 in the flight image; the messages are in `oxi-mavlink` (HL1), the platform layer and the firmware switch are not yet written |
 | **Bench on hardware** | Drivers, timing, storage on a real board | GEPRC F405; boot bench and step timing reported over MAVLink |
 
 ## The plants
