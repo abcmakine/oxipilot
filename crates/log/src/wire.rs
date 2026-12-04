@@ -514,13 +514,28 @@ pub(crate) fn get_params(
     for _ in 0..n {
         let id = ParamId::get(r)?;
         let v = ParamValue::get(r)?;
-        match p.set(&id, v, false) {
-            Ok(_) => {}
-            Err(oxi_params::ParamError::Unknown) => unknown.note(id),
-            Err(_) => return Err(DecodeError::BadParam),
-        }
+        set_param(&mut p, id, v, unknown)?;
     }
     Ok(p)
+}
+
+/// Sets one logged entry: a name unknown to this build is counted in
+/// `unknown`; a known name with a value its definition refuses (type,
+/// range) fails with [`DecodeError::BadParam`].
+pub(crate) fn set_param(
+    p: &mut core_autopilot::params::Params,
+    id: ParamId,
+    v: ParamValue,
+    unknown: &mut UnknownParams,
+) -> Result<(), DecodeError> {
+    match p.set(&id, v, false) {
+        Ok(_) => Ok(()),
+        Err(oxi_params::ParamError::Unknown) => {
+            unknown.note(id);
+            Ok(())
+        }
+        Err(_) => Err(DecodeError::BadParam),
+    }
 }
 
 /// The parameter table as `(name, value)` pairs, so a log stays readable when

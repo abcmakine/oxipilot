@@ -38,7 +38,7 @@ use oxi_drivers::{BusHandle, Flash as _, FlashDevice, FlashStorage};
 use oxi_log::download::{Reply, Request, Server};
 use oxi_log::pace::{Pace, Pacer};
 use oxi_log::store::FlightWriter;
-use oxi_log::{BlockWriter, NoteReason, kind};
+use oxi_log::{BlockWriter, LogHeader, NoteReason, kind};
 use oxi_mavlink::LoggingData;
 use oxi_mavlink::logging::{self, FrameSource, Packer};
 use platform_embassy::gpio::Pin;
@@ -290,10 +290,17 @@ fn mode() -> Mode {
 }
 /// Units (64 KB) kept for the outputs-only end of a long flight (1 MB).
 const TAIL_UNITS: u32 = 16;
-/// Largest frame through the ring.
-// The header carries the whole parameter table: 1046 B at 46 parameters,
-// more than the 1024 B this was (the log then had no header).
+/// Largest frame through the ring. Since log schema 33 the header's
+/// parameter table is in `PARAMS` frames of at most 23 entries, so this no
+/// longer grows with the table (it was 4096 B since the plane's FW5
+/// parameters): an `OUTPUTS` record is the largest.
 const MAX_FRAME: usize = oxi_log::MAX_FIRMWARE_FRAME;
+
+/// The log's header, kept for the USB stream, which sends it again at
+/// every start (written once at boot, before the stream runs; not set
+/// when the log is off).
+static HEADER: embassy_sync::once_lock::OnceLock<LogHeader> =
+    embassy_sync::once_lock::OnceLock::new();
 
 /// Frames from the control loop to the writer: `u16` length, then bytes.
 /// One producer (the control interrupt), one consumer (the writer).
@@ -422,7 +429,7 @@ impl Feed {
     /// The header carries the parameter table, `LOG_MODE` included, so a
     /// reader knows whether the log is replayable. `full_pace`: normal
     /// mode logs at the armed pace whatever the arm state.
-    pub fn new(header: &oxi_log::LogHeader, m: Mode, loop_hz: u16, full_pace: bool) -> Self {
+    pub fn new(header: &LogHeader, m: Mode, loop_hz: u16, full_pace: bool) -> Self {
         #[allow(clippy::cast_possible_truncation, reason = "0..=2")]
         MODE.store(
             match m {
@@ -432,11 +439,14 @@ impl Feed {
             },
             Ordering::Relaxed,
         );
-        let mut b = [0u8; MAX_FRAME];
-        if m != Mode::Off
-            && let Ok(n) = oxi_log::write_header(header, &mut b)
-        {
-            let _ = RING.push(&b[..n]);
+        if m != Mode::Off {
+            // The header frame, then its parameter table's frames; the
+            // ring (16 KB) is empty before the loop runs.
+            let mut b = [0u8; MAX_FRAME];
+            let _ = oxi_log::write_header_frames(header, &mut b, |f| {
+                let _ = RING.push(f);
+            });
+            let _ = HEADER.init(*header);
         }
         Self {
             block: BlockWriter::new(),
@@ -1114,10 +1124,11 @@ const STREAM_FLUSH: embassy_time::Duration = embassy_time::Duration::from_millis
 /// ring full are dropped whole, counted, and noted in the stream.
 async fn run_stream() -> ! {
     STATE.store(RUNNING, Ordering::Relaxed);
-    let mut header = [0u8; MAX_FRAME];
-    let mut header_len = 0usize;
     // The start the header was queued for (`STREAM_GEN`).
     let mut sent_gen = STREAM_GEN.load(Ordering::Relaxed).wrapping_sub(1);
+    // The header's frames queued so far for the start `queued_gen`.
+    let mut queued = 0usize;
+    let mut queued_gen = sent_gen;
     let mut noted = 0u32;
     let mut f = [0u8; MAX_FRAME];
     let mut pump = Pump::new();
@@ -1125,18 +1136,24 @@ async fn run_stream() -> ! {
         let g = STREAM_GEN.load(Ordering::Acquire);
         if STREAM_ON.load(Ordering::Relaxed)
             && sent_gen != g
-            && header_len > 0
-            && STREAM.push(&header[..header_len])
+            && let Some(h) = HEADER.try_get()
         {
-            sent_gen = g;
-            // Drops of an earlier start are not this start's.
-            noted = STREAM_DROPPED.load(Ordering::Relaxed);
+            if queued_gen != g {
+                queued = 0;
+                queued_gen = g;
+            }
+            if queue_header(h, &mut queued, &mut f) {
+                sent_gen = g;
+                // Drops of an earlier start are not this start's.
+                noted = STREAM_DROPPED.load(Ordering::Relaxed);
+            }
         }
         pump.round(
             &mut |b, _| {
-                if header_len == 0 && b.get(2) == Some(&kind::HEADER) && b.len() <= MAX_FRAME {
-                    header[..b.len()].copy_from_slice(b);
-                    header_len = b.len();
+                // The stream's header comes from `HEADER` at every start;
+                // the ring's copy is the flash writer's.
+                if matches!(b.get(2), Some(&(kind::HEADER | kind::PARAMS))) {
+                    return;
                 }
                 // Without a host, or before this start's header, nothing
                 // is queued (and nothing counts as dropped).
@@ -1160,6 +1177,26 @@ async fn run_stream() -> ! {
         }
         embassy_time::Timer::after_millis(5).await;
     }
+}
+
+/// Queues the header into [`STREAM`], from frame `queued` on: the header
+/// frame, then its `PARAMS` frames (log schema 33). True once all are; a
+/// frame that finds the ring full is tried again at the next round.
+fn queue_header(h: &LogHeader, queued: &mut usize, f: &mut [u8; MAX_FRAME]) -> bool {
+    while *queued <= h.param_frames() {
+        let n = match *queued {
+            0 => oxi_log::write_header(h, f),
+            k => oxi_log::write_params(&h.params, k - 1, f),
+        };
+        // Every frame fits (a test of `oxi-log`); one that did not would
+        // hold the stream, as a header too large for its frame did.
+        let Ok(n) = n else { return false };
+        if !STREAM.push(&f[..n]) {
+            return false;
+        }
+        *queued += 1;
+    }
+    true
 }
 
 /// The stream's frames as the LOGGING_DATA packer reads them. After a

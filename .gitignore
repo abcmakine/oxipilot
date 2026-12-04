@@ -4,8 +4,10 @@ target/
 # Generated code and reports
 /artifacts
 /reports
-# Flight logs (except the golden set: scenarios/golden is tracked)
+# Flight logs (except the golden set, scenarios/golden, and the old-schema
+# logs the log crate's tests read)
 *.oxl
+!crates/log/tests/data/*.oxl
 !scenarios/golden/**/*.oxl
 # Editor
 .vscode/

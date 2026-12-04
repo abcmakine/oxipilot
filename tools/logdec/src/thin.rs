@@ -22,8 +22,8 @@ use core_autopilot::params::Table as _;
 use core_types::{Inputs, Outputs, ParamId, ParamValue};
 use oxi_log::pace::{Pace, Pacer};
 use oxi_log::{
-    BlockWriter, Frames, LogHeader, LoggedStep, decode_block, decode_outputs, kind, write_header,
-    write_outputs,
+    BlockWriter, Frames, HeaderReader, LoggedStep, decode_block, decode_outputs, kind,
+    write_header_frames, write_outputs,
 };
 
 /// Normal mode: IMU from every this many steps (the firmware's `IMU_EVERY`).
@@ -222,19 +222,25 @@ pub fn thin_to_normal_with(bytes: &[u8], rc: Option<RcOnChange>) -> Vec<u8> {
         overloaded: false,
     };
     let base = bytes.as_ptr() as usize;
+    let mut reader = HeaderReader::new();
     for f in Frames::new(bytes) {
-        match f.kind {
+        let header = match f.kind {
             kind::HEADER => {
                 t.flush();
-                if let Ok(mut h) = LogHeader::decode(f.payload) {
-                    let _ =
-                        h.params
-                            .set(&ParamId::from_name("LOG_MODE"), ParamValue::I32(1), false);
-                    if let Ok(n) = write_header(&h, &mut t.buf) {
-                        t.out.extend_from_slice(&t.buf[..n]);
-                    }
-                }
+                reader.header(f.payload)
             }
+            kind::PARAMS => reader.params(f.payload),
+            _ => Ok(None),
+        };
+        if let Ok(Some((mut h, _))) = header {
+            let _ = h
+                .params
+                .set(&ParamId::from_name("LOG_MODE"), ParamValue::I32(1), false);
+            let out = &mut t.out;
+            let _ = write_header_frames(&h, &mut t.buf, |b| out.extend_from_slice(b));
+        }
+        match f.kind {
+            kind::HEADER | kind::PARAMS => {}
             kind::STEP => {
                 if let Ok(s) = LoggedStep::decode(f.payload) {
                     t.step(&s);

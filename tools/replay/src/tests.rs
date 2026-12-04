@@ -73,8 +73,7 @@ fn hand_built_log(
     let mut log = Vec::new();
     let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
     let h = header();
-    let n = oxi_log::write_header(&h, &mut buf).unwrap();
-    log.extend_from_slice(&buf[..n]);
+    oxi_log::write_header_frames(&h, &mut buf, |f| log.extend_from_slice(f)).unwrap();
     let mut ap = Autopilot::new(Config {
         loop_rate_hz: h.loop_rate_hz,
         rng_seed: h.rng_seed,
@@ -182,8 +181,7 @@ fn replay_refuses_the_same_arm_while_the_loop_was_overloaded() {
     let mut log = Vec::new();
     let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
     let h = header();
-    let n = oxi_log::write_header(&h, &mut buf).unwrap();
-    log.extend_from_slice(&buf[..n]);
+    oxi_log::write_header_frames(&h, &mut buf, |f| log.extend_from_slice(f)).unwrap();
     let mut ap = Autopilot::new(Config {
         loop_rate_hz: h.loop_rate_hz,
         rng_seed: h.rng_seed,
@@ -287,11 +285,9 @@ fn a_normal_mode_log_is_refused_because_its_inputs_are_thinned() {
         )
         .unwrap();
     let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
-    let n = oxi_log::write_header(&h, &mut buf).unwrap();
-    assert_eq!(
-        replay(&buf[..n], DEFAULT_TOL),
-        Err(ReplayError::NotReplayable)
-    );
+    let mut log = Vec::new();
+    oxi_log::write_header_frames(&h, &mut buf, |f| log.extend_from_slice(f)).unwrap();
+    assert_eq!(replay(&log, DEFAULT_TOL), Err(ReplayError::NotReplayable));
 }
 
 #[test]
@@ -313,13 +309,14 @@ fn frame_ends(log: &[u8]) -> Vec<usize> {
 }
 
 /// Four steps with their outputs, and `extra` put in after the second
-/// step's output (frames: header, then step and output per step).
+/// step's output (frames: the header and its `PARAMS` frames, then step
+/// and output per step).
 fn log_with_frame_after_two_steps(extra: &[u8]) -> Vec<u8> {
     let log = hand_built_log(
         &[(0, &[]), (1000, &[]), (2000, &[]), (3000, &[])],
         |_, _| {},
     );
-    let at = frame_ends(&log)[4];
+    let at = frame_ends(&log)[header().param_frames() + 4];
     let mut out = log[..at].to_vec();
     out.extend_from_slice(extra);
     out.extend_from_slice(&log[at..]);
@@ -369,8 +366,9 @@ fn inputs_off_ends_the_replay_and_the_outputs_after_it_are_not_orphans() {
 #[test]
 fn a_second_header_stops_the_replay() {
     let mut buf = [0u8; oxi_log::RECOMMENDED_BUF];
-    let n = oxi_log::write_header(&header(), &mut buf).unwrap();
-    let log = log_with_frame_after_two_steps(&buf[..n]);
+    let mut second = Vec::new();
+    oxi_log::write_header_frames(&header(), &mut buf, |f| second.extend_from_slice(f)).unwrap();
+    let log = log_with_frame_after_two_steps(&second);
     let r = replay(&log, DEFAULT_TOL).unwrap();
     assert_eq!(
         r.stopped.map(|s| (s.step, s.why)),
@@ -421,10 +419,10 @@ fn the_same_infinity_on_both_sides_is_not_a_mismatch() {
     assert_eq!(compare(&a, &b, DEFAULT_TOL).len(), 1);
 }
 
-/// The body of an 8 KB storage unit (16 B of unit head): a unit holds a
-/// whole frame, and the header of a build with the plane and the network
-/// door is past 4 KB since ADR-0052 FW5 (the boards' units are 64 KB).
-const UNIT_BODY: usize = 8192 - 16;
+/// The body of a 4 KB storage unit (16 B of unit head): a unit holds a
+/// whole frame, and since log schema 33 no frame grows with the parameter
+/// table (the boards' units are 64 KB).
+const UNIT_BODY: usize = 4096 - 16;
 
 /// The log as a download from flash gives it (`oxi_log::download`): the
 /// frames laid into storage units of `body` bytes, none crossing a unit,
@@ -486,8 +484,7 @@ fn nn_log(drop_from_log: bool) -> Vec<u8> {
             )
             .unwrap();
     }
-    let n = oxi_log::write_header(&h, &mut buf).unwrap();
-    log.extend_from_slice(&buf[..n]);
+    oxi_log::write_header_frames(&h, &mut buf, |f| log.extend_from_slice(f)).unwrap();
     let mut ap = Autopilot::new(Config {
         loop_rate_hz: h.loop_rate_hz,
         rng_seed: h.rng_seed,
@@ -543,4 +540,13 @@ fn a_log_with_network_results_replays_bit_exact() {
 fn the_network_result_is_an_input_replay_needs() {
     let r = replay(&nn_log(true), 0.0).unwrap();
     assert!(r.mismatches.iter().any(|m| m.field == "nn"), "{r:#?}");
+}
+
+#[test]
+fn a_schema_31_log_has_its_inline_header_read() {
+    // A log of the build before the table left the header (schema 31,
+    // its table inline): the header reads, and it says the log is a
+    // normal-mode one, not replayable (not "bad header").
+    let log = include_bytes!("../../../crates/log/tests/data/schema31.oxl");
+    assert_eq!(replay(log, DEFAULT_TOL), Err(ReplayError::NotReplayable));
 }

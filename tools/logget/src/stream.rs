@@ -6,7 +6,8 @@
 //! frame a lost message cut (the next message's `first_message_offset`
 //! says where the next frame starts), skips everything before the first
 //! header (a capture started late waits for the header the vehicle sends
-//! at every start), skips a repeated identical header, and reports a
+//! at every start), skips a repeated identical header (with the `PARAMS`
+//! frames of its parameter table that follow it, schema 33), and reports a
 //! different header as the start of a new log (the vehicle rebooted).
 //!
 //! The frame layout is read only as far as framing needs it (sync bytes,
@@ -22,6 +23,10 @@ pub const SYNC: [u8; 2] = [0xA5, 0x4C];
 pub const KIND_HEADER: u8 = 0;
 /// `.oxl` frame kind of a logger note (frames dropped).
 pub const KIND_NOTE: u8 = 4;
+/// `.oxl` frame kind of a part of the header's parameter table (schema
+/// 33): the header frame names the table's CRC, so an identical header
+/// frame stands for an identical table.
+pub const KIND_PARAMS: u8 = 5;
 /// Sync, kind, length and CRC: the frame bytes besides the payload.
 const FRAME_OVERHEAD: usize = 9;
 
@@ -40,7 +45,8 @@ pub struct StreamStats {
     pub bytes: u64,
     /// Frames before the first header (a late start), not written.
     pub before_header: u32,
-    /// Identical headers sent again (a reconnect), not written.
+    /// Identical headers sent again (a reconnect), not written, nor the
+    /// `PARAMS` frames that follow them.
     pub repeated_headers: u32,
     /// Frames a lost message cut, not written.
     pub cut: u32,
@@ -57,6 +63,8 @@ pub struct Assembler {
     unpacker: Unpacker,
     pending: Vec<u8>,
     header: Option<Vec<u8>>,
+    /// The `PARAMS` frames of a repeated header are being skipped.
+    repeating: bool,
     stats: StreamStats,
 }
 
@@ -109,6 +117,10 @@ impl Assembler {
 
     fn frame(&mut self, f: &[u8], emit: &mut impl FnMut(&[u8], bool)) {
         let kind = f[2];
+        if self.repeating && kind == KIND_PARAMS {
+            return;
+        }
+        self.repeating = false;
         let new_log = match (&self.header, kind) {
             (None, KIND_HEADER) => false,
             (None, _) => {
@@ -117,6 +129,7 @@ impl Assembler {
             }
             (Some(h), KIND_HEADER) if h.as_slice() == f => {
                 self.stats.repeated_headers += 1;
+                self.repeating = true;
                 return;
             }
             (Some(_), KIND_HEADER) => true,

@@ -163,7 +163,7 @@ impl Report {
 /// If the log does not start with a valid header.
 pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
     let mut frames = Frames::new(log);
-    let first = frames.next().ok_or(ReplayError::NoHeader)?;
+    let first = Frames::new(log).next().ok_or(ReplayError::NoHeader)?;
     if first.kind != kind::HEADER {
         return Err(ReplayError::NoHeader);
     }
@@ -172,8 +172,10 @@ pub fn replay(log: &[u8], tol: f32) -> Result<Report, ReplayError> {
     {
         return Err(ReplayError::OtherSchema { log });
     }
+    // The header frame and, since schema 33, the `PARAMS` frames of its
+    // table; `frames` then stands at the first step.
     let (header, unknown_params) =
-        LogHeader::decode_reporting(first.payload).map_err(ReplayError::BadHeader)?;
+        oxi_log::read_header(&mut frames).map_err(ReplayError::BadHeader)?;
     // A log that does not name LOG_MODE reads as this build's default (1).
     if header.params.system.log_mode != 2 {
         return Err(ReplayError::NotReplayable);
