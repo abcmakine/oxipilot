@@ -4,7 +4,6 @@
 //! and following an estimator reset.
 
 use super::*;
-use navigator::Navigator;
 
 impl Autopilot {
     /// The critical battery level in the air (ADR-0023): `BAT_CRIT_ACT` 1
@@ -157,7 +156,8 @@ impl Autopilot {
     pub(crate) fn enter_failsafe(&mut self, t: Timestamp, hold: bool, events: &mut EventQueue) {
         // If there is a position estimate, it holds in place and descends there.
         let st = self.estimator.state(t);
-        Navigator::hold_here(&st, &mut self.pos_sp_ne, &mut self.alt_sp);
+        self.nav.hold_here(&st);
+        self.follow_current();
         self.fs_prior = self.mode;
         self.fs_since = Some(t);
         self.fs_hold = hold && st.flags.vertical_valid;
@@ -185,7 +185,8 @@ impl Autopilot {
     /// controller has not been running.
     pub(crate) fn enter_land(&mut self, t: Timestamp, events: &mut EventQueue) {
         let st = self.estimator.state(t);
-        Navigator::land_here(&st, &mut self.pos_sp_ne, &mut self.alt_sp);
+        self.nav.land_here(&st);
+        self.follow_current();
         if self.manual_throttle() || self.mode == FlightMode::SafetyOverride {
             self.climb_ctrl.reset();
         }
@@ -220,9 +221,8 @@ impl Autopilot {
             &st,
             self.params.rtl.return_alt_m,
             self.compliance.ceiling_m(),
-            &mut self.pos_sp_ne,
-            &mut self.alt_sp,
         );
+        self.follow_current();
         self.brake_to_stop = false;
         self.vel_ctrl.reset();
         self.stick_acc = StickAccelerationXy::new();
@@ -234,7 +234,12 @@ impl Autopilot {
     /// Return phase transitions (the navigator's).
     pub(crate) fn advance_return(&mut self, t: Timestamp, st: &core_types::State) {
         let loiter = params::seconds(self.params.rtl.loiter_s);
-        if self.nav.advance_return(t, st, loiter, &mut self.pos_sp_ne) {
+        if let Some(phase) = self.nav.advance_return(t, st, loiter) {
+            if phase == RtlPhase::Return {
+                // Home is a new point; over home the point stays (a nudge
+                // in the wait or the descent keeps its own).
+                self.follow_current_xy();
+            }
             // A nudge's braking in the climb ends with it: the next phase
             // has a target of its own (home).
             self.brake_to_stop = false;
@@ -292,15 +297,24 @@ impl Autopilot {
             self.pos_sp_ne[0] += d.x;
             self.pos_sp_ne[1] += d.y;
         }
-        if matches!(
+        let height_here = matches!(
             self.mode,
             FlightMode::PositionHold
                 | FlightMode::AltHold
                 | FlightMode::Land
                 | FlightMode::SafetyOverride
-        ) {
+        );
+        if height_here {
             // Altitude is up, the delta's z down.
             self.alt_sp -= d.z;
+        }
+        // The navigator's target in its modes: the same "here" points
+        // move locally, their global point stays.
+        if matches!(
+            self.mode,
+            FlightMode::Land | FlightMode::SafetyOverride | FlightMode::ReturnToLaunch
+        ) {
+            self.nav.follow_reset(d, here, height_here);
         }
     }
 }

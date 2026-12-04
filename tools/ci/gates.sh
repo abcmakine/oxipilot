@@ -632,7 +632,8 @@ gate_docs() {
 
 gate_jsbsim() {
     # The external simulator bridge (oxi-simlink) with an independent physics engine:
-    # an AltHold profile is flown in JSBSim, and the log must stay identical
+    # an AltHold profile (the quad) and a Stabilize profile (the flying wing, FW7)
+    # are flown in JSBSim, and each log must stay identical
     # in replay with tolerance 0. JSBSim (LGPL) is a separate process; it is not a dependency of the project.
     section "JSBSim bridge"
     local venv=target/simvenv py=""
@@ -681,6 +682,23 @@ gate_jsbsim() {
     grep -E "hold|tilt|touchdown|result|FAILED" "$output"
     "target/release/replay$ext" "$log" --tol 0 | tail -1 ||
         fail "jsbsim: not identical in log replay"
+    # The plane profile (ADR-0052 FW7): the flying wing `oxiwing`, thrown from
+    # the hand and flown in Stabilize (level, a roll and a pitch step, the
+    # RC-loss circle), its replay bit-exact as the quad's.
+    local wlog=target/jsbsim_wing.oxl woutput=target/jsbsim_wing_autopilot.txt
+    "target/release/sim-runner$ext" --external "127.0.0.1:$port" --vehicle flying-wing \
+        --expect-plane --log "$wlog" >"$woutput" 2>&1 &
+    pid=$!
+    for i in $(seq 1 300); do
+        grep -q "waiting for external simulator" "$woutput" 2>/dev/null && break
+        sleep 0.1
+    done
+    "$py" sim/jsbsim/oxi_jsbsim.py --vehicle wing --server "127.0.0.1:$port" --duration 52 \
+        >/dev/null || fail "jsbsim: the wing adapter failed"
+    wait "$pid" || fail "jsbsim: the plane criteria were not met"
+    grep -E "level|step|circle|result|FAILED" "$woutput"
+    "target/release/replay$ext" "$wlog" --tol 0 | tail -1 ||
+        fail "jsbsim: the wing not identical in log replay"
 }
 
 gate_oxiboot() {

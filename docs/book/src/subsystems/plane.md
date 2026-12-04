@@ -165,6 +165,14 @@ recovery from a bank and from gusts, the RC-loss hold, circle and glide
 with its touchdown speed, the link coming back, and the battery's glide;
 `rc_loss_circle_*` sets `FW_FS_LOIT_T` 40 to keep the run short.
 
+The same Stabilize also flies in JSBSim (FW7): the flying wing
+`sim/jsbsim/aircraft/oxiwing`, thrown from the hand, holds the wings
+level, follows a full roll stick and a pitch stick step and flies the
+RC-loss circle; the `jsbsim` gate checks it and replays its log
+bit-exact (`bash tools/ci/gates.sh jsbsim`; the profile and its limits are
+in the book's validation page). The conventional trainer has no JSBSim
+file yet.
+
 **Not yet:** airspeed scaling of the gains, rate limits (PX4's
 `FW_R_RMAX` and the like: a plane build has 193 of the
 parameter store's 194 entries), height and speed control (TECS), navigation

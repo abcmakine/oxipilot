@@ -484,3 +484,7 @@ marked "not used" was not used on `main` when the log was split
 | DL-new-np1sizes | 2026-12-04 | Worker session | NP1 capacities: F405 256 mission / 64 fence / 16 rally, H7 1000 / 128 / 32; the medium may lower them (Cube FRAM: 458 mission items) |
 | DL-new-np1medium | 2026-12-04 | Worker session | NP1: plans kept in the Cube's FRAM after the parameter slots, two slots per plan, header last; none on the F405 yet; SITL `--plans FILE` |
 | DL-new-np1protocol | 2026-12-04 | Worker session | NP1: one mission protocol for board and SITL in `oxi_report::plans`, types 0, 1, 2; `AUTOPILOT_VERSION` announces the mission, fence and rally bits |
+| DL418 | 2026-12-04 | Owner, coordinator | Navigation to cover PX4's capabilities: plan ADR-0057 (proposed), stages NP1..NP13 on the ADR-0056 navigator, five open questions |
+| DL419 | 2026-12-04 | Owner | ADR-0057 accepted with its five recommendations; implementation starts with NP1 |
+| DL420 | 2026-12-04 | Worker session | ADR-0052 FW7: the JSBSim flying wing `oxiwing` (FW4 numbers, servo lag, hand launch in the adapter) and the plane profile in the `jsbsim` gate, checked by sim-runner on the true attitude |
+| DL421 | 2026-12-04 | Worker session | ADR-0056 NV2: set-point triplet and `NavProfile` in `core_types::nav`; the multirotor takes `current` as its target when the navigator sets a new point; 95 scenario logs byte-equal |

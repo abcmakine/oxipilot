@@ -99,16 +99,15 @@ impl Autopilot {
             },
         );
         let st = self.estimator.state(t);
-        match self
-            .nav
-            .item_targets(&self.mission, &st, &mut self.pos_sp_ne, &mut self.alt_sp)
-        {
+        match self.nav.item_targets(&self.mission, &st) {
             ItemStart::Targets => {}
             ItemStart::NoTarget => self.enter_failsafe(t, false, events),
             ItemStart::Return => self.enter_return(t, events),
         }
-        self.nav
-            .under_ceiling(self.compliance.ceiling_m(), &mut self.alt_sp);
+        // The class flies the target under the fence ceiling (an invalid
+        // one, an item out of range, leaves the class's own).
+        self.nav.under_ceiling(self.compliance.ceiling_m());
+        self.follow_current();
     }
 
     /// Moves to the next item when the current one is done.
