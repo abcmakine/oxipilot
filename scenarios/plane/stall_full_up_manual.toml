@@ -39,7 +39,7 @@ speed_mps = 11.0
 [[events]]
 t_s = 11.0
 kind = "rc"
-sticks = [1500, 2000, 1000, 1500]
+sticks = [1500, 1000, 1000, 1500]  # stick full back: full pitch-up
 
 # Gliding, unstalled, before.
 [[assert]]
