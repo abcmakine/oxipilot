@@ -2,6 +2,7 @@
 //! Mission upload, start and progress.
 
 use super::*;
+use navigator::ItemStart;
 
 impl Autopilot {
     /// Replaces the stored mission (atomic); not while it is being flown.
@@ -18,8 +19,7 @@ impl Autopilot {
         };
         match result {
             Ok(()) => {
-                self.mis_index = 0;
-                self.mis_done = false;
+                self.nav.mission_replaced();
                 events.push(
                     t,
                     Event::MissionAccepted {
@@ -40,15 +40,11 @@ impl Autopilot {
     /// Index of the item being flown.
     #[must_use]
     pub const fn mission_index(&self) -> usize {
-        self.mis_index
+        self.nav.mis_index
     }
 
     pub(crate) fn current_item(&self) -> Option<MissionItem> {
-        if self.mis_done {
-            None
-        } else {
-            self.mission.get(self.mis_index)
-        }
+        self.nav.current_item(&self.mission)
     }
 
     /// Enters Mission at item `from` if everything an autonomous flight
@@ -83,11 +79,10 @@ impl Autopilot {
         }
     }
 
-    /// Sets the targets of item `i`.
+    /// Starts item `i`: the navigator sets its targets; a waypoint
+    /// without a target is the failsafe, a Return item Return's mode.
     pub(crate) fn begin_item(&mut self, t: Timestamp, i: usize, events: &mut EventQueue) {
-        self.mis_index = i;
-        self.mis_reached = None;
-        self.mis_done = false;
+        self.nav.start_item(i);
         events.push(
             t,
             Event::MissionItemStarted {
@@ -95,32 +90,16 @@ impl Autopilot {
             },
         );
         let st = self.estimator.state(t);
-        match self.mission.get(i) {
-            Some(MissionItem::Takeoff { alt_m }) => {
-                self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-                self.alt_sp = self.home_alt_m + alt_m;
-            }
-            Some(MissionItem::Waypoint {
-                lat_1e7,
-                lon_1e7,
-                alt_m,
-                ..
-            }) => match core_mission::local_target(&st, self.home_alt_m, lat_1e7, lon_1e7, alt_m) {
-                Some(p) => {
-                    self.pos_sp_ne = [p.x, p.y];
-                    self.alt_sp = -p.z;
-                }
-                None => self.enter_failsafe(t, false, events),
-            },
-            Some(MissionItem::Land) => {
-                self.pos_sp_ne = [st.pos_ned_m.x, st.pos_ned_m.y];
-            }
-            Some(MissionItem::ReturnToLaunch) => self.enter_return(t, events),
-            None => {}
+        match self
+            .nav
+            .item_targets(&self.mission, &st, &mut self.pos_sp_ne, &mut self.alt_sp)
+        {
+            ItemStart::Targets => {}
+            ItemStart::NoTarget => self.enter_failsafe(t, false, events),
+            ItemStart::Return => self.enter_return(t, events),
         }
-        if let Some(c) = self.compliance.ceiling_m() {
-            self.alt_sp = self.alt_sp.min(self.home_alt_m + c);
-        }
+        self.nav
+            .under_ceiling(self.compliance.ceiling_m(), &mut self.alt_sp);
     }
 
     /// Moves to the next item when the current one is done.
@@ -130,43 +109,13 @@ impl Autopilot {
         st: &core_types::State,
         events: &mut EventQueue,
     ) {
-        let done = match self.current_item() {
-            Some(MissionItem::Takeoff { .. }) => st.altitude_m() >= self.alt_sp - 0.5,
-            Some(MissionItem::Waypoint {
-                hold_s,
-                accept_radius_m,
-                ..
-            }) => {
-                let dn = st.pos_ned_m.x - self.pos_sp_ne[0];
-                let de = st.pos_ned_m.y - self.pos_sp_ne[1];
-                let there = libm::sqrtf(dn * dn + de * de)
-                    < core_mission::accept_radius(accept_radius_m)
-                    && (st.altitude_m() - self.alt_sp).abs() < 1.0;
-                if there && self.mis_reached.is_none() {
-                    self.mis_reached = Some(t);
-                }
-                #[allow(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "validated hold, at most an hour"
-                )]
-                let hold = Duration::from_micros((hold_s * 1e6) as i64);
-                self.mis_reached
-                    .is_some_and(|r| t.duration_since(r) >= hold)
-            }
-            // Land ends on the ground (disarm), Return ends the mission in
-            // its own mode; nothing to advance, nor past the end.
-            Some(MissionItem::Land | MissionItem::ReturnToLaunch) | None => false,
-        };
-        if !done {
+        let item = self.current_item();
+        if !self.nav.item_done(t, item, st, self.pos_sp_ne, self.alt_sp) {
             return;
         }
-        let next = self.mis_index + 1;
-        if next < self.mission.len() {
-            self.begin_item(t, next, events);
-        } else {
-            self.mis_done = true;
-            events.push(t, Event::MissionFinished);
+        match self.nav.next_item(self.mission.len()) {
+            Some(next) => self.begin_item(t, next, events),
+            None => events.push(t, Event::MissionFinished),
         }
     }
 }

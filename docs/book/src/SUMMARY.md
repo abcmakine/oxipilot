@@ -27,6 +27,7 @@
 - [Battery monitoring](subsystems/battery.md)
 - [Compliance: geofence, Remote ID, bench profile](subsystems/compliance.md)
 - [Missions](subsystems/missions.md)
+- [Navigation](subsystems/navigation.md)
 - [Parameters and storage](subsystems/parameters.md)
 - [Input-complete log and replay](subsystems/log-and-replay.md)
 - [Board definition and board image](subsystems/board-image.md)

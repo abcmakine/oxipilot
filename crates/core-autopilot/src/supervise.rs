@@ -88,7 +88,7 @@ impl Autopilot {
         // torque (`control`) and, after IMU_LOSS_CUT_US, the disarm above,
         // as every other mode (PX4: stale rates after 1 s, DL267).
         let flags = self.estimator.state(t).flags;
-        if self.home_ne.is_none() && flags.supports_position_control() {
+        if self.nav.home_ne.is_none() && flags.supports_position_control() {
             // There was no position at arming: the first valid position
             // becomes home. On the ground it is the take-off point; in the
             // air it is where the vehicle is now (said so), and the
@@ -96,10 +96,8 @@ impl Autopilot {
             // stays the arming point in the air, so the ceiling does not
             // move up with it (ADR-0035 amendment).
             let st = self.estimator.state(t);
-            self.home_ne = Some([st.pos_ned_m.x, st.pos_ned_m.y]);
-            if self.landed {
-                self.home_alt_m = st.altitude_m();
-            } else {
+            self.nav.home_at_first_position(&st, self.landed);
+            if !self.landed {
                 events.push(t, Event::HomeSetInAir);
             }
         }

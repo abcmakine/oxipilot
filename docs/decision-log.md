@@ -469,6 +469,7 @@ marked "not used" was not used on `main` when the log was split
 | DL404 | 2026-12-04 | Worker session | ADR-0052 FW4: the plane plant in the SITL (layout table equal to the core's, trainer and flying wing), hand launch, `--vehicle plane`, Manual scenarios |
 | DL405 | 2026-12-04 | Coordinator | Plane pitch stick: forward is nose down, as on the multirotor and in PX4 (FW2 had it reversed) |
 | DL406 | 2026-12-04 | Coordinator | Firmware builds share one target directory per MCU across checkouts (`target/fw-cache/<mcu>`); outputs copied per board |
+| DL407 | 2026-12-04 | Worker session | ADR-0056 NV1: navigator module holding home, mission progress and Return, moved without a behaviour change (80 scenario logs byte-equal); scenario `mission` event and two mission scenarios |
 | DL-new-fw5-params | 2026-12-04 | Worker session | ADR-0052 FW5: plane Stabilize in PX4's fixed-wing shape (attitude P, turn coordination, rate PI+FF), 22 `FW_*` parameters, no rate limits (store 193/194) |
 | DL-new-fw5-modes | 2026-12-04 | Worker session | ADR-0052 FW5: plane AltHold/PositionHold fly Stabilize; failsafe modes fly hold, circle, glide; Land on the circle's timer, battery glides at once |
 | DL-new-fw5-landed | 2026-12-04 | Worker session | ADR-0052 FW5: an armed plane counts as in the air (`landed` cleared, no plane landed detection until navigation); no attitude: motor off, surfaces at trim |

@@ -189,7 +189,7 @@ fn the_tilt_is_limited_near_the_ground_in_a_landing_and_not_above_it() {
         let mut a = flying(1500);
         let r = rc8(1500, 2000, 1500);
         // Armed `up_m` below where it now is.
-        a.home_alt_m -= up_m;
+        a.nav.home_alt_m -= up_m;
         let _ = step(&mut a, 3003, r, &land());
         let st = a.estimator.state(t(3_003_000));
         a.pos_sp_ne = [st.pos_ned_m.x + 30.0, st.pos_ned_m.y];
@@ -349,13 +349,13 @@ fn ground_effect_is_expected_when_landed_in_any_mode_and_in_a_slow_stick_landing
         "a slow stick descent near the ground"
     );
     // The same 5 m above where it was armed: not near the ground.
-    a.home_alt_m -= 5.0;
+    a.nav.home_alt_m -= 5.0;
     let _ = step(&mut a, 3007, rc8(1350, 2000, 1500), &[]);
     let _ = step(&mut a, 3008, rc8(1350, 2000, 1500), &[]);
     assert!(!a.ground_effect_expected(), "5 m up");
     // A fast descent asked for and measured still is still a slow one
     // (ArduPilot: a descent asked for with at most 0.6 m/s measured).
-    a.home_alt_m += 5.0;
+    a.nav.home_alt_m += 5.0;
     let _ = step(&mut a, 3009, rc8(1000, 2000, 1500), &[]);
     let _ = step(&mut a, 3010, rc8(1000, 2000, 1500), &[]);
     assert!(
