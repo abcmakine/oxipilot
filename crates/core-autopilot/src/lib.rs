@@ -89,6 +89,7 @@ mod failsafe;
 mod mag_cal;
 mod mission;
 mod multirotor;
+mod navigator;
 #[cfg(feature = "nn")]
 pub mod nn;
 pub mod params;
@@ -641,30 +642,13 @@ pub struct Autopilot {
     crash: multirotor::guards::crash::CrashGuards,
     /// AltHold altitude target, m.
     alt_sp: f32,
-    /// Home position, local NED `[north, east]`, m. Recorded at arming (if the position is valid)
-    /// or, while on the ground, when the position first becomes valid.
-    home_ne: Option<[f32; 2]>,
-    /// Home altitude (local), m.
-    home_alt_m: f32,
-    /// Return phase, the moment the phase started, and the return altitude.
-    rtl_phase: RtlPhase,
-    rtl_phase_since: Timestamp,
-    rtl_alt_m: f32,
-    /// Return's progress check: the last check, the height (climb) or the
-    /// distance to home (cruise) then, and the count of bad seconds.
-    rtl_check_t: Timestamp,
-    rtl_check_ref: f32,
-    rtl_bad_s: u8,
+    /// The navigator (ADR-0056): home, the mission's progress, Return.
+    nav: navigator::Navigator,
     compliance: Compliance,
     /// Active parameter values.
     params: Params,
-    /// Stored mission and the item being flown.
+    /// Stored mission (its execution is the navigator's).
     mission: Mission,
-    mis_index: usize,
-    /// When the current waypoint was reached (hold timer).
-    mis_reached: Option<Timestamp>,
-    /// The last item is done; the vehicle holds where it is.
-    mis_done: bool,
     /// This step's compliance decision and transitions.
     fence_step: StepResult,
     /// Where the vehicle is relative to home (compliance input).
@@ -786,20 +770,10 @@ impl Autopilot {
             stick_acc: StickAccelerationXy::new(),
             pos_sp_ne: [0.0; 2],
             tilt_sat: false,
-            home_ne: None,
-            home_alt_m: 0.0,
-            rtl_phase: RtlPhase::Climb,
-            rtl_phase_since: Timestamp::ZERO,
-            rtl_alt_m: 0.0,
-            rtl_check_t: Timestamp::ZERO,
-            rtl_check_ref: f32::NAN,
-            rtl_bad_s: 0,
+            nav: navigator::Navigator::new(),
             compliance: Compliance::new(config.compliance),
             params: config.params,
             mission: Mission::new(),
-            mis_index: 0,
-            mis_reached: None,
-            mis_done: false,
             fence_step: StepResult::default(),
             fence_input: FenceInput::default(),
             fence_forced: false,
@@ -1102,9 +1076,9 @@ impl Autopilot {
         // freezes it (bench 2026-11-18: +1.5 m after seven minutes).
         if out.state.flags.vertical_valid && out.state.altitude_m().is_finite() {
             if self.mode == FlightMode::Disarmed {
-                self.home_alt_m = out.state.altitude_m();
+                self.nav.home_alt_m = out.state.altitude_m();
             }
-            out.height_m = out.state.altitude_m() - self.home_alt_m;
+            out.height_m = out.state.altitude_m() - self.nav.home_alt_m;
         }
 
         // 3b. Compliance, before commands: arming sees the current decision.

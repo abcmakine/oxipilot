@@ -124,9 +124,14 @@ timed `[[events]]`
 with `off`, `dropout` or `corrupt`, or `offset`: a GNSS jump
 `offset_m = [north, east]` on `gnss0`, a compass field turned by
 `heading_deg` on `mag0`, taken back by `sensor_restore`; `command` with `command = "arm"`,
-`"disarm"`, `"takeoff"` (and `alt_m`), `"land"`, `"return"` or
+`"disarm"`, `"takeoff"` (and `alt_m`), `"land"`, `"return"`,
+`"mission_start"` (from the first item) or
 `"set_mode"` (and `flight_mode = "PositionHold"`, the core's mode name),
-sent as a ground station's; `rc` with `sticks = [roll, pitch, throttle,
+sent as a ground station's; `mission` with `items`, a ground station's
+upload (`{ item = "takeoff", alt_m }`, `{ item = "waypoint", north_m,
+east_m, alt_m, hold_s, accept_radius_m }` north and east of the
+simulation origin, `{ item = "land" }`, `{ item = "return" }`;
+`scenarios/mission/`); `rc` with `sticks = [roll, pitch, throttle,
 yaw]` in µs, a transmitter that sends them from then on, and `rc_off`;
 `gcs_link_up` / `gcs_link_down`, a ground station's 1 Hz
 heartbeat starting or stopping; `motor_fault`), and `[[assert]]` checks (`mode`,

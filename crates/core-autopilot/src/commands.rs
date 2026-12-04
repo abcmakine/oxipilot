@@ -261,11 +261,7 @@ impl Autopilot {
                     self.landed_by_imu = false;
                     self.landing_since = None;
                     self.idle_since = None;
-                    self.home_ne = st
-                        .flags
-                        .supports_position_control()
-                        .then_some([st.pos_ned_m.x, st.pos_ned_m.y]);
-                    self.home_alt_m = st.altitude_m();
+                    self.nav.home_at_arming(&st);
                     self.landed_alt_m = st.altitude_m();
                     self.armed_at = Some(t);
                     self.hop = None;
@@ -278,7 +274,7 @@ impl Autopilot {
                     self.hover = hover::HoverThrust::new(stored_hover(&self.params));
                     self.hover_learned_s = 0.0;
                     self.set_mode(t, FlightMode::Stabilize, events);
-                    if self.home_ne.is_none() && self.params.arming.pos_req != 2 {
+                    if self.nav.home_ne.is_none() && self.params.arming.pos_req != 2 {
                         // ADR-0035 amendment: allowed (ARM_POS_REQ 1), and
                         // the pilot is told (2: not told, PX4's
                         // "allow arming, no warning"); the ceiling still works.
@@ -382,8 +378,8 @@ impl Autopilot {
             }
             Command::SetMode(FlightMode::Mission) => {
                 // PX4: switching to Mission resumes at the current item.
-                let from = if self.mis_index < self.mission.len() {
-                    self.mis_index
+                let from = if self.nav.mis_index < self.mission.len() {
+                    self.nav.mis_index
                 } else {
                     0
                 };

@@ -44,9 +44,9 @@ impl Autopilot {
         } else if self.fence_forced {
             reject(events, RejectReason::ComplianceDenied);
         } else {
-            let mut sp = self.home_alt_m + alt_m;
+            let mut sp = self.nav.home_alt_m + alt_m;
             if let Some(c) = self.compliance.ceiling_m() {
-                sp = sp.min(self.home_alt_m + c);
+                sp = sp.min(self.nav.home_alt_m + c);
             }
             let st = self.estimator.state(t);
             if self.mode != FlightMode::AltHold {

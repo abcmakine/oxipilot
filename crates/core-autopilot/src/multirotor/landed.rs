@@ -254,7 +254,7 @@ impl Autopilot {
         match self.mode {
             FlightMode::Land => true,
             FlightMode::SafetyOverride => !self.fs_hold,
-            FlightMode::ReturnToLaunch => self.rtl_phase == RtlPhase::Descend,
+            FlightMode::ReturnToLaunch => self.nav.rtl_phase == RtlPhase::Descend,
             FlightMode::Mission => matches!(self.current_item(), Some(MissionItem::Land)),
             FlightMode::Disarmed
             | FlightMode::Manual
