@@ -10,8 +10,10 @@ execution by the navigator ([Navigation](navigation.md)).
 A vehicle keeps three plans (ADR-0057 NP1): the mission, the fence and
 the rally points, each uploaded and downloaded over the MAVLink mission
 protocol by its `MAV_MISSION_TYPE` ([MAVLink: Plans](../reference/mavlink.md#plans-mission-fence-rally)).
-The fence and the rally points are stored and served only; using them is
-NP6 (geofence) and NP5 (Return to a rally point).
+The fence is enforced since NP6 ([Compliance](compliance.md#the-fence-plan-adr-0057-np6):
+handed to the core as `Inputs::fence`, kept in storage it lends, 24 B an
+item); the rally points are stored and served only, Return to a rally
+point is NP5.
 
 - **Items:** mission waypoint, take-off, land, return (`MissionItem`);
   fence polygon vertex, circle, return point (`FenceItem`); rally point
@@ -47,7 +49,9 @@ that carries its fields without loss (`oxi_report::plans::staging`), so
 the room is one typed buffer and a mission upload is handed to the core
 as it is. RAM: two mission-sized buffers (24 B an item), the fence (16 B)
 and the rally points (12 B): about 13 KB on the F405 (GEPRC: 38 KB left
-for the stack, 32 KB required), 49 KB on the H7.
+for the stack, 32 KB required), 49 KB on the H7. Since NP6 the core's
+copy of the fence adds 24 B an item (1.5 KB on the F405: the GEPRC keeps
+36244 B for the stack; 3 KB on the H7).
 
 ## Kept across a reboot
 

@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP6, PX4's pre-arm "outside geofence": the fence plan refuses
+# arming where the vehicle may not fly. First an exclusion circle of 10 m
+# around home: the arm at 5 s is refused (OutsideFence: "arm refused:
+# outside the fence"). Then the plan becomes an inclusion polygon 100 m
+# north that home is not in: the arm at 8 s is refused too. The plan is
+# cleared at 10 s (an empty fence upload): the arm at 12 s is accepted.
+
+[scenario]
+name = "fence_prearm_outside_refused"
+description = "Arming refused inside an exclusion circle and outside an inclusion polygon, accepted once the plan is cleared"
+vehicle = "quad_x_2kg"
+duration_s = 14.0
+seed = 604
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 0.5
+kind = "fence"
+zones = [
+  { zone = "circle_exclusion", north_m = 0.0, east_m = 0.0, radius_m = 10.0 },
+]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 6.0
+kind = "fence"
+zones = [
+  { zone = "polygon_inclusion", vertices = [[80.0, -20.0], [80.0, 20.0], [120.0, 20.0], [120.0, -20.0]] },
+]
+
+[[events]]
+t_s = 8.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 10.0
+kind = "fence"
+zones = []
+
+[[events]]
+t_s = 12.0
+kind = "command"
+command = "arm"
+
+[[assert]]
+check = "events"
+event = "ArmRejected"
+min = 1
+max = 1
+from_s = 4.9
+to_s = 5.1
+
+[[assert]]
+check = "events"
+event = "ArmRejected"
+min = 1
+max = 1
+from_s = 7.9
+to_s = 8.1
+
+[[assert]]
+check = "events"
+event = "ArmRejected"
+max = 2
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 5.0
+to_s = 11.9
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 12.01
+to_s = 13.0

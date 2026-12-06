@@ -585,3 +585,20 @@ fn a_small_medium_lowers_the_capacity_so_an_accepted_plan_is_kept() {
         mission_result::NO_SPACE
     );
 }
+
+#[test]
+fn a_fence_with_a_polygon_cut_short_is_refused_and_the_fence_stays() {
+    let mut st = Store::new();
+    let mut shelf = st.shelf();
+    let mut t = Transfer::new();
+    let whole = [vertex(0), vertex(1), vertex(2)];
+    let a = upload(&mut t, &mut shelf, None, 1, &whole);
+    assert_eq!(acked(a), mission_result::ACCEPTED);
+    let v = shelf.fence_version();
+    let fence = shelf.fence().to_vec();
+    // A triangle announced with two vertices.
+    let a = upload(&mut t, &mut shelf, None, 1, &whole[..2]);
+    assert_eq!(acked(a), mission_result::INVALID);
+    assert_eq!(shelf.fence(), fence.as_slice());
+    assert_eq!(shelf.fence_version(), v, "the core is not handed a fence");
+}

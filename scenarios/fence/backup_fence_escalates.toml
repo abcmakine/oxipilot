@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP6 with the backup fence (ADR-0035 amendment D7c, kept for
+# every zone): fence_strong_wind_return's wind, stronger than the vehicle,
+# against an inclusion polygon of the fence plan (a 60 m square around
+# home; the cylinder is 300 m, out of the way). The wind carries it north
+# out of the square: the breach (found where it would stop, GF_PREDICT 1,
+# and held until it is a buffer back in) forces Return, which cannot make
+# headway; its progress check turns it into the forced landing, and the
+# backup fence (20 m beyond where the breach was found, measured where
+# the vehicle is, not where it would stop) escalates twice to the level
+# descent. Measured: breach at 10.8 s, Return stalled at 32 s,
+# escalations at 36 s and 41 s, touchdown 88 m from home. Never a motor
+# cut.
+
+[scenario]
+name = "fence_backup_fence_escalates"
+description = "Wind beyond the vehicle out of an inclusion polygon: Return, then the backup fence's forced landing"
+vehicle = "quad_x_2kg"
+params = { THR_HOVER = 0.63922644, EKF_DRAG = 0.25, RTL_RETURN_ALT = 10.0, POS_TILT_MAX = 25.0 }
+duration_s = 150.0
+seed = 605
+wind_ned_mps = [5.5, 0.0, 0.0]
+gust = { sigma_mps = 1.0, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 2.0
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 300.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.5
+kind = "fence"
+zones = [
+  { zone = "polygon_inclusion", vertices = [[-30.0, -30.0], [-30.0, 30.0], [30.0, 30.0], [30.0, -30.0]] },
+]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "GeofenceEscalated"
+min = 1
+max = 3
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 110.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

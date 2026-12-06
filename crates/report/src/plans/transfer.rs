@@ -317,6 +317,11 @@ impl Transfer {
             });
             return Action::MissionToCore(count);
         }
+        // A fence whose polygons are not whole is refused (ADR-0057 NP6):
+        // the fence in force stays.
+        if kind == PlanKind::Fence && shelf.staged_fence_break(count).is_some() {
+            return Action::Send(ack(peer, mission_result::INVALID, ack_type));
+        }
         // In force whether or not the medium kept it (`Shelf::keeping`).
         let _ = shelf.commit(kind, count, medium);
         Action::Send(ack(peer, mission_result::ACCEPTED, ack_type))

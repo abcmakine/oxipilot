@@ -148,6 +148,8 @@ impl Autopilot {
             vertical_valid: st.flags.vertical_valid,
             offset_ne_m: home.map_or([0.0; 2], |h| [st.pos_ned_m.x - h[0], st.pos_ned_m.y - h[1]]),
             height_m: st.altitude_m() - self.nav.home_alt_m,
+            // Measured by the step (`fence_plan_distance`).
+            plan: core_compliance::PlanDistance::NoZones,
         }
     }
 

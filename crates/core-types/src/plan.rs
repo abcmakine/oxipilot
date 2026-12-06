@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The plans a vehicle keeps besides its mission: fence items and rally
 //! points (ADR-0057 NP1). They are stored and served (uploaded, downloaded,
-//! kept across a reboot); using them is later stages' (the fence NP6, the
-//! rally points NP5). The mission's own items are [`crate::MissionItem`].
+//! kept across a reboot). The core measures the fence's zones each step
+//! (NP6, `core_compliance::zones`); the rally points are NP5's. The mission's own items are [`crate::MissionItem`].
 //!
 //! Positions are global (`lat_1e7`, `lon_1e7`); heights are above home,
 //! like MAVLink `MAV_FRAME_GLOBAL_RELATIVE_ALT`.
@@ -125,4 +125,43 @@ impl RallyPoint {
         lon_1e7: 0,
         alt_m: 0.0,
     };
+}
+
+/// The first item that breaks the fence plan's polygons, `None` when they
+/// are whole (ADR-0057 NP6): a polygon vertex says how many vertices its
+/// polygon has, and that many items of the same kind and count follow
+/// from it (it included). Circles and the return point stand alone.
+/// `item(i)` gives item `i` of a plan of `len` items. Checked on an upload
+/// before the plan is put in force, and by the core when it takes one.
+#[must_use]
+pub fn fence_plan_break(len: usize, item: impl Fn(usize) -> Option<FenceItem>) -> Option<usize> {
+    let mut i = 0;
+    while i < len {
+        let Some(first) = item(i) else {
+            return Some(i);
+        };
+        let n = match first.shape {
+            FenceShape::PolygonInclusion { vertices }
+            | FenceShape::PolygonExclusion { vertices } => {
+                if vertices < 3 {
+                    return Some(i);
+                }
+                usize::from(vertices)
+            }
+            FenceShape::CircleInclusion { .. }
+            | FenceShape::CircleExclusion { .. }
+            | FenceShape::ReturnPoint { .. } => 1,
+        };
+        let mut k = 1;
+        while k < n {
+            let at = i.saturating_add(k);
+            match item(at) {
+                Some(v) if at < len && v.shape == first.shape => {}
+                _ => return Some(at.min(len)),
+            }
+            k += 1;
+        }
+        i = i.saturating_add(n);
+    }
+    None
 }

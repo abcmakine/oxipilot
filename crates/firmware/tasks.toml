@@ -775,9 +775,15 @@ share = "core"
 
 [[shared]]
 statics = ["plans::PLANS"]     # the shelf and the transfer behind an async mutex
-writes = ["boot", "mavlink_usb", "radio_link"]
+writes = ["boot", "control", "mavlink_usb", "radio_link"]
 share = "core"
-work = "an embassy async mutex over the plans; the links hold it across a medium write, so a second core would wait on the I/O executor's lock"
+work = "an embassy async mutex over the plans; the links hold it across a medium write, so a second core would wait on the I/O executor's lock; the control interrupt only tries it (no wait) to hand the core the fence (ADR-0057 NP6)"
+
+[[shared]]
+statics = ["plans::FENCE_NEW"]   # the shelf's fence changed since the core was handed it (ADR-0057 NP6)
+writes = ["boot", "control", "mavlink_usb", "radio_link"]
+share = "core"
+work = "a flag: the link sets it (Release) after it changed the fence under the lock, the control interrupt clears it once it holds the lock"
 
 [[shared]]
 statics = ["plans::OFFERED", "plans::OFFER_PTR", "plans::OFFER_LEN", "plans::ANSWER"]   # a mission handed to the step and the core's answer

@@ -611,6 +611,11 @@ pub enum RejectReason {
     /// The command needs the vehicle in the air (`DO_REPOSITION`,
     /// `DO_CHANGE_ALTITUDE`): on the ground take off first (ADR-0057 NP4).
     OnGround,
+    /// The vehicle is outside the fence: beyond the radius or the ceiling
+    /// around home, outside every inclusion zone of the fence plan, or
+    /// inside one of its exclusion zones (PX4's pre-arm "outside
+    /// geofence"; ADR-0057 NP6).
+    OutsideFence,
 }
 
 /// Fixed-capacity event queue.

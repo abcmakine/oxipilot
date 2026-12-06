@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP6, PX4's GF_PREDICT: the flight of
+# fence_polygon_inclusion_return (the stick let go at 16 s, before
+# Return's descent) with the prediction on (the default). The
+# fence plan is judged where the vehicle would stop, braking from its
+# speed at POS_ACC_HOR with POS_JERK_MAX, so the breach and the forced
+# Return come before the edge: the vehicle turns back short of the 30 m
+# edge (measured: 20 m from home), where without the prediction it went
+# 33 m out.
+
+[scenario]
+name = "fence_predict_breach_return"
+description = "GF_PREDICT 1: the breach is found where the vehicle would stop, so Return turns it back before the polygon's edge"
+duration_s = 70.0
+params = { RTL_RETURN_ALT = 10.0 }
+vehicle = "quad_x_2kg"
+seed = 601
+wind_ned_mps = [1.5, 1.0, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[scenario.plant]
+drag_ns_per_m = 0.5
+gnss_drift_m = 1.0
+gnss_drift_tau_s = 60.0
+
+[scenario.geofence]
+radius_m = 200.0
+ceiling_m = 30.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.5
+kind = "fence"
+zones = [
+  { zone = "polygon_inclusion", vertices = [[-30.0, -30.0], [-30.0, 30.0], [30.0, 30.0], [30.0, -30.0]] },
+]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 9.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 11.0
+kind = "rc"
+sticks = [1500, 1700, 1500, 1500]
+
+[[events]]
+t_s = 16.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+
+[[assert]]
+check = "max_home_dist_m"
+max = 30.0
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 3.0
+from_s = 15.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

@@ -195,6 +195,11 @@ impl<const N: usize> BlockWriter<N> {
     /// [`EncodeError::TooLarge`] when time went backwards or the block
     /// would exceed the frame length limit.
     pub fn push(&mut self, t: Timestamp, i: &Inputs<'_>) -> Result<(), EncodeError> {
+        // Nor for a fence plan (ADR-0057 NP6): such a step, as rare as a
+        // plan upload, goes in a `STEP` frame.
+        if i.fence.is_some() {
+            return Err(EncodeError::TooLarge);
+        }
         // A block's mask has no free bit for a network's result: such a
         // step goes in a `STEP` frame (ADR-0054; the firmware's writer
         // does that in stage NNb).

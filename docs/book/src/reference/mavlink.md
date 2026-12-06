@@ -341,9 +341,11 @@ items, 16 rally points; H7 1000, 128, 32), lowered to what the medium
 keeps where the plans are kept (the Cube's FRAM: 458 mission items), so
 an accepted plan is always kept. Downloaded items come back in
 `GLOBAL_RELATIVE_ALT_INT` (fence vertices and circles in `GLOBAL_INT`).
-The fence and the rally points are stored and served only: the fence
-the vehicle enforces is still the cylinder of `GF_*` (NP6), Return
-still goes home (NP5).
+The fence plan is enforced beside the cylinder (NP6, [Compliance](../subsystems/compliance.md#the-fence-plan-adr-0057-np6)):
+a fence whose polygons are not whole (a polygon's vertex count that the
+items after it do not match) is refused with `INVALID` and the fence in
+force stays. The rally points are stored and served only: Return still
+goes home (NP5).
 
 ## Commands (`COMMAND_LONG`, `COMMAND_INT`)
 

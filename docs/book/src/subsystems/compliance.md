@@ -11,7 +11,9 @@ the log header.
 
 ## Geofence
 
-A cylinder (radius, ceiling, margin) around home. Near the boundary the
+A cylinder (radius, ceiling, margin) around home (PX4's `GF_MAX_HOR_DIST`
+and `GF_MAX_VER_DIST`), and the zones of the fence plan beside it:
+polygons and circles, inclusion and exclusion ([below](#the-fence-plan-adr-0057-np6)). Near the boundary the
 climb rate is limited in AltHold, PositionHold, Return and Mission
 (`Compliance::limit_climb`) and the outward speed in PositionHold,
 Return and Mission (`limit_velocity_ne`); AltHold, Stabilize and Manual
@@ -47,6 +49,7 @@ Return's cruise `sideways_only_ne`): see
 |---|---|---|---|
 | Radius | 0 (`ZONE_RADIUS`) | home and a horizontal position | not evaluated |
 | Ceiling | 1 (`ZONE_CEILING`) | the vertical estimate only: the height above the arming point (the ground reference frozen at the arm) | not evaluated |
+| Fence plan | 2 + the index of the shape's first item (`ZONE_PLAN_FIRST`) | the estimator's origin and a horizontal position | not evaluated; a plan without zones is never near |
 
 `classify` gives the most severe zone; a zone that cannot be evaluated
 makes the verdict `Unknown` unless another is outside. Before D7b the
@@ -82,6 +85,64 @@ landing and the next into its level descent; never a motor cut
 `going_20_m_further_out_than_the_breach_escalates_and_again_20_m_on`,
 `the_backup_fence_works_for_the_ceiling_and_a_dropout_does_not_cross_it`,
 `a_restore_clears_the_backup_and_a_new_breach_sets_its_own`.
+
+### The fence plan (ADR-0057 NP6)
+
+The fence plan a ground station uploads (`MAV_MISSION_TYPE_FENCE`,
+stored and served since NP1, [Missions](missions.md)) is measured every
+step: `NAV_FENCE_POLYGON_VERTEX_INCLUSION` and `..._EXCLUSION` polygons,
+`NAV_FENCE_CIRCLE_INCLUSION` and `..._EXCLUSION` circles
+(`core_compliance::zones`). The rule is PX4's: inside at least one
+inclusion zone when there is one, and outside every exclusion zone. Each
+zone gives a signed distance to its boundary (a polygon's nearest edge,
+the sign from a crossing count; a circle's from its centre); the plan's
+is the best inclusion's against the worst exclusion's, and it is the
+third zone slot of `evaluate`: breach, hold while it cannot be measured,
+restore and backup fence work as for the radius. The zones are
+horizontal; their ceiling is the cylinder's. The return point
+(`NAV_FENCE_RETURN_POINT`) is stored, not used yet.
+
+- **How the plan reaches the core** (as the mission, NP1): the owner
+  lends the storage once (`Autopilot::lend_fence_storage`, one
+  `FencePoint` per item: the item and its local position, 24 B; the
+  F405's 64 items take 1.5 KB) and hands the plan in force as
+  `Inputs::fence` whenever it changes and at boot, so the log has it and
+  a replay flies the same fence. The board's link sets a flag when the
+  shelf's fence changed (`Shelf::fence_version`); the control step takes
+  the shelf's lock without waiting and reads it, or tries again at the
+  next step. The SITL hands it over the same way. The local positions
+  are worked out once per estimator origin (`FencePlan::place`), so a
+  step measures in `f32` metres only, no `f64`.
+- **Upload check.** A plan whose polygons are not whole (a vertex count
+  that the items that follow do not match) is refused with
+  `MAV_MISSION_INVALID` and the plan in force stays
+  (`core_types::fence_plan_break`); the core checks again.
+- **The prediction** (`GF_PREDICT`, default 1, PX4's): the plan is judged
+  where the vehicle would stop, braking from its speed at `POS_ACC_HOR`
+  with `POS_JERK_MAX` (`stop_distance_m`, the inverse of
+  `max_speed_from_distance`), as well as where it is, so the action
+  starts before the boundary. The backup fence counts from where the
+  vehicle is. A breach of the plan ends only a margin back inside: the
+  stop point comes back in as the vehicle brakes, and without the margin
+  the action would flicker off. The cylinder is not predicted: its
+  radius caps the outward speed in the position modes instead, and its
+  scenarios are unchanged.
+- **Pre-arm**: outside an inclusion or inside an exclusion zone the arm
+  is refused with `OutsideFence` (`arm refused: outside the fence`),
+  beyond the radius or the ceiling too (before NP6 those said
+  `ComplianceDenied`).
+- **Cost**: one pass over the stored items a step, every polygon edge
+  measured for both points in one plain index loop, out of line
+  (ADR-0026); bounded by the plan's capacity (64 items on the F405, 128
+  on the H7).
+
+Scenarios (`scenarios/fence/`): `polygon_inclusion_return.toml`,
+`polygon_exclusion_land.toml`, `circles_return.toml`,
+`predict_breach_return.toml` (turns back 20 m from home at a 30 m edge;
+33 m out without the prediction), `prearm_outside_refused.toml`,
+`backup_fence_escalates.toml`. Tests: `core_compliance::zones::tests`,
+`a_plan_zone_breach_is_held_restored_and_backed_up_like_the_radius`,
+`arming_inside_an_exclusion_zone_of_the_fence_plan_is_refused_with_its_reason`.
 
 ### Without a position
 

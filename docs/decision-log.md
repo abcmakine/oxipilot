@@ -497,3 +497,7 @@ marked "not used" was not used on `main` when the log was split
 | DL432 | 2026-12-04 | Worker session | NP4: the Takeoff mode climbs to `TKO_ALT_MAX` (or holds a higher height), then Hold; `NAV_TAKEOFF` unchanged |
 | DL433 | 2026-12-04 | Worker session | NP4: `DO_REPOSITION`, `DO_CHANGE_ALTITUDE` enter Hold; refused on the ground (`OnGround`), below home, beyond the fence; `COMMAND_INT`; one decoder |
 | DL434 | 2026-12-04 | Worker session | NP4: log wire tags appended for the modes, the reason and the two commands; schema version kept |
+| DL435 | 2026-12-05 | Worker session | NP6: fence plan polygons and circles, inclusion and exclusion, measured in `core_compliance::zones` as a third zone slot; PX4's rule; cylinder kept |
+| DL436 | 2026-12-05 | Worker session | NP6: the fence plan reaches the core as `Inputs::fence` into lent storage; firmware `try_lock` on a version flag; whole polygons checked at upload; STEP tag bit 1 |
+| DL437 | 2026-12-05 | Worker session | NP6: `GF_PREDICT` 1 judges the plan where the vehicle would stop; a plan breach ends a margin back inside; cylinder not predicted |
+| DL438 | 2026-12-05 | Worker session | NP6: arming outside the fence refused as `OutsideFence` (29), before `ComplianceDenied` |

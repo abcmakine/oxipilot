@@ -173,6 +173,7 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         input.commands.len(),
         input.params.len(),
         input.mission.map_or(0, <[_]>::len),
+        input.fence.map_or(0, <[_]>::len),
         input.esc_rpm.len(),
     ];
     if lens.iter().any(|&n| u16::try_from(n).is_err()) {
@@ -190,12 +191,14 @@ pub fn write_step(t: Timestamp, input: &Inputs<'_>, out: &mut [u8]) -> Result<us
         put_slice(w, input.commands);
         put_slice(w, input.params);
         input.remote_id.put(w);
-        match input.mission {
-            None => 0u8.put(w),
-            Some(items) => {
-                1u8.put(w);
-                put_slice(w, items);
-            }
+        // The plans' tag: bit 0 a mission, bit 1 a fence plan (ADR-0057
+        // NP6; a log without a fence plan reads as before it).
+        (u8::from(input.mission.is_some()) | u8::from(input.fence.is_some()) << 1).put(w);
+        if let Some(items) = input.mission {
+            put_slice(w, items);
+        }
+        if let Some(items) = input.fence {
+            put_slice(w, items);
         }
         input.motor_outputs_held.put(w);
         input.system_overloaded.put(w);
@@ -466,8 +469,8 @@ mod owned {
     use super::{DecodeError, Inputs, Reader, Timestamp, Wire};
     use alloc::vec::Vec;
     use core_types::{
-        AirspeedSample, BaroSample, BatterySample, EscRpmSample, GnssFix, ImuSample, MagSample,
-        MissionItem, ParamUpdate, RangeSample, RcInput, RemoteIdReport, StampedCommand,
+        AirspeedSample, BaroSample, BatterySample, EscRpmSample, FenceItem, GnssFix, ImuSample,
+        MagSample, MissionItem, ParamUpdate, RangeSample, RcInput, RemoteIdReport, StampedCommand,
     };
 
     /// A decoded step record: the owned counterpart of `Inputs`.
@@ -497,6 +500,8 @@ mod owned {
         pub remote_id: Option<RemoteIdReport>,
         /// Mission upload (`Some(vec![])` clears).
         pub mission: Option<Vec<MissionItem>>,
+        /// Fence plan (`Some(vec![])` clears; ADR-0057 NP6).
+        pub fence: Option<Vec<FenceItem>>,
         /// The platform held the motor outputs (schema 13).
         pub motor_outputs_held: bool,
         /// The platform's control loop was overloaded (schema 14).
@@ -520,6 +525,7 @@ mod owned {
         /// A corrupt payload or one that does not match the schema.
         pub fn decode(payload: &[u8]) -> Result<Self, DecodeError> {
             let mut r = Reader::new(payload);
+            let plans: u8;
             let s = Self {
                 t: Wire::get(&mut r)?,
                 imu: get_vec(&mut r)?,
@@ -533,9 +539,20 @@ mod owned {
                 params: get_vec(&mut r)?,
                 remote_id: Wire::get(&mut r)?,
                 mission: match u8::get(&mut r)? {
-                    0 => None,
-                    1 => Some(get_vec(&mut r)?),
-                    t => return Err(DecodeError::BadTag(t)),
+                    t if t > 3 => return Err(DecodeError::BadTag(t)),
+                    t => {
+                        plans = t;
+                        if t & 1 == 0 {
+                            None
+                        } else {
+                            Some(get_vec(&mut r)?)
+                        }
+                    }
+                },
+                fence: if plans & 2 == 0 {
+                    None
+                } else {
+                    Some(get_vec(&mut r)?)
                 },
                 motor_outputs_held: Wire::get(&mut r)?,
                 system_overloaded: Wire::get(&mut r)?,
@@ -569,6 +586,7 @@ mod owned {
                 params: &self.params,
                 remote_id: self.remote_id,
                 mission: self.mission.as_deref(),
+                fence: self.fence.as_deref(),
                 motor_outputs_held: self.motor_outputs_held,
                 system_overloaded: self.system_overloaded,
                 esc_rpm: &self.esc_rpm,

@@ -115,6 +115,18 @@ coordinator before the merge (DL303).
 | **NP12** precision landing | Core and Protocols: `LANDING_TARGET`, search and descent | NP4 | `core`, `protocols`, `scenarios` | SITL with a simulated target; bench later (hardware) |
 | **NP13** collision prevention | Core and Protocols: velocity limited by distance sensors and `OBSTACLE_DISTANCE` | NP11 | `core`, `protocols`, `scenarios` | SITL: the vehicle stops at the set distance from a wall |
 
+**NP6 note** (DL435, DL436, DL437,
+DL438). Fence plan polygons and circles, inclusion and
+exclusion, in `core_compliance::zones` as a third zone slot beside the
+cylinder; `GF_PREDICT` (default 1) on the plan's zones only; pre-arm
+`OutsideFence`; the plan reaches the core as `Inputs::fence` into lent
+storage. The mission checks against the fence are NP2's. `hotpath`
+(GEPRC F405): the control step reaches 211 functions, 49568
+instructions (+963, +2.0 %; the step itself +150, the zones 600 out of
+line), 157942 B; the other boards alike. Size: the core's fence copy is
+24 B an item (F405 1.5 KB): GEPRC flash 413520 / 588288 B, RAM 94828 /
+131072 B, 36244 B left for the stack (38004 before, 32768 required).
+
 Order: NP1 first; NP2, NP6 and NP5 (types 0, 2, 3) after it; NP3, NP4
 and NP8 need NV2 and run side by side where their files differ; NP7
 follows NV5; NP9 follows NP4; NP10..NP13 last, as they need hardware for

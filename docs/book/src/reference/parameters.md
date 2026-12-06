@@ -149,6 +149,12 @@ the class's name.
 | `CRASH_AIR` | int32 | 0 | 0 .. 3 | - | yes | multirotor | The tilt cut-off in the air (a tilt beyond 60 degrees, or STAB_TILT_MAX + 20, for 0.3 s disarms). 0 (default, as Betaflight): off. 1: from arming until 4 s after the take-off, in the self-levelling modes (PX4's attitude failure disarm in its first seconds). 2: the whole flight in the self-levelling modes. 3: as 2, and in Manual (rate) too from arming until 4 s after the take-off |
 | `CRASH_GND` | int32 | 0 | 0 .. 3 | - | yes | multirotor | Guards on the ground. 0 (default, as Betaflight): none. 1: disarm when no take-off follows within 10 s of arming (PX4 COM_DISARM_PRFLT). 2: as 1, and an impact (a sharp accelerometer jerk with the throttle stick at the bottom and the other sticks centred, after the take-off) latches landed at once and clears the rate integrator; lying upside down (tilt beyond 90 degrees, still, at 1 g, throttle stick at the bottom) for 1 s disarms, in every mode. 3: as 2, but an impact disarms instead of latching landed |
 
+## Geofence
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `GF_PREDICT` | int32 | 1 | 0 .. 1 | - | no | common | Fence plan: judge its polygons and circles where the vehicle would stop (its velocity, braking at POS_ACC_HOR with POS_JERK_MAX) as well as where it is, so the fence action starts before the boundary is crossed (PX4 GF_PREDICT). The cylinder around home is not predicted: its radius caps the outward speed in the position modes instead |
+
 ## Estimator
 
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |

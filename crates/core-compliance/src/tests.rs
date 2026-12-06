@@ -11,6 +11,7 @@ fn fence(n: f32, e: f32, h: f32) -> FenceInput {
         vertical_valid: true,
         offset_ne_m: [n, e],
         height_m: h,
+        plan: PlanDistance::NoZones,
     }
 }
 
@@ -403,4 +404,82 @@ fn verdict_reports_the_ceiling_and_traffic_requirement() {
     assert_eq!(v.max_alt_m, Some(30.0));
     assert_eq!(v.traffic_service, TrafficServiceStatus::Disconnected);
     assert_eq!(v.t, at(0));
+}
+
+fn plan_at(zone: u8, judged_m: f32, now_m: f32) -> FenceInput {
+    FenceInput {
+        plan: PlanDistance::Known {
+            zone,
+            judged_m,
+            now_m,
+        },
+        ..fence(0.0, 0.0, 10.0)
+    }
+}
+
+#[test]
+fn a_plan_zone_breach_is_held_restored_and_backed_up_like_the_radius() {
+    let mut c = Compliance::new(small());
+    let z = ZONE_PLAN_FIRST + 4;
+    let r = c.evaluate(at(0), &plan_at(z, 3.0, 3.0), None);
+    assert_eq!(
+        r.verdict.geofence,
+        GeofenceVerdict::Approaching {
+            margin_m: 3.0,
+            zone: z
+        }
+    );
+    // Predicted out, still inside: the breach is declared now.
+    let r = c.evaluate(at(1), &plan_at(z, -2.0, 1.0), None);
+    assert_eq!(r.breached, Some(z));
+    // The measure is lost: the breach stands.
+    let lost = FenceInput {
+        plan: PlanDistance::Unknown,
+        ..fence(0.0, 0.0, 10.0)
+    };
+    let r = c.evaluate(at(2), &lost, None);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Outside { zone: z });
+    assert!(!r.restored);
+    // The backup fence counts from where it is: 20 m beyond the breach
+    // point (inside, so from the boundary).
+    let r = c.evaluate(at(3), &plan_at(z, -19.0, -19.0), None);
+    assert_eq!(r.escalated, None);
+    let r = c.evaluate(at(4), &plan_at(z, -21.0, -21.0), None);
+    assert_eq!(r.escalated, Some(z));
+    // Back in, but not a buffer (5 m) in: the breach stands.
+    let r = c.evaluate(at(5), &plan_at(z, 2.0, 2.0), None);
+    assert!(!r.restored);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Outside { zone: z });
+    let r = c.evaluate(at(6), &plan_at(z, 6.0, 6.0), None);
+    assert!(r.restored);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Inside);
+}
+
+#[test]
+fn unmeasured_plan_zones_are_unknown_and_no_zones_change_nothing() {
+    let mut c = Compliance::new(small());
+    let r = c.evaluate(at(0), &fence(0.0, 0.0, 10.0), None);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Inside);
+    let unknown = FenceInput {
+        plan: PlanDistance::Unknown,
+        ..fence(0.0, 0.0, 10.0)
+    };
+    let r = c.evaluate(at(1), &unknown, None);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Unknown);
+    assert!(r.verdict.allows_arm(), "unknown is not a refusal to arm");
+    let r = c.evaluate(at(2), &plan_at(ZONE_PLAN_FIRST, -1.0, -1.0), None);
+    assert!(
+        !r.verdict.allows_arm(),
+        "outside a plan zone refuses arming"
+    );
+}
+
+#[test]
+fn the_stop_distance_is_the_inverse_of_the_approach_speed() {
+    for d in [0.5_f32, 3.0, 20.0, 80.0] {
+        let v = max_speed_from_distance(8.0, 3.0, d, 0.0);
+        assert!((stop_distance_m(8.0, 3.0, v) - d).abs() < 1e-3 * d.max(1.0));
+    }
+    assert_eq!(stop_distance_m(0.0, 3.0, 5.0), 0.0);
+    assert_eq!(stop_distance_m(8.0, 3.0, f32::NAN), 0.0);
 }
