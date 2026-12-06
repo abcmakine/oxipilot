@@ -35,6 +35,17 @@ each way per step.
 For scale, the GEPRC F405 at 168 MHz: about 205 us typical, 603 us
 worst for its control step ([timing](../book/src/architecture/timing.md)).
 
+## Re-run (2026-12-06)
+
+The same flight on main 9240c17d (the core with the navigator's triplet,
+lent plan storage, the network checks and the plane code since ES7), the
+image written to slot A under OxiBoot (`espflash write-bin 0x10000
+target/esp32/sih.img`; OxiBoot at `0x1000` untouched), QIO 80 MHz.
+
+| Id | Check | Result |
+|---|---|---|
+| ES9 | Today's core on the board: still the host's flight, and its cost | Ran: all three flights bit for bit the host's of the same commit (highest 1.977 m, 1.916 m at 14 s, touchdown 17.698 s at 0.766 m/s, Disarmed, events 5/109/0, motor sum 2.978986e4; the reference moved from ES7's because the core changed). Core step 387/1059 us on one core (ES7: 263/762), 308/982 us on two (260/686); plant 74/537 us; cross-core 2/38 us; paced at 1500 us: 0 overruns, 0 late readings, jitter 11/507 us. The core grew about 20 to 45 % in time since ES7; at 1000 us this board has little room left, which is what ADR-0058 RC2 (navigator and fence at a rate in Hz, staggered) is for |
+
 ## What it shows, and what it does not
 
 - The core crates build for Xtensa with no change; the rules that made it
