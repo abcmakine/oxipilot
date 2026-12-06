@@ -493,3 +493,7 @@ marked "not used" was not used on `main` when the log was split
 | DL428 | 2026-12-04 | Worker session | ADR-0054: `NN_STRICT` 1 refuses an arm for an active port that is not fed, fed by another model or over its budget (`NnModelMismatch`, `NnBudget`, `NnNoSource`); 0, shadow and off never refuse |
 | DL429 | 2026-12-04 | Worker session | ADR-0054 NNe part: the per-port boot check in the core over the image's runner and budget; the firmware routes no result to a failing port and says `NN off: <port> <why>` once |
 | DL430 | 2026-12-06 | Worker session | ADR-0058 RC1: memory regions say what they offer (`offers = ["cpu_only"]`); CPU-only statics placed by attribute, falling back to the data region; replaces `cpu_statics` (DL401), placement unchanged |
+| DL431 | 2026-12-04 | Worker session | NP4: modes 9 Hold and 10 Takeoff, the Mission branch without items; position and home needed; Mission's failsafes |
+| DL432 | 2026-12-04 | Worker session | NP4: the Takeoff mode climbs to `TKO_ALT_MAX` (or holds a higher height), then Hold; `NAV_TAKEOFF` unchanged |
+| DL433 | 2026-12-04 | Worker session | NP4: `DO_REPOSITION`, `DO_CHANGE_ALTITUDE` enter Hold; refused on the ground (`OnGround`), below home, beyond the fence; `COMMAND_INT`; one decoder |
+| DL434 | 2026-12-04 | Worker session | NP4: log wire tags appended for the modes, the reason and the two commands; schema version kept |

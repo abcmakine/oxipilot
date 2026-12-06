@@ -22,6 +22,12 @@ them equal.
 | 6 | Return |
 | 7 | Land |
 | 8 | SafetyOverride |
+| 9 | Hold (PX4's AUTO_LOITER; ADR-0057 NP4) |
+| 10 | Takeoff (PX4's AUTO_TAKEOFF; ADR-0057 NP4) |
+
+New modes take new numbers; a number in use never changes (ADR-0057
+section 6). A ground station that does not know 9 or 10 shows the
+number.
 
 ## Messages by side
 
@@ -339,9 +345,11 @@ The fence and the rally points are stored and served only: the fence
 the vehicle enforces is still the cylinder of `GF_*` (NP6), Return
 still goes home (NP5).
 
-## Commands (`COMMAND_LONG`)
+## Commands (`COMMAND_LONG`, `COMMAND_INT`)
 
-The board answers only a `COMMAND_LONG` whose `target_system` is its own
+`COMMAND_INT` (#75) is taken as the `COMMAND_LONG` it means (board and
+SITL, one handler, `CommandInt::to_long`), its integer point kept for
+`DO_REPOSITION`. The board answers only a `COMMAND_LONG` whose `target_system` is its own
 system id (1) or 0 (broadcast); one addressed to another system is
 ignored without an ACK. `PREFLIGHT_STORAGE` save, the plain reboot and the bootloader reboot
 check armed again right before the reset (about 50 ms after the ACK): if
@@ -351,13 +359,15 @@ DENIED.
 | Command | Meaning |
 |---|---|
 | `COMPONENT_ARM_DISARM` (400) | param1 1 arm, 0 disarm (SITL and board). On the board param1 must be exactly 1.0 or 0.0; any other value is DENIED and changes nothing. The board's COMMAND_ACK is the core's answer: it waits 20 ms after handing the command over and says ACCEPTED if the vehicle is now armed (arm) or disarmed (disarm), else DENIED; the reason follows as STATUSTEXT (`arm refused: ...`, `refused: ...`) and the state in the heartbeat. Disarm from the ground station does not depend on the RC link. **In the air** (armed and not landed) a disarm is refused by the core (`NotLanded`, `refused: in the air (force: param2 21196)`), as PX4 and ArduPilot do; **param2 21196 forces it** (param1 0, exact value): the core takes it as a confirmed emergency stop, accepted always. SITL answers with the core's verdict for the step (DENIED on `NotLanded`). Arming is refused, among others, on a platform fault (`arm refused: firmware CRC mismatch: reflash`, `... params reset to defaults: check, Save`) |
-| `DO_SET_MODE` (176) | param2 = `custom_mode`. Board and SITL, one decoder (`FlightMode::from_set_mode`): an exact integer 1..7 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land); anything else (0, 8, a negative value, 0.5, NaN) is DENIED and changes nothing. Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. The ACK says ACCEPTED when the heartbeat shows the mode 20 ms later (already in it counts), else DENIED with a `refused: <reason>` STATUSTEXT. 7 is Land, "land here, now": refused while disarmed (`refused: not armed`), without a height estimate, or while a geofence action is in force; see [Modes](../subsystems/modes-and-failsafe.md#modes). SITL answers the core's verdict in the same step |
+| `DO_SET_MODE` (176) | param2 = `custom_mode`. Board and SITL, one decoder (`FlightMode::from_set_mode`): an exact integer 1..7, 9 or 10 (Manual, Stabilize, AltHold, PositionHold, Mission, ReturnToLaunch, Land, Hold, Takeoff); anything else (0, 8, 11, a negative value, 0.5, NaN) is DENIED and changes nothing. Hold and Takeoff need a position and home as Return does (`refused: no position, height or heading`); Takeoff's ACK is ACCEPTED also when the vehicle is already in Hold 20 ms later (a take-off already at its height). Mode 0 never disarms; disarm is `COMPONENT_ARM_DISARM`. The ACK says ACCEPTED when the heartbeat shows the mode 20 ms later (already in it counts), else DENIED with a `refused: <reason>` STATUSTEXT. 7 is Land, "land here, now": refused while disarmed (`refused: not armed`), without a height estimate, or while a geofence action is in force; see [Modes](../subsystems/modes-and-failsafe.md#modes). SITL answers the core's verdict in the same step |
 | `DO_MOTOR_TEST` (209) | param1 output (1-based, board order), param2 0 (percent), param3 throttle %, param4 seconds (at most 3); param3 0 stops. One output while disarmed, see Drivers (board) |
 | `REQUEST_MESSAGE` (512) | Board: param1 397 or 148. Param1 397 (`COMPONENT_METADATA`) only: ACCEPTED, then `COMPONENT_METADATA` with `uri` `general.json` and `file_crc` the CRC-32 of the general metadata file written at build for the image's board (ADR-0048 AO1, ADR-0043 6.2). The file is not served from the vehicle: the ground station finds it by CRC beside the firmware (boardlint `--image-dir`, `target/flash/metadata/` of the Cube's bench command). param1 148: ACCEPTED, then `AUTOPILOT_VERSION` (above). Any other message id is UNSUPPORTED. See [Outputs](../subsystems/outputs.md#ground-station-metadata) |
 | `REQUEST_AUTOPILOT_CAPABILITIES` (520) | Board: ACCEPTED, then `AUTOPILOT_VERSION`, as `REQUEST_MESSAGE` param1 148 |
 | `NAV_LAND` (21) | `Command::Land`, the same Land as `DO_SET_MODE` 7 (board and SITL); the position parameters are ignored, it lands where it is |
 | `NAV_TAKEOFF` (22) | `Command::Takeoff`: param7 the height above the ground the vehicle stands on, m (as PX4 ground stations send a relative take-off); params 1..6 ignored (no position is used). A param7 of NaN (no height given) climbs to `TKO_ALT_MAX` in the core (PX4's `MIS_TAKEOFF_ALT`, DL70); the SITL bridge passes it through, the board still DENIES it before the core with every other param7 that is not a positive number (board STATUSTEXT `refused: take-off height (param7) must be > 0`; firmware change open). A zero, negative or infinite height the core refuses. Otherwise the core's verdict (board: 20 ms later, ACCEPTED when the vehicle is in AltHold and the core refused nothing meanwhile; SITL: the same step): armed, landed, Stabilize or AltHold, height estimate; refusals as `refused: <reason>`. The height is clamped to `TKO_ALT_MAX` (2 m by default). See [Modes](../subsystems/modes-and-failsafe.md#commanded-take-off). Also a mission item (SITL) |
 | `NAV_RETURN_TO_LAUNCH` (20), `MISSION_START` (300) | SITL only (UNSUPPORTED on the board) |
+| `DO_REPOSITION` (192) | "Go here" (ADR-0057 NP4), board and SITL, one decoder (`oxi_mavlink::guided`). Best as `COMMAND_INT`: `x`/`y` the point, 1e-7 degree (`INT32_MAX`: keep the horizontal point), `z` the height in `frame` (`GLOBAL`/`GLOBAL_INT` above mean sea level, `GLOBAL_RELATIVE_ALT`/`_INT` above home; NaN: keep the height; any other frame UNSUPPORTED). As `COMMAND_LONG`: param5/6 the point in degrees (an `f32` carries about 0.5 m; NaN keeps it), param7 above mean sea level (PX4's reading). param1 the ground speed, m/s (not positive: the vehicle's, at most 3 m/s today); param2 the flags (the vehicle enters Hold whether `CHANGE_MODE` is set or not); param4 the heading, degrees (NaN: kept). A point off the globe is DENIED before the core (`refused: reposition point or frame`). The core flies to the point and holds it in Hold: armed (`refused: not armed`), in the air (`refused: on the ground: take off first`), a position and home, and the point inside the fence's radius and under its ceiling, each less the buffer (`refused: compliance (Remote ID/fence)`, PX4 refuses a reposition outside its geofence); not while the fence's action is in force. ACK: board 20 ms later, ACCEPTED in Hold with nothing refused; SITL the same step |
+| `DO_CHANGE_ALTITUDE` (186) | param1 the height, param2 its frame (0 `GLOBAL` above mean sea level, 3 `GLOBAL_RELATIVE_ALT` above home; another frame UNSUPPORTED, a height that is not a number DENIED, `refused: altitude not a number, frame not 0/3`). The core holds the same horizontal point (Hold's, or where the vehicle is) at that height, in Hold, with `DO_REPOSITION`'s conditions |
 | `LOGGING_START` (2510) | Board, USB only: start the log stream over (queue cleared, header first, ADR-0028); param1 (ULog in the definition) is not looked at, the stream is `.oxl`. ACCEPTED when the USB stream is this boot's log destination and `LOG_MODE` is not 0, else DENIED; DENIED on the radio. The stream also starts by itself at every new USB link session |
 | `LOGGING_STOP` (2511) | Board, USB only: hold the log stream (nothing is queued, nothing counts as dropped) until a `LOGGING_START` or a new link session; the control loop's log feed runs on. Same ACK rules as `LOGGING_START` |
 | `USER_1` (31010) | param1 1..5: **bench** beep on every ESC (DShot beep command); refused while armed (board) |

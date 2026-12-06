@@ -608,6 +608,9 @@ pub enum RejectReason {
     /// result: its source does not feed it or is silent (for the monitor:
     /// nothing watches).
     NnNoSource,
+    /// The command needs the vehicle in the air (`DO_REPOSITION`,
+    /// `DO_CHANGE_ALTITUDE`): on the ground take off first (ADR-0057 NP4).
+    OnGround,
 }
 
 /// Fixed-capacity event queue.

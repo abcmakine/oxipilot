@@ -21,12 +21,14 @@ mod home;
 mod land;
 mod loiter;
 mod mission;
+mod reposition;
 mod rtl;
 mod takeoff;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use mission::ItemStart;
+pub(crate) use reposition::GuidedTarget;
 
 use super::*;
 use core_types::nav::{NavProfile, Setpoint, SetpointKind, SetpointTriplet, estimator_origin};

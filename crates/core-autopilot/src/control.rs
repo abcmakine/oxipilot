@@ -341,19 +341,31 @@ impl Autopilot {
                     (collective, tq, ControlMode::PositionControl)
                 }
             }
-            FlightMode::Mission => {
-                let item = self.current_item();
+            FlightMode::Mission | FlightMode::Hold | FlightMode::Takeoff => {
+                // The navigator's automatic modes (ADR-0057 NP4: Hold and
+                // Takeoff fly as the mission does, without its items).
+                let mission = self.mode == FlightMode::Mission;
+                let item = if mission { self.current_item() } else { None };
                 let landing = matches!(item, Some(MissionItem::Land));
-                let taking_off = matches!(item, Some(MissionItem::Takeoff { .. }));
+                let taking_off = matches!(item, Some(MissionItem::Takeoff { .. }))
+                    || self.mode == FlightMode::Takeoff;
                 self.update_landed(t, climb, taking_off, landing);
                 if self.landed {
                     self.hold_idle(st.gyro_rps, st.att);
-                    let after = params::seconds(self.params.arming.disarm_idle_s)
-                        .min(Duration::from_millis(1000));
+                    let idle = params::seconds(self.params.arming.disarm_idle_s);
+                    let after = if mission {
+                        idle.min(Duration::from_millis(1000))
+                    } else {
+                        idle
+                    };
                     self.update_idle_disarm(t, true, after, &mut out.events);
                     (0.0, Vec3::ZERO, ControlMode::PositionControl)
                 } else {
-                    self.advance_mission(t, &st, &mut out.events);
+                    if mission {
+                        self.advance_mission(t, &st, &mut out.events);
+                    } else if self.mode == FlightMode::Takeoff {
+                        self.advance_takeoff(t, &st, &mut out.events);
+                    }
                     let sp = self.position_attitude_setpoint(&st, dt, false);
                     let sp = if suspected {
                         self.ground_contact_setpoint(&st)

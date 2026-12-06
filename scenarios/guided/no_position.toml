@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4, a fault: no position. The GNSS receiver is off from the
+# start; arming is allowed without a position (ARM_POS_REQ 1, the
+# default, told), and the pilot climbs in AltHold. Hold, Takeoff, a
+# reposition and a change of altitude all need a position as Return
+# does: each is refused (no position) and the vehicle stays in AltHold.
+
+[scenario]
+name = "guided_no_position"
+description = "Without a position Hold, Takeoff, DO_REPOSITION and DO_CHANGE_ALTITUDE are refused; AltHold stays"
+vehicle = "quad_x_2kg"
+duration_s = 25.0
+seed = 5707
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1800, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 12.0
+kind = "command"
+command = "set_mode"
+flight_mode = "Hold"
+
+[[events]]
+t_s = 12.5
+kind = "command"
+command = "set_mode"
+flight_mode = "Takeoff"
+
+[[events]]
+t_s = 13.0
+kind = "command"
+command = "reposition"
+north_m = 10.0
+east_m = 0.0
+alt_m = 5.0
+
+[[events]]
+t_s = 13.5
+kind = "command"
+command = "change_altitude"
+alt_m = 8.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+min = 4
+max = 4
+from_s = 12.0
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.4
+
+[[assert]]
+check = "no_touchdown"
+from_s = 8.0

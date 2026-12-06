@@ -10,7 +10,11 @@ Stage reached: **NV2, the triplet**. NV1 moved today's navigation code
 behind the navigator; NV2 gave it its output, the set-point triplet
 (previous, current, next) of ADR-0056 section 3, and the class's
 navigation profile. Both stages changed no behaviour: every scenario log
-is byte-equal before and after each.
+is byte-equal before and after each. ADR-0057 NP4 added the Hold and
+Takeoff modes and the guided commands (`DO_REPOSITION`,
+`DO_CHANGE_ALTITUDE`): their points are the navigator's, set as the
+triplet's `current` like every other (`hold_at`, `takeoff_point`,
+`guided_point`).
 
 ## The triplet
 
@@ -84,7 +88,8 @@ navigator reads it and never branches on the class. The multirotor's is
 | Return | `rtl.rs` | the phases Climb (in place to `RTL_RETURN_ALT` above home, or higher if it already is, never above the fence ceiling), Return (to home), Loiter (`RTL_LOITER_T` over home), Descend; the progress check's measurement and count (D7c) |
 | Land | `land.rs` | Land's point: where the vehicle is |
 | Tests | `tests.rs` | the triplet: an item out of range, no origin, a reset, a waypoint and the item after it, the leg's start, Return's points, the end of the mission |
-| Hold | `loiter.rs` | the failsafe's point: where the vehicle is, held and then descended at |
+| Hold | `loiter.rs` | the failsafe's point: where the vehicle is, held and then descended at; Hold's point (`hold_at`: where Hold was selected or a reposition sent it, its speed and heading in the set point, `previous` where the vehicle was); a finished Takeoff's point becomes a Loiter (`takeoff_to_hold`) |
+| Guided targets | `reposition.rs` | a `DO_REPOSITION` or `DO_CHANGE_ALTITUDE` as a local point: a global point through the estimator's origin, a height above home or above mean sea level (on the origin's scale), what is not given kept (`GuidedTarget`, `guided_point`, `height_above_home`) |
 
 What it does **not** own:
 
@@ -112,15 +117,20 @@ What it does **not** own:
    cruise), the navigator measures (`return_progress`: the height
    climbing, the distance to home cruising) and counts
    (`return_stalled`).
-2. A command or a failsafe that enters Mission, Return, Land or the
-   failsafe calls the navigator for the targets: `start_item` and
-   `item_targets`, `begin_return`, `land_here`, `hold_here`; each sets
-   the triplet and the class takes `current` (`follow_current`).
+2. A command or a failsafe that enters Mission, Return, Land, Hold,
+   Takeoff or the failsafe calls the navigator for the targets:
+   `start_item` and `item_targets`, `begin_return`, `land_here`,
+   `hold_here`, `hold_at`, `takeoff_point`; each sets the triplet and the
+   class takes `current` (`follow_current`). A reposition checks its point
+   against the fence's radius and ceiling first (`guided.rs`).
+   Hold carries the reposition's ground speed in `current.cruise_mps`;
+   the multirotor's position hold flies no faster (at most its 3 m/s).
 3. The class's step in Mission calls `advance_mission`: the navigator
    says whether the current item is done (`item_done`) and which comes
    next (`next_item`); in Return `advance_return` moves through the
    phases, sets home as `current` at the end of the climb (the class
-   takes its horizontal point) and then a Loiter and a Land over home.
+   takes its horizontal point) and then a Loiter and a Land over home;
+   in Takeoff `advance_takeoff` turns the mode to Hold at the height.
 4. An estimator reset moves "here" targets with the estimate
    (`follow_estimator_reset`, in `failsafe.rs`: the class's target and
    the navigator's `current`, `follow_reset`); home and waypoints stay.
@@ -133,7 +143,8 @@ What it does **not** own:
 | `RTL_LOITER_T` | `core-mission` `params.rs` | the wait over home before the descent, s |
 | `RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS` | `lib.rs` constants, read through the profile | Return has arrived within 1 m of home under 0.5 m/s |
 | `RTL_CHECK_PERIOD`, `RTL_CLIMB_MIN_M`, `RTL_CLIMB_STALL_S`, `RTL_PROGRESS_MIN_M`, `RTL_PROGRESS_STALL_S` | `lib.rs` constants | the progress check: once a second; 0.2 m of climb or 0.6 m of approach counts as progress; 10 bad climb seconds or 20 bad cruise seconds (net of good ones) end Return |
-| `TAKEOFF_DONE_BELOW_M` | `navigator/takeoff.rs` | a take-off item is done 0.5 m under its height |
+| `TAKEOFF_DONE_BELOW_M` | `navigator/takeoff.rs` | a take-off item, and the Takeoff mode, is done 0.5 m under its height |
+| `TKO_ALT_MAX` | `core-mission` `params.rs` | the Takeoff mode's height above home (PX4's `MIS_TAKEOFF_ALT`), as for `NAV_TAKEOFF` without a height |
 | a waypoint's `accept_radius_m` | the item (0: the profile's) | its arrival radius; its height within the profile's `alt_accept_m` |
 
 ADR-0056 section 7b makes the constants parameters, one `group!` per

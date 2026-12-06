@@ -86,6 +86,7 @@ pub mod battery;
 mod commands;
 mod control;
 mod failsafe;
+mod guided;
 mod mag_cal;
 mod mission;
 mod multirotor;

@@ -59,11 +59,17 @@ pub enum FlightMode {
     /// has gone away; this is the mode-layer counterpart of the requirement that the
     /// geofence "actually prevents" and not only "warns".
     SafetyOverride = 8,
+    /// Hold: loiter at the point where it was selected, or where a
+    /// reposition put it (PX4's AUTO_LOITER; ADR-0057 NP4).
+    Hold = 9,
+    /// Automatic take-off: climb in place to `TKO_ALT_MAX` above home,
+    /// then Hold there (PX4's AUTO_TAKEOFF; ADR-0057 NP4).
+    Takeoff = 10,
 }
 
 impl FlightMode {
     /// Every mode in code order: `ALL[m.code()] == m`.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Disarmed,
         Self::Manual,
         Self::Stabilize,
@@ -73,6 +79,8 @@ impl FlightMode {
         Self::ReturnToLaunch,
         Self::Land,
         Self::SafetyOverride,
+        Self::Hold,
+        Self::Takeoff,
     ];
 
     /// The mode's code (the heartbeat's `custom_mode`).
@@ -103,7 +111,9 @@ impl FlightMode {
             | Self::PositionHold
             | Self::Mission
             | Self::ReturnToLaunch
-            | Self::Land => true,
+            | Self::Land
+            | Self::Hold
+            | Self::Takeoff => true,
             Self::Disarmed | Self::SafetyOverride => false,
         }
     }
@@ -158,7 +168,12 @@ impl FlightMode {
     #[must_use]
     pub fn is_autonomous(self) -> bool {
         match self {
-            Self::Mission | Self::ReturnToLaunch | Self::Land | Self::SafetyOverride => true,
+            Self::Mission
+            | Self::ReturnToLaunch
+            | Self::Land
+            | Self::SafetyOverride
+            | Self::Hold
+            | Self::Takeoff => true,
             Self::Disarmed
             | Self::Manual
             | Self::Stabilize
@@ -177,7 +192,9 @@ impl FlightMode {
             | Self::Mission
             | Self::ReturnToLaunch
             | Self::Land
-            | Self::SafetyOverride => false,
+            | Self::SafetyOverride
+            | Self::Hold
+            | Self::Takeoff => false,
         }
     }
 
@@ -193,7 +210,9 @@ impl FlightMode {
             | Self::Mission
             | Self::ReturnToLaunch
             | Self::Land
-            | Self::SafetyOverride => false,
+            | Self::SafetyOverride
+            | Self::Hold
+            | Self::Takeoff => false,
         }
     }
 
@@ -209,7 +228,9 @@ impl FlightMode {
             | Self::Mission
             | Self::ReturnToLaunch
             | Self::Land
-            | Self::SafetyOverride => false,
+            | Self::SafetyOverride
+            | Self::Hold
+            | Self::Takeoff => false,
         }
     }
 
@@ -229,7 +250,9 @@ impl FlightMode {
             | Self::Mission
             | Self::ReturnToLaunch
             | Self::Land
-            | Self::SafetyOverride => ControlMode::PositionControl,
+            | Self::SafetyOverride
+            | Self::Hold
+            | Self::Takeoff => ControlMode::PositionControl,
         }
     }
 }
@@ -258,7 +281,7 @@ mod tests {
             assert_eq!(m.code() as usize, i);
             assert_eq!(FlightMode::from_code(m.code()), Some(*m));
         }
-        assert_eq!(FlightMode::from_code(9), None);
+        assert_eq!(FlightMode::from_code(11), None);
         assert_eq!(FlightMode::from_code(u32::MAX), None);
     }
 
@@ -267,6 +290,16 @@ mod tests {
         assert_eq!(FlightMode::from_set_mode(1.0), Some(FlightMode::Manual));
         assert_eq!(FlightMode::from_set_mode(3.0), Some(FlightMode::AltHold));
         assert_eq!(FlightMode::from_set_mode(7.0), Some(FlightMode::Land));
+        assert_eq!(FlightMode::from_set_mode(9.0), Some(FlightMode::Hold));
+        assert_eq!(FlightMode::from_set_mode(10.0), Some(FlightMode::Takeoff));
+    }
+
+    #[test]
+    fn hold_and_takeoff_are_automatic_position_modes() {
+        for m in [FlightMode::Hold, FlightMode::Takeoff] {
+            assert!(m.is_autonomous() && !m.is_operator() && m.is_selectable());
+            assert_eq!(m.required_control(), ControlMode::PositionControl);
+        }
     }
 
     #[test]
@@ -295,9 +328,9 @@ mod tests {
     fn set_mode_unknown_or_forced_mode_is_refused() {
         // 8 is SafetyOverride: forced, never asked for.
         assert_eq!(FlightMode::from_set_mode(8.0), None);
-        assert_eq!(FlightMode::from_set_mode(9.0), None);
+        assert_eq!(FlightMode::from_set_mode(11.0), None);
         assert_eq!(FlightMode::from_set_mode(1e9), None);
-        assert_eq!(FlightMode::from_selected_code(9), None);
+        assert_eq!(FlightMode::from_selected_code(11), None);
         assert_eq!(FlightMode::from_selected_code(i32::MAX), None);
     }
 

@@ -154,3 +154,81 @@ fn a_finished_mission_holds_its_last_point() {
     assert_eq!(nav.triplet.current.kind, SetpointKind::Loiter);
     assert_eq!(nav.triplet.current.pos_ned_m, p);
 }
+
+fn guided(lat_1e7: i32, lon_1e7: i32, alt_m: f32, amsl: bool) -> GuidedTarget {
+    GuidedTarget {
+        lat_1e7,
+        lon_1e7,
+        alt_m,
+        amsl,
+    }
+}
+
+#[test]
+fn a_sea_level_height_is_taken_on_the_origins_scale() {
+    // Origin 100 m above sea level, home 2 m above the origin: 150 m
+    // above sea level is 48 m above home.
+    let mut nav = Navigator::new(NAV_PROFILE);
+    nav.home_alt_m = 2.0;
+    let st = state_at(0.0, 0.0, 2.0, true);
+    let h = nav.height_above_home(&st, 150.0, true).unwrap();
+    assert!((h - 48.0).abs() < 1e-3, "{h}");
+    assert_eq!(nav.height_above_home(&st, 20.0, false), Some(20.0));
+    // Without an origin a sea-level height means nothing here.
+    let st = state_at(0.0, 0.0, 2.0, false);
+    assert_eq!(nav.height_above_home(&st, 150.0, true), None);
+}
+
+#[test]
+fn a_guided_point_keeps_what_it_does_not_give() {
+    let mut nav = Navigator::new(NAV_PROFILE);
+    nav.home_alt_m = 1.0;
+    let st = state_at(3.0, 4.0, 10.0, true);
+    // No point, no height: the kept ones.
+    let p = nav
+        .guided_point(&st, guided(0, 0, f32::NAN, false), [5.0, 6.0], 12.0)
+        .unwrap();
+    assert_eq!(p, Vec3::new(5.0, 6.0, -12.0));
+    // A height only: the kept point, home plus the height.
+    let p = nav
+        .guided_point(&st, guided(0, 0, 7.0, false), [5.0, 6.0], 12.0)
+        .unwrap();
+    assert_eq!(p, Vec3::new(5.0, 6.0, -8.0));
+    // A global point 0.0001 degree north (11.1 m), the height kept.
+    let g = guided(LAT + 1000, LON, f32::NAN, false);
+    let p = nav.guided_point(&st, g, [5.0, 6.0], 12.0).unwrap();
+    assert!((p.x - 11.1).abs() < 0.1 && p.y.abs() < 0.01, "{p:?}");
+    assert_eq!(p.z, -12.0);
+}
+
+#[test]
+fn a_global_point_without_an_origin_is_no_point() {
+    let nav = Navigator::new(NAV_PROFILE);
+    let st = state_at(0.0, 0.0, 10.0, false);
+    let g = guided(LAT, LON, 5.0, false);
+    assert!(nav.guided_point(&st, g, [0.0, 0.0], 10.0).is_none());
+}
+
+#[test]
+fn hold_starts_its_leg_where_the_vehicle_is() {
+    let mut nav = Navigator::new(NAV_PROFILE);
+    let st = state_at(1.0, 2.0, 5.0, true);
+    nav.hold_at(&st, Vec3::new(20.0, 0.0, -8.0), 2.0, f32::NAN);
+    let t = nav.triplet;
+    assert_eq!(t.current.kind, SetpointKind::Loiter);
+    assert_eq!(t.current.pos_ned_m, Vec3::new(20.0, 0.0, -8.0));
+    assert_eq!(t.current.cruise_mps, 2.0);
+    assert_eq!(t.previous.pos_ned_m, Vec3::new(1.0, 2.0, -5.0));
+    assert!(!t.next.valid);
+}
+
+#[test]
+fn a_finished_take_off_becomes_a_hold_at_its_point() {
+    let mut nav = Navigator::new(NAV_PROFILE);
+    let st = state_at(1.0, 2.0, 0.0, true);
+    let sp = nav.takeoff_point(&st, st.pos_ned_m, 5.0);
+    nav.set_current(sp);
+    nav.takeoff_to_hold();
+    assert_eq!(nav.triplet.current.kind, SetpointKind::Loiter);
+    assert_eq!(nav.triplet.current.pos_ned_m, Vec3::new(1.0, 2.0, -5.0));
+}
