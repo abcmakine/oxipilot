@@ -492,4 +492,4 @@ marked "not used" was not used on `main` when the log was split
 | DL427 | 2026-12-04 | Worker session | ADR-0052 FW8: the JSBSim plane profile adds launch detection and an AltHold hold and climb; the gate's wing run is 72 s |
 | DL428 | 2026-12-04 | Worker session | ADR-0054: `NN_STRICT` 1 refuses an arm for an active port that is not fed, fed by another model or over its budget (`NnModelMismatch`, `NnBudget`, `NnNoSource`); 0, shadow and off never refuse |
 | DL429 | 2026-12-04 | Worker session | ADR-0054 NNe part: the per-port boot check in the core over the image's runner and budget; the firmware routes no result to a failing port and says `NN off: <port> <why>` once |
-| DL-new | 2026-12-06 | Worker session | ADR-0058 RC1: memory regions say what they offer (`offers = ["cpu_only"]`); CPU-only statics placed by attribute, falling back to the data region; replaces `cpu_statics` (DL401), placement unchanged |
+| DL430 | 2026-12-06 | Worker session | ADR-0058 RC1: memory regions say what they offer (`offers = ["cpu_only"]`); CPU-only statics placed by attribute, falling back to the data region; replaces `cpu_statics` (DL401), placement unchanged |
