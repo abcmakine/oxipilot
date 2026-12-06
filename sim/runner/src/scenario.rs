@@ -92,6 +92,24 @@
 //! ]
 //!
 //! [[events]]
+//! t_s = 2.0
+//! kind = "param"                # the ground station sets a parameter
+//! param = "RTL_RETURN_ALT"      # (PARAM_SET; the core may refuse it)
+//! value = 15.0
+//!
+//! [[events]]
+//! t_s = 3.0
+//! kind = "remote_id"            # the Remote ID transmitter reports this
+//! healthy = true                # every step (remote_id_off: silent);
+//!                               # [scenario] remote_id_required = true
+//!                               # makes the core need it to arm
+//!
+//! [[events]]
+//! t_s = 9.0
+//! kind = "clock_jump"           # the next step is stamped this far ahead,
+//! jump_s = 10.0                 # the following ones on time again
+//!
+//! [[events]]
 //! t_s = 6.0
 //! kind = "launch"               # a plane (vehicle = "plane" or
 //! speed_mps = 11.0              # "flying_wing") is held still at its
@@ -194,6 +212,11 @@ pub struct Header {
     /// reaches the core (ADR-0030).
     #[serde(default)]
     pub params: BTreeMap<String, f32>,
+    /// Remote ID is required to arm, as in the firmware's default
+    /// compliance (`ComplianceConfig::regulated`); default `false`, the
+    /// SITL profile. The transmitter is silent until a `remote_id` event.
+    #[serde(default)]
+    pub remote_id_required: bool,
 }
 
 /// `[scenario.plant]`: the errors of a real vehicle, all optional. The core
@@ -494,6 +517,18 @@ pub struct FaultEvent {
     /// The fence plan's zones, in order (`fence` only).
     #[serde(default)]
     pub zones: Option<Vec<FenceEntry>>,
+    /// The parameter's name (`param` only; `scenario_inputs.rs`).
+    #[serde(default)]
+    pub param: Option<String>,
+    /// The value it is set to, taken as the parameter's type (`param`).
+    #[serde(default)]
+    pub value: Option<f32>,
+    /// What the Remote ID transmitter reports (`remote_id` only).
+    #[serde(default)]
+    pub healthy: Option<bool>,
+    /// How far ahead the next step is stamped, s (`clock_jump` only).
+    #[serde(default)]
+    pub jump_s: Option<f32>,
 }
 
 /// A mission item of a `mission` event, as a ground station would upload
@@ -654,6 +689,15 @@ pub enum EventKind {
     Mission,
     /// The ground station uploads `zones` as the fence plan.
     Fence,
+    /// The ground station sets the parameter `param` to `value`.
+    Param,
+    /// The Remote ID transmitter reports `healthy` every step from now.
+    RemoteId,
+    /// The Remote ID transmitter goes silent.
+    RemoteIdOff,
+    /// The next step is stamped `jump_s` ahead, the ones after it on time
+    /// again (a clock that jumped forward once).
+    ClockJump,
 }
 
 /// Target sensor. For now there is one instance of each kind.
@@ -1175,6 +1219,7 @@ impl FaultEvent {
                 self.t_s
             ));
         }
+        inputs::validate(self)?;
         let sensor = matches!(self.kind, EventKind::SensorFault | EventKind::SensorRestore);
         if sensor != self.target.is_some() {
             return Err(if sensor {
@@ -1346,13 +1391,20 @@ impl FaultEvent {
                 | EventKind::RcOff
                 | EventKind::Launch
                 | EventKind::Mission
-                | EventKind::Fence,
+                | EventKind::Fence
+                | EventKind::Param
+                | EventKind::RemoteId
+                | EventKind::RemoteIdOff
+                | EventKind::ClockJump,
                 ..,
             ) => Ok(()),
         }
     }
 
     fn apply(&self, sim: &mut Sim, origin: &GeoOrigin) {
+        if inputs::apply(self, sim) {
+            return;
+        }
         let target = match (self.kind, self.target) {
             (EventKind::Command, _) => {
                 let c = match self.command {
@@ -1492,7 +1544,11 @@ impl FaultEvent {
                 | EventKind::RcOff
                 | EventKind::Launch
                 | EventKind::Mission
-                | EventKind::Fence,
+                | EventKind::Fence
+                | EventKind::Param
+                | EventKind::RemoteId
+                | EventKind::RemoteIdOff
+                | EventKind::ClockJump,
                 _,
             ) => {}
         }
@@ -2134,10 +2190,13 @@ impl Header {
                 sigma_mps: g.sigma_mps,
                 tau_s: g.tau_s,
             }),
-            compliance: self.geofence.map_or(d.compliance, |f| ComplianceConfig {
-                geofence: f.config(),
-                ..ComplianceConfig::sitl()
-            }),
+            compliance: ComplianceConfig {
+                remote_id_required: self.remote_id_required,
+                ..self.geofence.map_or(d.compliance, |f| ComplianceConfig {
+                    geofence: f.config(),
+                    ..ComplianceConfig::sitl()
+                })
+            },
             params,
             floor_tilt_rad: self
                 .plant
@@ -2252,6 +2311,9 @@ pub fn run(sc: &Scenario, log: Option<Box<dyn Write>>) -> io::Result<Report> {
 
 #[path = "scenario_fence.rs"]
 mod fence;
+
+#[path = "scenario_inputs.rs"]
+mod inputs;
 pub use fence::FenceEntry;
 
 #[cfg(test)]

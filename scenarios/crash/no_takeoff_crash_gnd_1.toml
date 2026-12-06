@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# CRASH_GND 1 (PX4 COM_DISARM_PRFLT): the take-off must come within 10 s
+# of arming. Armed in Stabilize, the pilot holds the throttle at a quarter
+# stick: the motors spin, well short of lifting the 2 kg vehicle, and it
+# never leaves the floor. The idle disarm does not apply (the stick is
+# off idle; DISARM_IDLE_T at its 60 s maximum besides), so the guard is
+# what disarms it, 10 s after the arm, with NoTakeoff.
+
+[scenario]
+name = "no_takeoff_crash_gnd_1"
+description = "CRASH_GND 1: armed with the throttle short of a take-off, disarmed by NoTakeoff 10 s after the arm"
+vehicle = "quad_x_2kg"
+duration_s = 22.0
+seed = 132
+params = { CRASH_GND = 1, DISARM_IDLE_T = 60.0 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1250, 1500]
+
+[[assert]]
+check = "events"
+event = "NoTakeoff"
+min = 1
+max = 1
+from_s = 14.9
+to_s = 15.2
+
+[[assert]]
+check = "events"
+event = "NoTakeoff"
+max = 1
+
+[[assert]]
+check = "max_alt_m"
+max = 0.05
+
+# The motors did run, short of a take-off.
+[[assert]]
+check = "max_motor_cmd"
+min = 0.1
+to_s = 14.9
+
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 14.9
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 15.2

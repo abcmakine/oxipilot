@@ -83,6 +83,7 @@ use params::{Group as _, Params, Table as _};
 mod accel_cal;
 mod arming;
 pub mod battery;
+mod clock;
 mod commands;
 mod control;
 mod failsafe;
@@ -489,6 +490,8 @@ pub struct Autopilot {
     config: Config,
     mode: FlightMode,
     last_t: Option<Timestamp>,
+    /// Consecutive steps stamped before `last_t` (`clock.rs`).
+    regressed_steps: u32,
     steps: u64,
     estimator: Estimator,
     att_ctrl: AttitudeController,
@@ -704,6 +707,7 @@ impl Autopilot {
         Self {
             mode: FlightMode::Disarmed,
             last_t: None,
+            regressed_steps: 0,
             steps: 0,
             estimator: Estimator::new(EstimatorConfig {
                 // PX4: drag fusion off unless the user sets its coefficient
@@ -882,16 +886,8 @@ impl Autopilot {
 
         // 1. Time. Time going backwards is not accepted: the state does not advance, but
         //    the stop path is not closed and the actuators stay at the last command.
-        if let Some(prev) = self.last_t
-            && t < prev
-        {
-            let by = prev.duration_since(t).as_micros();
-            out.events.push(
-                t,
-                Event::TimeRegression {
-                    by_us: u32::try_from(by).unwrap_or(u32::MAX),
-                },
-            );
+        //    A run of such steps re-anchors the clock (`clock.rs`).
+        if !self.accept_time(t, &mut out.events) {
             Self::reject_params(t, input, &mut out.events);
             self.handle_commands(t, input, true, &mut out.events);
             out.mode = self.mode;
@@ -1371,7 +1367,19 @@ fn is_stop_command(c: Command) -> bool {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_arming;
+#[cfg(test)]
+mod tests_battery;
+#[cfg(test)]
+mod tests_calibration;
+#[cfg(test)]
+mod tests_clock;
+#[cfg(test)]
 mod tests_crash;
+#[cfg(test)]
+mod tests_estimate;
+#[cfg(test)]
+mod tests_failsafe;
 #[cfg(test)]
 mod tests_fence;
 #[cfg(test)]
@@ -1379,10 +1387,26 @@ mod tests_gcs;
 #[cfg(test)]
 mod tests_hop;
 #[cfg(test)]
+mod tests_hover;
+#[cfg(test)]
+mod tests_imu_loss;
+#[cfg(test)]
+mod tests_land;
+#[cfg(test)]
 mod tests_liftoff;
+#[cfg(test)]
+mod tests_manual;
 #[cfg(all(test, feature = "nn"))]
 mod tests_nn;
 #[cfg(all(test, feature = "nn"))]
 mod tests_nn_strict;
+#[cfg(test)]
+mod tests_platform;
+#[cfg(test)]
+mod tests_profile;
+#[cfg(test)]
+mod tests_rate_loop;
+#[cfg(test)]
+mod tests_rc;
 #[cfg(test)]
 mod tests_touchdown;

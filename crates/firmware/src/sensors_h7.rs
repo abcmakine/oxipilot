@@ -40,9 +40,9 @@ use platform_embassy::i2c::{I2cBus, I2cSetupError};
 use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
 
 use crate::{
-    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER, BARO_NOT_IN_IMAGE,
-    BOOT, BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMU, BOOT_OK, BaroDev,
-    IMU_INIT_DETAIL, ImuDev, TextBuf,
+    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER,
+    BARO_NOT_IN_IMAGE, BOOT, BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMU, BOOT_OK,
+    BaroDev, IMU_INIT_DETAIL, ImuDev, TextBuf,
 };
 
 /// IMU samples read by the control loop.
@@ -119,11 +119,7 @@ fn candidates(setup: &BoardSetup, index: u8, s: &Sensor) -> Candidates {
     c
 }
 
-fn try_imu(
-    b: &BoardImage,
-    s: &Sensor,
-    driver: &str,
-) -> Result<ImuDev, (u8, Option<DriverError>)> {
+fn try_imu(b: &BoardImage, s: &Sensor, driver: &str) -> Result<ImuDev, (u8, Option<DriverError>)> {
     let bus = b.bus_of(s).ok_or((BOOT_IMU_BUS, None))?;
     let handle = match bus.kind {
         BusKind::I2c => {
@@ -140,8 +136,8 @@ fn try_imu(
             BusHandle::Spi(spi.device(cs))
         }
     };
-    let mut imu = ImuDev::create(driver, handle, SensorId(0))
-        .map_err(|_| (BOOT_IMU_DRIVER, None))?;
+    let mut imu =
+        ImuDev::create(driver, handle, SensorId(0)).map_err(|_| (BOOT_IMU_DRIVER, None))?;
     imu.init().map_err(|e| (BOOT_IMU_INIT, Some(e)))?;
     Ok(imu)
 }
@@ -165,9 +161,7 @@ pub fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
             let r = try_imu(b, &s, name.as_str());
             let a = match &r {
                 Ok(_) => PASSED << 8,
-                Err((_, Some(DriverError::WhoAmI { got, .. }))) => {
-                    WRONG_ID << 8 | u32::from(*got)
-                }
+                Err((_, Some(DriverError::WhoAmI { got, .. }))) => WRONG_ID << 8 | u32::from(*got),
                 Err(_) => OTHER << 8,
             };
             if n < 3 {

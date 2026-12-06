@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# A breach first seen while armed on the ground is acted on at take-off
+# (`supervise_fence`). Armed in Stabilize at home, the ground station
+# uploads an exclusion circle of 15 m around home: the vehicle is now
+# inside a zone it may not be in. On the ground that is the event only
+# (GeofenceBreach, once; the mode stays). The pilot then takes off with
+# the throttle up: no new breach edge comes, but in the air the SITL
+# fence's action (Return) is forced, as PX4 does, and the pilot cannot
+# leave it while outside.
+
+[scenario]
+name = "fence_breach_on_the_ground_acted_at_takeoff"
+description = "Fence breach seen on the ground: only the event there; at take-off the fence's action takes the vehicle"
+vehicle = "quad_x_2kg"
+duration_s = 16.0
+seed = 605
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.2
+kind = "fence"
+zones = [
+  { zone = "circle_exclusion", north_m = 0.0, east_m = 0.0, radius_m = 15.0 },
+]
+
+[[events]]
+t_s = 6.0
+kind = "rc"
+sticks = [1500, 1500, 1800, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+min = 1
+max = 1
+from_s = 5.1
+to_s = 5.5
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+max = 1
+
+# On the ground: the event only.
+[[assert]]
+check = "mode"
+equals = "Stabilize"
+from_s = 5.01
+to_s = 5.99
+
+[[assert]]
+check = "max_alt_m"
+max = 0.05
+to_s = 6.0
+
+# It took off ...
+[[assert]]
+check = "max_alt_m"
+min = 0.5
+from_s = 6.0
+
+# ... and the fence's action took it.
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 8.0
+to_s = 12.0
+
+# The pilot's way out is refused while outside.
+[[assert]]
+check = "events"
+event = "CommandRejected"
+min = 1
+max = 1
+from_s = 8.99
+to_s = 9.01

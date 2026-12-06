@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# A mission that does not end in Land or Return: a take-off to 6 m and a
+# waypoint 12 m east. When the last item is done the core says so once
+# (MissionFinished) and holds at the last item, still in Mission (PX4
+# loiters there), until the pilot or the ground station decides.
+
+[scenario]
+name = "mission_finished_holds"
+description = "The last item done: MissionFinished once, the vehicle holds at the waypoint in Mission"
+vehicle = "quad_x_2kg"
+duration_s = 40.0
+seed = 563
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 4.0
+kind = "mission"
+items = [
+  { item = "takeoff", alt_m = 6.0 },
+  { item = "waypoint", north_m = 0.0, east_m = 12.0, alt_m = 6.0, accept_radius_m = 1.0 },
+]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "mission_start"
+
+[[assert]]
+check = "events"
+event = "MissionFinished"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "MissionFinished"
+max = 0
+to_s = 10.0
+
+[[assert]]
+check = "mode"
+equals = "Mission"
+from_s = 5.6
+
+# It holds at the waypoint (12 m from home) once finished.
+[[assert]]
+check = "max_drift_m"
+max = 1.5
+from_s = 32.0
+
+[[assert]]
+check = "max_home_dist_m"
+min = 11.0
+max = 13.0
+from_s = 32.0
+
+[[assert]]
+check = "min_alt_m"
+min = 5.0
+from_s = 32.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 7.0

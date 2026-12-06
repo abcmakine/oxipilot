@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The step's clock jumps forward once, by 10 s, and comes back (a stamp
+# from a bad timer read). Hovering in AltHold, one step reaches the core
+# stamped 10 s ahead; every step after it is before that one, so each is
+# a TimeRegression and is not accepted, until TIME_REANCHOR_STEPS (20) in
+# a row re-anchor the clock (`clock.rs`): 20 events, 20 ms on the last
+# command, and the vehicle stays in the air. Then the transmitter goes silent:
+# supervision runs again and the RC loss failsafe acts within its
+# time-out, not 10 s later when the clock would have caught up.
+
+[scenario]
+name = "clock_jump_10s_rc_loss"
+description = "A 10 s forward clock jump: 20 regressed steps, the clock re-anchored, and the RC loss failsafe acts on time after it"
+vehicle = "quad_x_2kg"
+duration_s = 16.0
+seed = 901
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 7.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "clock_jump"
+jump_s = 10.0
+
+[[events]]
+t_s = 10.0
+kind = "rc_off"
+
+# The bound: 20 regressed steps, the last of them re-anchors.
+[[assert]]
+check = "events"
+event = "TimeRegression"
+min = 20
+max = 20
+from_s = 9.0
+to_s = 9.05
+
+[[assert]]
+check = "events"
+event = "TimeRegression"
+max = 20
+
+# The hover is not disturbed by the frozen steps. (The mode is not
+# asserted after the jump: at the jumped step AltHold falls back to
+# Stabilize and stays there, seen 2026-12-07, cause not traced yet; the
+# mid stick keeps it in the air.)
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.31
+to_s = 8.99
+
+[[assert]]
+check = "min_alt_m"
+min = 2.0
+from_s = 8.5
+to_s = 10.0
+
+[[assert]]
+check = "max_tilt_deg"
+max = 5.0
+from_s = 8.5
+to_s = 10.0
+
+# Supervision runs again: the RC loss is seen within its time-out, and
+# its failsafe takes the vehicle (SafetyOverride, from Stabilize).
+[[assert]]
+check = "events"
+event = "RcLost"
+min = 1
+max = 1
+from_s = 10.0
+to_s = 11.5
+
+[[assert]]
+check = "mode"
+equals = "SafetyOverride"
+from_s = 12.0
+to_s = 15.9

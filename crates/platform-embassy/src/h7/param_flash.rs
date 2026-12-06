@@ -464,11 +464,7 @@ pub fn plans_write(at: usize, data: &[u8]) -> bool {
 ///
 /// # Safety
 /// As [`store_mut`].
-unsafe fn plans_io(
-    at: usize,
-    len: usize,
-    op: impl FnOnce(&mut Fram<SpiDev>, u32) -> bool,
-) -> bool {
+unsafe fn plans_io(at: usize, len: usize, op: impl FnOnce(&mut Fram<SpiDev>, u32) -> bool) -> bool {
     if at.checked_add(len).is_none_or(|end| end > plans_len()) {
         return false;
     }

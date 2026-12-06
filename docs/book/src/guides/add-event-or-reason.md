@@ -54,8 +54,9 @@ format and the firmware's notices.
    `Option<RejectReason>` has no wildcard, so a missing text does not
    compile. The text follows `arm refused: ` or `refused: ` in a
    50-character STATUSTEXT: keep it under 37 characters.
-5. **Tests**: a behaviour test in `crates/core-autopilot/src/tests.rs`
-   that the condition refuses with this reason and that removing the
+5. **Tests**: a behaviour test in the topic's
+   `crates/core-autopilot/src/tests_<topic>.rs` (an arm refusal in
+   `tests_arming.rs`) that the condition refuses with this reason and that removing the
    condition lets it through.
 6. **Document** it in the arming table of
    [Modes, arming and failsafe](../subsystems/modes-and-failsafe.md#arming)

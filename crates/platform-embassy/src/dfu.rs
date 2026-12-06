@@ -14,13 +14,16 @@
 //! A magic word in RAM that survives a reset (not zeroed by the runtime) is
 //! set and the MCU resets; first thing at boot, [`check`] finds the word and
 //! jumps to the bootloader in system memory.
+//!
+//! Where that memory starts is the MCU table's `[rom_loader] address`
+//! (`mcu/<chip>.toml`); the firmware's `build.rs` writes it into its
+//! generated `layout.rs` and passes it to [`check`]. No address is held
+//! here: one platform build serves every chip of a family.
 
 use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 
 /// "DFU!" in ASCII.
 const MAGIC: u32 = 0x4446_5521;
-/// System memory (bootloader) of the STM32F405.
-const SYSTEM_MEMORY: u32 = 0x1FFF_0000;
 
 #[unsafe(link_section = ".uninit.dfu")]
 static mut REQUEST: u32 = 0;
@@ -34,7 +37,11 @@ pub fn reboot_to_rom_loader() -> ! {
 }
 
 /// Call first in `main`: jumps to the ROM loader if it was requested.
-pub fn check() {
+///
+/// `system_memory` is the start of the chip's system memory, the MCU
+/// table's `[rom_loader] address`; `None` (a table without a ROM loader)
+/// clears a request and boots the firmware as after a plain reset.
+pub fn check(system_memory: Option<u32>) {
     // SAFETY: see `reboot_to_rom_loader`; read once at boot.
     let requested = unsafe { read_volatile(addr_of_mut!(REQUEST)) } == MAGIC;
     if !requested {
@@ -42,8 +49,13 @@ pub fn check() {
     }
     // SAFETY: clear the request so the next reset boots the firmware.
     unsafe { write_volatile(addr_of_mut!(REQUEST), 0) };
+    let Some(system_memory) = system_memory else {
+        return;
+    };
     // SAFETY: the system memory starts with the bootloader's vector table
     // (initial stack pointer, reset handler); this is the documented way
-    // to enter it with all peripherals still at their reset state.
-    unsafe { cortex_m::asm::bootload(SYSTEM_MEMORY as *const u32) }
+    // to enter it with all peripherals still at their reset state. The
+    // address is the MCU table's, checked there to lie outside the main
+    // flash (`oxi_board::mcu::check_table`).
+    unsafe { cortex_m::asm::bootload(system_memory as *const u32) }
 }

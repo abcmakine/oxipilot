@@ -57,6 +57,20 @@ fn step_with(
     compass: bool,
     commands: &[StampedCommand],
 ) -> Outputs {
+    step_full(a, k, gnss, compass, 1000, None, commands)
+}
+
+/// [`step_with`], with the throttle stick at `throttle_us` and a fence
+/// plan uploaded in this step when `fence` is given.
+fn step_full(
+    a: &mut Autopilot,
+    k: u64,
+    gnss: bool,
+    compass: bool,
+    throttle_us: u16,
+    fence: Option<&[core_types::FenceItem]>,
+    commands: &[StampedCommand],
+) -> Outputs {
     let ts = t(k * 1000);
     let imu = [ImuSample {
         t: ts,
@@ -104,8 +118,9 @@ fn step_with(
                 &[]
             },
             commands,
+            fence,
             gcs_heartbeat: true,
-            rc: Some(rc_thr(1500, 1500, 1000)),
+            rc: Some(rc_thr(1500, 1500, throttle_us)),
             ..Inputs::empty()
         },
     )
@@ -743,4 +758,92 @@ fn arming_inside_an_exclusion_zone_of_the_fence_plan_is_refused_with_its_reason(
     let _ = run(&mut a, 3203, 200, true);
     let o = step(&mut a, 3403, true, &[gcs(Command::Arm)]);
     assert_eq!(o.mode, FlightMode::Stabilize);
+}
+
+/// Armed on the ground with a position, then a fence plan whose exclusion
+/// circle covers the vehicle uploaded: the breach is seen while landed.
+/// Returns the autopilot and the next step's index.
+fn breached_on_the_ground(action: core_types::FenceAction) -> (Autopilot, u64) {
+    extern crate std;
+    let mut config = Config::sitl();
+    config.compliance.geofence.action = action;
+    let mut a = Autopilot::new(config);
+    a.params
+        .set(&ParamId::from_name("RC_NEED"), ParamValue::I32(0), false)
+        .unwrap();
+    a.lend_fence_storage(std::boxed::Box::leak(std::boxed::Box::new(
+        [core_compliance::FencePoint::EMPTY; 8],
+    )));
+    let _ = run(&mut a, 0, 3000, true);
+    let o = step(&mut a, 3000, true, &[gcs(Command::Arm)]);
+    assert_eq!(o.mode, FlightMode::Stabilize);
+    let exclusion = [fence_item(
+        core_types::FenceShape::CircleExclusion { radius_m: 15.0 },
+        0.0,
+    )];
+    let o = step_full(&mut a, 3001, true, true, 1000, Some(&exclusion), &[]);
+    let mut breaches = events(&o)
+        .filter(|e| matches!(e, Event::GeofenceBreach { .. }))
+        .count();
+    for k in 3002..3050 {
+        let o = step(&mut a, k, true, &[]);
+        breaches += events(&o)
+            .filter(|e| matches!(e, Event::GeofenceBreach { .. }))
+            .count();
+        assert!(o.compliance.geofence.is_outside());
+    }
+    assert_eq!(breaches, 1, "the breach is an edge");
+    // On the ground: the event only.
+    assert!(a.landed);
+    assert_eq!(a.mode, FlightMode::Stabilize);
+    assert!(!a.fence_forced);
+    (a, 3050)
+}
+
+#[test]
+fn a_breach_first_seen_on_the_ground_is_acted_on_at_take_off() {
+    let (mut a, k0) = breached_on_the_ground(core_types::FenceAction::Return);
+    // Full throttle in Stabilize is a take-off: in the air, still outside,
+    // the configured action is forced although no new breach edge comes.
+    let mut mode = FlightMode::Stabilize;
+    for k in k0..k0 + 50 {
+        let o = step_full(&mut a, k, true, true, 2000, None, &[]);
+        assert!(!events(&o).any(|e| matches!(e, Event::GeofenceBreach { .. })));
+        mode = o.mode;
+    }
+    assert!(!a.landed, "it took off");
+    assert!(a.fence_forced);
+    // Return if it can, the forced landing if not.
+    assert!(
+        matches!(
+            mode,
+            FlightMode::ReturnToLaunch | FlightMode::SafetyOverride
+        ),
+        "{mode:?}"
+    );
+    // The pilot cannot leave the action while outside.
+    let o = step_full(
+        &mut a,
+        k0 + 50,
+        true,
+        true,
+        2000,
+        None,
+        &[gcs(Command::SetMode(FlightMode::Stabilize))],
+    );
+    assert!(events(&o).any(|e| e
+        == Event::CommandRejected {
+            reason: RejectReason::ComplianceDenied
+        }));
+}
+
+#[test]
+fn a_warn_only_fence_does_not_act_at_take_off_either() {
+    let (mut a, k0) = breached_on_the_ground(core_types::FenceAction::Warn);
+    for k in k0..k0 + 50 {
+        let _ = step_full(&mut a, k, true, true, 2000, None, &[]);
+    }
+    assert!(!a.landed, "it took off");
+    assert!(!a.fence_forced);
+    assert_eq!(a.mode, FlightMode::Stabilize);
 }

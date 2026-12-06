@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# A ground station's PARAM_SET in flight. The vehicle hovers in AltHold
+# a few metres up; the ground station sets RTL_RETURN_ALT to 500 m, out
+# of its range (2..120 m): the core refuses it (ParamRejected) and keeps
+# the old value. Then it sets 15 m, in range: accepted, no event. The
+# Return commanded after both climbs to the value in effect, 15 m, not to
+# 500 m and not to the 60 m default.
+
+[scenario]
+name = "param_rejected_return_alt"
+description = "PARAM_SET in flight: an out-of-range return height is refused, an in-range one takes effect in the next Return"
+vehicle = "quad_x_2kg"
+duration_s = 30.0
+seed = 811
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 8.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 10.0
+kind = "param"
+param = "RTL_RETURN_ALT"
+value = 500.0
+
+[[events]]
+t_s = 11.0
+kind = "param"
+param = "RTL_RETURN_ALT"
+value = 15.0
+
+[[events]]
+t_s = 12.0
+kind = "command"
+command = "return"
+
+# The out-of-range value is refused, once.
+[[assert]]
+check = "events"
+event = "ParamRejected"
+min = 1
+max = 1
+from_s = 9.99
+to_s = 10.01
+
+# The in-range one is not.
+[[assert]]
+check = "events"
+event = "ParamRejected"
+max = 1
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "max_alt_m"
+max = 8.0
+to_s = 12.0
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 12.01
+to_s = 16.0
+
+# Return climbs to the value in effect: 15 m.
+[[assert]]
+check = "max_alt_m"
+min = 14.0
+max = 16.5
+from_s = 12.0

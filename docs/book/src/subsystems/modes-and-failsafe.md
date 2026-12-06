@@ -766,6 +766,14 @@ ADR-0057 NP6) breach the same way and force the same action; they are
 judged where the vehicle would stop (`GF_PREDICT`), so the action starts
 before the boundary: `scenarios/fence/*.toml`.
 
+A breach found while armed on the ground (a plan uploaded around the
+vehicle, a home that moved) raises `GeofenceBreach` only. The breach is
+an edge and the verdict stays outside, so at take-off, still outside,
+the configured action is forced as on a fresh breach in the air (and the
+backup fence escalates it from then on); with the action Warn nothing is
+forced. Tests: `a_breach_first_seen_on_the_ground_is_acted_on_at_take_off`,
+`a_warn_only_fence_does_not_act_at_take_off_either` (`tests_fence.rs`).
+
 **When the action does not bring the vehicle back** (ADR-0035
 amendment D7c, review item F2). At the breach the compliance module sets
 a backup fence 20 m beyond where the breach was found

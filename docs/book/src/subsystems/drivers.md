@@ -390,9 +390,9 @@ refused, a not-ready sample, a raw value converted to the expected one.
   identity 0x70, path reset of gyro, accel and temperature, temperature
   raw / 333.87 + 21 °C.
 - **MPU-9250** (`imu::mpu9250`): accel and gyro on the MPU-6000 map; identity 0x71, the MPU-6500's temperature scale; its AK8963 is not read here.
-- **ICM-20608-G** (`imu::icm20608g`): the MPU-6000 map; identity 0xAF, temperature raw / 326.8 + 25 °C, accel and temperature path reset.
-- **ICM-20689** (`imu::icm20689`): the MPU-6000 map; identity 0x98, temperature raw / 326.8 + 25 °C.
-- **IAM-20680HP** (`imu::iam20680hp`): the MPU-6000 map; identity 0xF8, temperature raw / 326.8 + 25 °C.
+- **ICM-20608-G** (`imu::icm206xx::icm20608g`): the MPU-6000 map; identity 0xAF, temperature raw / 326.8 + 25 °C, accel and temperature path reset.
+- **ICM-20689** (`imu::icm206xx::icm20689`): the MPU-6000 map; identity 0x98, temperature raw / 326.8 + 25 °C.
+- **IAM-20680HP** (`imu::icm206xx::iam20680hp`): the MPU-6000 map; identity 0xF8, temperature raw / 326.8 + 25 °C.
 - **ICM-426xx family** (`imu::icm426xx`, one submodule and manifest id
   per chip): the ICM-42688-P's bank-0 map, which keeps its own
   module. Soft reset, 1 ms, identity (ICM-42605 0x42, ICM-40609-D 0x3B,

@@ -153,6 +153,21 @@ pub fn count_cells(v: f32, detect_cell_v: f32) -> u8 {
 }
 
 impl Monitor {
+    /// The step's clock was re-anchored to `t` (`clock.rs`): the kept
+    /// times after it are pulled back to it, so the confirm and time-out
+    /// durations restart rather than wait for the clock to catch up.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        for s in [
+            &mut self.last_t,
+            &mut self.present_since,
+            &mut self.stable_since,
+            &mut self.warn_since,
+            &mut self.crit_since,
+        ] {
+            crate::clock::not_after(s, t);
+        }
+    }
+
     /// No battery seen yet.
     #[must_use]
     pub const fn new() -> Self {

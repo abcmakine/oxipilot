@@ -153,19 +153,19 @@ measures = ["accel", "gyro"]
 
 [[chip]]
 id       = "iam20680hp"
-module   = "imu::iam20680hp"
+module   = "imu::icm206xx::iam20680hp"   # MPU-6000 map, shared module
 buses    = ["spi"]
 measures = ["accel", "gyro"]
 
 [[chip]]
 id       = "icm20689"
-module   = "imu::icm20689"
+module   = "imu::icm206xx::icm20689"   # MPU-6000 map, shared module
 buses    = ["spi"]
 measures = ["accel", "gyro"]
 
 [[chip]]
 id       = "icm20608g"
-module   = "imu::icm20608g"
+module   = "imu::icm206xx::icm20608g"   # MPU-6000 map, shared module
 buses    = ["spi"]
 measures = ["accel", "gyro"]
 

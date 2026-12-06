@@ -91,6 +91,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-vehicle"
+version = "0.0.1"
+dependencies = [
+ "core-types",
+ "libm",
+]
+
+[[package]]
 name = "cortex-m"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -515,6 +523,8 @@ dependencies = [
 name = "oxi-board"
 version = "0.0.1"
 dependencies = [
+ "core-types",
+ "core-vehicle",
  "libm",
  "serde",
  "toml",

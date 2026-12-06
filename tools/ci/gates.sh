@@ -170,14 +170,75 @@ toolchain_path() {
     printf '%s' "$p"
 }
 
+# The crates outside the workspace that `fmt` and `lint` also check
+# (crates/oxiboot has its own, in the gate oxiboot).
+FW_CRATES="crates/firmware crates/platform-embassy"
+
+# The firmware builds `lint` checks: one line "<mcu> <board> <target>
+# <firmware features> <platform-embassy features>" per set of firmware
+# features the board files ask for (the first board file of each set),
+# for the MCU tables that have a firmware feature mcu-<mcu>. The
+# firmware's features are chosen as tools/fw-build.sh chooses them (the
+# MCU's, the board's classes, `nn` from the [nn] budgets); keep the two in
+# step. platform-embassy's are those the firmware's mcu-<mcu> feature
+# turns on (its own family feature and the Embassy chip). No board or chip
+# family is named here (ADR-0049).
+fw_lint_set() {
+    local f board mcu table classes c features target line pe w macs backend bmacs bbackend
+    local -A seen=()
+    nn_of() { # file key: the value of `key` in the file's [nn] table
+        awk -v k="$2" '/^\[nn\]/ { s = 1; next } /^\[/ { s = 0 }
+            s && $1 == k { v = $3; gsub(/"/, "", v); print v; exit }' "$1"
+    }
+    for f in boards/*.toml; do
+        board="$(basename "$f" .toml)"
+        mcu="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "$f" | head -1)"
+        table="mcu/$mcu.toml"
+        [[ -n "$mcu" && -f "$table" ]] || continue
+        line="$(grep "^mcu-$mcu *=" crates/firmware/Cargo.toml)" || continue
+        classes="$(awk '/^\[board\]/ { b = 1; next } /^\[/ { b = 0 }
+            b && $1 == "classes" { sub(/^[^=]*=/, ""); sub(/#.*/, ""); gsub(/[][", ]+/, " "); print; exit }' "$f")"
+        features="mcu-$mcu"
+        for c in ${classes:-multirotor}; do
+            grep -q "^class-$c *=" crates/firmware/Cargo.toml || continue 2
+            features="$features,class-$c"
+        done
+        macs="$(nn_of "$table" step_macs_per_ms)"
+        backend="$(nn_of "$table" backend)"
+        bmacs="$(nn_of "$f" step_macs_per_ms)"
+        bbackend="$(nn_of "$f" backend)"
+        [[ -n "$bmacs" && -n "$macs" && "$bmacs" -lt "$macs" ]] && macs="$bmacs"
+        [[ "$bbackend" == none ]] && backend=none
+        [[ -n "$macs" && "$macs" -gt 0 && -n "$backend" && "$backend" != none ]] &&
+            features="$features,nn"
+        target="$(awk '/^\[\[core\]\]/ { c = 1; next } /^\[/ { c = 0 }
+            c && $1 == "target" { gsub(/"/, "", $3); print $3; exit }' "$table")"
+        [[ -n "$target" && -z "${seen[$features]:-}" ]] || continue
+        pe=""
+        for w in $(echo "$line" | sed 's/^[^=]*=//; s/[][",]/ /g'); do
+            case "$w" in
+            platform-embassy/*) pe="$pe,${w#platform-embassy/}" ;;
+            */*) pe="$pe,$w" ;;
+            esac
+        done
+        seen[$features]=1
+        echo "$mcu $board $target $features ${pe#,}"
+    done
+}
+
 gate_fmt() {
     section "format (cargo fmt)"
     cargo fmt --all --check || fail "format: run 'cargo fmt --all'"
+    local d
+    for d in $FW_CRATES; do
+        (cd "$d" && cargo fmt --check) || fail "format: run 'cargo fmt' in $d"
+    done
 }
 
 gate_lint() {
     section "lint (clippy -D warnings)"
     cargo clippy --workspace --all-targets -- -D warnings || fail "clippy warnings"
+    lint_fw
 
     # Binding rule 6 (no panics in the core), as far as it holds today
     # (DL245): each row denies its lints in the library code (not the tests)
@@ -198,6 +259,31 @@ gate_lint() {
         cargo clippy "${args[@]}" --lib --no-deps -- -D warnings "${row[@]}" ||
             fail "panic lint ($lints) in a crate that was clean: see above"
     done <<<"$PANIC_LINTS_DENIED"
+}
+
+# Clippy on the crates outside the workspace, for the embedded target: the
+# firmware once per feature set of fw_lint_set, platform-embassy once per
+# MCU. One target directory, target/fw-lint, for both.
+lint_fw() {
+    section "lint, firmware and platform-embassy (clippy -D warnings, each MCU with a firmware feature)"
+    local set mcu board target features pe dir="$ROOT/target/fw-lint"
+    local -A pe_done=()
+    set="$(fw_lint_set)"
+    [[ -n "$set" ]] || {
+        fail "lint: no MCU table has a firmware feature, the firmware was not linted"
+        return
+    }
+    while read -r mcu board target features pe; do
+        echo "-- $mcu (board file $board): firmware [$features], platform-embassy [$pe]"
+        (cd crates/firmware && OXI_BOARD="../../boards/$board.toml" cargo clippy --target "$target" \
+            --no-default-features --features "$features" --target-dir "$dir" -- -D warnings) ||
+            fail "clippy warnings in crates/firmware ($mcu, $features)"
+        [[ -z "${pe_done[$mcu]:-}" ]] || continue
+        pe_done[$mcu]=1
+        (cd crates/platform-embassy && cargo clippy --target "$target" \
+            --features "$pe" --target-dir "$dir" -- -D warnings) ||
+            fail "clippy warnings in crates/platform-embassy ($mcu)"
+    done <<<"$set"
 }
 
 gate_test() {
@@ -496,6 +582,46 @@ fw_build_all() {
     done
 }
 
+# The boards `size` and `hotpath` did not measure, judged from "<board>
+# <state>" lines (fw_build_all's states) on stdin: "note <board>" for a
+# board whose MCU (or class) has no firmware feature and that has no
+# hotpath baseline in <dir> (never built: a board file of a new MCU table),
+# "lost <board>" for one that has a baseline (it was built and measured
+# before; a feature dropped would otherwise pass in silence), and "none"
+# when no board at all was built.
+fw_unbuilt() {
+    local dir="$1" board state ok=0
+    while read -r board state; do
+        [[ -n "$board" ]] || continue
+        case "$state" in
+        ok) ok=$((ok + 1)) ;;
+        nofeature)
+            if [[ -f "$dir/$board.txt" ]]; then echo "lost $board"; else echo "note $board"; fi
+            ;;
+        esac
+    done
+    ((ok)) || echo none
+}
+# fw_unbuilt's verdicts for one gate, with its self-test first.
+fw_check_unbuilt() {
+    local gate="$1" fx verdict board
+    fx="$(mktemp -d)"
+    : >"$fx/old.txt"
+    [[ "$(printf 'old nofeature\nnew nofeature\n' | fw_unbuilt "$fx" | tr '\n' ' ')" == "lost old note new none " &&
+        -z "$(printf 'a ok\nb failed\nnew nofeature\n' | fw_unbuilt "$fx" | grep -v '^note new$')" &&
+        "$(fw_unbuilt "$fx" </dev/null)" == none ]] ||
+        fail "$gate: self-test, the verdict on boards not built is broken"
+    rm -rf "$fx"
+    while read -r verdict board; do
+        case "$verdict" in
+        note) echo "$board: no firmware feature for its MCU or class yet (not built)" ;;
+        lost) fail "$gate: $board has no firmware feature now, but it was built and measured before (tools/hotpath/baseline/$board.txt)" ;;
+        none) fail "$gate: no board was built and measured" ;;
+        esac
+    done < <(for board in "${!FW_STATE[@]}"; do echo "$board ${FW_STATE[$board]}"; done |
+        sort | fw_unbuilt tools/hotpath/baseline)
+}
+
 # A workspace tool's release binary, built once (sizecheck, hotpath).
 host_tool() {
     cargo build --quiet --release -p "$1" || return 1
@@ -516,7 +642,8 @@ gate_size() {
     # that the stack keeps at least sizecheck's STACK_MIN_B after the static
     # data. There is no budget in this
     # script: the limit is the region. A board whose MCU has no firmware
-    # feature yet is reported, not failed.
+    # feature yet is reported, not failed, unless it has a hotpath baseline
+    # (it was built before); no board built at all fails (fw_check_unbuilt).
     section "firmware size (every board, its MCU's regions)"
     local tool board
     tool="$(host_tool sizecheck)" || {
@@ -524,9 +651,9 @@ gate_size() {
         return
     }
     fw_build_all
+    fw_check_unbuilt size
     for board in $(printf '%s\n' "${!FW_STATE[@]}" | sort); do
         case "${FW_STATE[$board]}" in
-        nofeature) echo "$board: no firmware feature for its MCU yet (not built)" ;;
         failed) fail "size: the firmware does not build for $board" ;;
         ok)
             "$tool" --elf "${FW_ELF[$board]}" --memory-x "${FW_MEMX[$board]}" --label "$board" --stack ||
@@ -545,7 +672,9 @@ gate_hotpath() {
     # carries only its board's drivers, so each board has its own step):
     # instruction count (2 % or 8 instructions per function, 1 % in total)
     # and out-of-line call sites (exact). A board that builds and has no
-    # baseline fails until one is written.
+    # baseline fails until one is written; a board that has a baseline but
+    # no firmware feature any more fails, and so does a run that built no
+    # board (fw_check_unbuilt).
     # Accept a deliberate change: HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
     # rewrites every board's baseline; HOTPATH_WRITE="<board> ..." only
     # those boards' (commit the files, say why in the PR).
@@ -557,12 +686,10 @@ gate_hotpath() {
     }
     w="${HOTPATH_WRITE:-0}"
     fw_build_all
+    fw_check_unbuilt hotpath
     for board in $(printf '%s\n' "${!FW_STATE[@]}" | sort); do
         case "${FW_STATE[$board]}" in
-        nofeature)
-            echo "$board: no firmware feature for its MCU yet (not built)"
-            continue
-            ;;
+        nofeature) continue ;;
         failed)
             fail "hotpath: the firmware does not build for $board"
             continue

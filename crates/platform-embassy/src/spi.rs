@@ -8,13 +8,19 @@
 //! [`SpiBus::init_max_hz`] sets up a bus for a chip with a lower limit
 //! (the OSD's 10 MHz, from the board image): the fastest divider at or
 //! under it. A bus is set up once, for its devices together.
-
-use core::convert::Infallible;
+//!
+//! Every flag wait is bounded (`oxi_board::bringup::spin_until`, as in the
+//! H7 module): a flag that never comes (a stopped clock, a dead bus) ends
+//! the transfer in [`SpiTimeout`], which the sensor drivers report as a
+//! failed read, instead of stalling the loop interrupt that reads the IMU.
+//! A transaction stops at its first timed-out byte and still releases the
+//! chip select.
 
 use embassy_stm32::pac;
 use embassy_stm32::pac::spi::vals::{Br, Cpha, Cpol, Mstr};
+use oxi_board::bringup::spin_until;
 use oxi_board::image::{Bus, BusKind};
-use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
+use oxi_hal::spi::{Error, ErrorKind, ErrorType, Operation, SpiDevice};
 
 use crate::gpio::Pin;
 
@@ -22,6 +28,22 @@ use crate::gpio::Pin;
 const APB2_HZ: u32 = 84_000_000;
 /// SPI2/3's clock source (APB1).
 const APB1_HZ: u32 = 42_000_000;
+/// Polls of a flag before a byte counts as lost. One byte at the slowest
+/// divider (256) is 2048 APB cycles, at most 8192 CPU cycles on SPI2/3;
+/// one poll takes several CPU cycles (a peripheral read), so this is
+/// several byte times even at the slowest divider and well under a
+/// millisecond.
+const SPIN_LIMIT: u32 = 20_000;
+
+/// A flag of the bus never came within [`SPIN_LIMIT`] polls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SpiTimeout;
+
+impl Error for SpiTimeout {
+    fn kind(&self) -> ErrorKind {
+        ErrorKind::Other
+    }
+}
 
 /// Why a bus could not be set up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -101,17 +123,25 @@ impl SpiBus {
         Ok(Self { regs })
     }
 
-    fn transfer_byte(&self, b: u8) -> u8 {
-        while !self.regs.sr().read().txe() {}
+    fn transfer_byte(&self, b: u8) -> Result<u8, SpiTimeout> {
+        if !spin_until(SPIN_LIMIT, || self.regs.sr().read().txe()) {
+            return Err(SpiTimeout);
+        }
         self.regs.dr().write(|w| w.set_dr(u16::from(b)));
-        while !self.regs.sr().read().rxne() {}
+        if !spin_until(SPIN_LIMIT, || self.regs.sr().read().rxne()) {
+            return Err(SpiTimeout);
+        }
         #[allow(clippy::cast_possible_truncation, reason = "8-bit frames")]
         let v = self.regs.dr().read().dr() as u8;
-        v
+        Ok(v)
     }
 
-    fn wait_idle(&self) {
-        while self.regs.sr().read().bsy() {}
+    fn wait_idle(&self) -> Result<(), SpiTimeout> {
+        if spin_until(SPIN_LIMIT, || !self.regs.sr().read().bsy()) {
+            Ok(())
+        } else {
+            Err(SpiTimeout)
+        }
     }
 
     /// A device on this bus with chip select `cs` (GPIO, active low).
@@ -129,27 +159,26 @@ pub struct SpiDev {
 }
 
 impl ErrorType for SpiDev {
-    type Error = Infallible;
+    type Error = SpiTimeout;
 }
 
-impl SpiDevice for SpiDev {
-    fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), Infallible> {
-        self.cs.set(false);
+impl SpiDev {
+    fn run(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
         for op in ops {
             match op {
                 Operation::Write(w) => {
                     for &b in w.iter() {
-                        let _ = self.bus.transfer_byte(b);
+                        self.bus.transfer_byte(b)?;
                     }
                 }
                 Operation::Read(r) => {
                     for b in r.iter_mut() {
-                        *b = self.bus.transfer_byte(0);
+                        *b = self.bus.transfer_byte(0)?;
                     }
                 }
                 Operation::Transfer(r, w) => {
                     for i in 0..r.len().max(w.len()) {
-                        let v = self.bus.transfer_byte(w.get(i).copied().unwrap_or(0));
+                        let v = self.bus.transfer_byte(w.get(i).copied().unwrap_or(0))?;
                         if let Some(x) = r.get_mut(i) {
                             *x = v;
                         }
@@ -157,17 +186,24 @@ impl SpiDevice for SpiDev {
                 }
                 Operation::TransferInPlace(buf) => {
                     for b in buf.iter_mut() {
-                        *b = self.bus.transfer_byte(*b);
+                        *b = self.bus.transfer_byte(*b)?;
                     }
                 }
                 Operation::DelayNs(ns) => {
-                    self.bus.wait_idle();
+                    self.bus.wait_idle()?;
                     crate::delay_ns(*ns);
                 }
             }
         }
-        self.bus.wait_idle();
+        self.bus.wait_idle()
+    }
+}
+
+impl SpiDevice for SpiDev {
+    fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
+        self.cs.set(false);
+        let r = self.run(ops);
         self.cs.set(true);
-        Ok(())
+        r
     }
 }

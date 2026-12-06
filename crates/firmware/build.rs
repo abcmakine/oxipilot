@@ -227,6 +227,19 @@ fn main() {
             );
             i.stay_value
         });
+    // The chip's ROM loader (`[rom_loader] address`, ADR-0042): where
+    // `platform_embassy::dfu::check` jumps; `None` without the section.
+    let rom_loader = table.rom_loader.as_ref().map_or_else(
+        || "None".to_string(),
+        |r| format!("Some({:#010x})", r.address),
+    );
+    let _ = write!(
+        store,
+        "/// The chip's ROM loader in system memory (MCU table `[rom_loader]
+         /// address`); `None`: the table has none.
+         pub const ROM_LOADER: Option<u32> = {rom_loader};
+"
+    );
     fs::write(
         out.join("layout.rs"),
         format!(

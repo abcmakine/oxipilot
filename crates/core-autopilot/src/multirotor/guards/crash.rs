@@ -248,6 +248,22 @@ impl CrashGuards {
         }
     }
 
+    /// The step's clock was re-anchored to `t` (`clock.rs`): the times
+    /// after it are pulled back to it, so a guard's time runs from there
+    /// rather than waiting for the clock to catch up.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        match &mut self.phase {
+            Phase::OnGround { armed_at: s } | Phase::Flown { took_off_at: s } => *s = (*s).min(t),
+            Phase::Disarmed => {}
+        }
+        if let Runaway::Tripping { since, .. } = &mut self.runaway {
+            *since = (*since).min(t);
+        }
+        if let UpsideDown::Inverted { since } = &mut self.upside {
+            *since = (*since).min(t);
+        }
+    }
+
     /// Armed at `t`: every guard starts again.
     pub(crate) const fn arm(&mut self, t: Timestamp) {
         *self = Self::new();

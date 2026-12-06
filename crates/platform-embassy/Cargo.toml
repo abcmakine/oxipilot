@@ -31,5 +31,5 @@ oxi-board = { path = "../board", features = ["std"] }
 # The MCU family; exactly one, enabled by the firmware's mcu-* feature
 # (ADR-0033 Decision 1). The family's per-IP modules are chosen by
 # `#[path]` in lib.rs; the shared ones read `family.rs` (from build.rs).
-stm32f4 = []
+stm32f4 = ["oxi-board/bringup"]
 stm32h7 = ["oxi-board/bringup"]

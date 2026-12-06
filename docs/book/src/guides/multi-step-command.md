@@ -72,7 +72,8 @@ Rules the two calibrations follow, and a new command should too:
 5. The MAVLink mapping: `core_command` in `crates/firmware/src/commands.rs`
    (exact parameter values) and `MavlinkBridge::handle` in
    `sim/runner/src/mavlink_link.rs` ([Add a MAVLink message or command](add-mavlink.md)).
-6. Tests in `crates/core-autopilot/src/tests.rs`: it finishes with good
+6. Tests in the topic's `crates/core-autopilot/src/tests_<topic>.rs`
+   (the calibrations' in `tests_calibration.rs`): it finishes with good
    data, it refuses each precondition, every exit raises exactly one end
    event and leaves nothing changed, and arming in the middle ends it.
 7. The procedure for the user on the subsystem page

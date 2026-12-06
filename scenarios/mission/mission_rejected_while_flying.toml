@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# PX4: a mission is not replaced while it is being flown. The ground
+# station uploads a take-off to 6 m and a waypoint 15 m north, starts it,
+# and while the vehicle climbs in Mission uploads a single Land: the core
+# refuses it (MissionRejected, Busy) and keeps flying the first mission
+# out to its waypoint, in Mission, never landing.
+
+[scenario]
+name = "mission_rejected_while_flying"
+description = "An upload during a mission is refused; the mission in flight goes on to its waypoint"
+vehicle = "quad_x_2kg"
+duration_s = 30.0
+seed = 562
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 4.0
+kind = "mission"
+items = [
+  { item = "takeoff", alt_m = 6.0 },
+  { item = "waypoint", north_m = 15.0, east_m = 0.0, alt_m = 6.0, accept_radius_m = 1.5 },
+]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "mission_start"
+
+[[events]]
+t_s = 7.0
+kind = "mission"
+items = [{ item = "land" }]
+
+[[assert]]
+check = "events"
+event = "MissionAccepted"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "MissionRejected"
+min = 1
+max = 1
+from_s = 6.99
+to_s = 7.01
+
+[[assert]]
+check = "mode"
+equals = "Mission"
+from_s = 5.6
+to_s = 29.9
+
+# Both items of the first mission were flown: it reached the waypoint.
+[[assert]]
+check = "events"
+event = "MissionItemStarted"
+min = 2
+max = 2
+
+[[assert]]
+check = "max_home_dist_m"
+min = 13.5
+max = 17.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 7.0

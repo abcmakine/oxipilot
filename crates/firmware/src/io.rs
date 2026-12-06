@@ -4,6 +4,14 @@
 
 use super::*;
 
+/// The USB full-speed peripheral and its two data pins (MCU-fixed, PA12
+/// and PA11, not board-specific): what `io_main` builds the USB stack on.
+pub(crate) struct UsbPeri {
+    pub(crate) otg: embassy_stm32::Peri<'static, peripherals::USB_OTG_FS>,
+    pub(crate) dp: embassy_stm32::Peri<'static, peripherals::PA12>,
+    pub(crate) dm: embassy_stm32::Peri<'static, peripherals::PA11>,
+}
+
 /// The I/O executor's root: starts every I/O task the generated placement
 /// puts there (`io_spawns!`, in `tasks.toml` order), then runs its root
 /// (`io_root!`, MAVLink over USB). Only `Send` values cross into it
@@ -13,9 +21,7 @@ use super::*;
 /// the board image (ADR-0008).
 #[embassy_executor::task]
 pub(crate) async fn io_main(
-    usb_otg: embassy_stm32::Peri<'static, peripherals::USB_OTG_FS>,
-    dp: embassy_stm32::Peri<'static, peripherals::PA12>,
-    dm: embassy_stm32::Peri<'static, peripherals::PA11>,
+    usb: UsbPeri,
     ports: ports::Assignment,
     baro: Result<BaroStart, u8>,
     compass: Option<mag::MagSetup>,
@@ -39,7 +45,8 @@ pub(crate) async fn io_main(
     static CDC_STATE: StaticCell<State> = StaticCell::new();
     let mut usb_cfg = usb::Config::default();
     usb_cfg.vbus_detection = false;
-    let driver = usb::Driver::new_fs(usb_otg, Irqs, dp, dm, EP_OUT.init([0; 256]), usb_cfg);
+    let UsbPeri { otg, dp, dm } = usb;
+    let driver = usb::Driver::new_fs(otg, Irqs, dp, dm, EP_OUT.init([0; 256]), usb_cfg);
     let mut dev_cfg = embassy_usb::Config::new(0x1209, 0x0001);
     dev_cfg.manufacturer = Some("Oxipilot");
     dev_cfg.product = Some("Oxipilot FC");
