@@ -386,7 +386,7 @@ impl<const N: usize> FrameRing<N> {
 
 /// 16 KB: ~360 ms of log at ~44 KB/s, enough for a typical block erase.
 /// CPU-only (frames are copied in and out, never handed to a DMA) and
-/// all-zero at start: in the MCU table's `cpu_statics` region when it has
+/// all-zero at start: in the MCU table's spare CPU-only region when it has
 /// one (the F405's CCM RAM, DL401; `build.rs`), in `.bss` otherwise.
 // SAFETY: a `.bss`-kind section: the value is all zero (`new`), which the
 // start-up zeroes (`handover.rs`) or cortex-m-rt does (`.bss`).
@@ -1097,7 +1097,7 @@ impl<const N: usize> StreamRing<N> {
 }
 
 /// ~180 ms of a 1 kHz replay log (~44 KB/s), many seconds of normal mode.
-/// CPU-only and all-zero at start, as [`RING`]: in the `cpu_statics` region.
+/// CPU-only and all-zero at start, as [`RING`]: in the CPU-only region.
 // SAFETY: a `.bss`-kind section: the value is all zero (`new`), which the
 // start-up zeroes (`handover.rs`) or cortex-m-rt does (`.bss`).
 #[unsafe(link_section = ".bss.oxi_cpu.stream")]

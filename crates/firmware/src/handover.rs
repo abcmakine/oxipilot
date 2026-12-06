@@ -20,7 +20,7 @@
 //! table is the firmware's. After a plain reset all of this is a no-op.
 //!
 //! Last, it zeroes the CPU-only statics the link put outside `.bss` (the
-//! MCU table's `cpu_statics` region, `build.rs`), before any Rust code
+//! MCU table's CPU-only region, `build.rs`), before any Rust code
 //! runs: cortex-m-rt zeroes only `.bss`.
 
 core::arch::global_asm!(
@@ -56,7 +56,7 @@ core::arch::global_asm!(
     "str r0, [r2], #4",
     "subs r3, #1",
     "bne 1b",
-    // The CPU-only statics outside `.bss` (the MCU table's `cpu_statics`
+    // The CPU-only statics outside `.bss` (the MCU table's CPU-only
     // region, DL401: the F405's CCM RAM) to zero, as cortex-m-rt does
     // `.bss` right after this returns. Both bounds are word aligned
     // (build.rs); on a chip without such a region they are equal.
