@@ -83,7 +83,7 @@ all: `bash tools/ci/gates.sh <tier>`.
 
 | Question | File |
 |---|---|
-| Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..), 0047 (DM1..), 0048 (AO1..), 0056 (NV1..), 0057 (NP1..) |
+| Which work package is next | `docs/roadmap.md` for the phases; for the packages started since 2026-11-24 the staged plan inside their ADR: 0033 (BC7a..), 0041 (E1..E10, not the roadmap's Phase E), 0042 (OB1..), 0043 (PM1..), 0047 (DM1..), 0048 (AO1..), 0056 (NV1..), 0057 (NP1..), 0058 (RC1..) |
 | What was done and measured up to 2026-11-21 | `docs/work-packages.md` (frozen, DL293; search it; do not read it whole) |
 | What runs on which board, open bench checks | `docs/hardware-status.md`; `docs/bench/<board>.md` (ids `GP*`, `CO*`, `SW*`) |
 | What comes next, in phases and steps | `docs/roadmap.md` |

@@ -103,6 +103,10 @@ kind = "ram"
 origin = 0x20000000
 length = 0x20000
 dma = []
+# CPU-only (ADR-0058 RC1; out of DMA1/2's reach, zero wait, never cached:
+# ADR-0033 Decision 6). It is the [link] stack region, so the build places
+# no statics here: the CPU-only statics stay in AXI SRAM.
+offers = ["cpu_only"]
 verified = false
 
 [[memory]]
