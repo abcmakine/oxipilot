@@ -53,6 +53,8 @@ forced landing while the fence forces it). Any armed mode -> Disarmed.
 | Mission | position, a valid mission | Flies the uploaded items ([Missions](missions.md)) |
 | Return | position, home | Back to home, hover, land, disarm |
 | Land | attitude, vertical estimate | "Land here, now" (PX4 Land), see [below](#land) |
+| Hold | position, home | Loiters at the point where it was selected (PX4's AUTO_LOITER), or where a take-off or a `DO_REPOSITION` put it; see [Hold, Takeoff and "go here"](#hold-takeoff-and-go-here) |
+| Takeoff | position, home | Climbs in place to `TKO_ALT_MAX` above home, then Hold there (PX4's AUTO_TAKEOFF); see [below](#hold-takeoff-and-go-here) |
 | SafetyOverride | - | Level attitude and controlled descent when RC or attitude is lost (in Manual: when the gyro is lost); with a silent IMU a sink thrust without torque, see [IMU loss](#imu-loss) |
 
 The MAVLink `custom_mode` numbers are in the [MAVLink contract](../reference/mavlink.md).
@@ -60,9 +62,10 @@ They are `FlightMode::code` (`core-types`), written once; a mode request
 (`DO_SET_MODE` on the board and in SITL, an `RC_MODEn` position) is
 decoded by `FlightMode::from_set_mode` / `from_selected_code`, which
 accept only the modes `FlightMode::is_selectable` lists (Manual ..
-Land). A request that is not a number, negative, a fraction, 0 or 8 is
-refused: a malformed mode request never disarms and never asks for
-SafetyOverride.
+Land, Hold, Takeoff). A request that is not a number, negative, a
+fraction, 0 or 8 is refused: a malformed mode request never disarms and
+never asks for SafetyOverride. `RC_MODEn` may name 9 and 10 as any other
+mode.
 
 PositionHold, Return and Land are flown together in SITL by
 `scenarios/position/` (roadmap D5, D6): 3.4 m/s wind with 1 m/s gusts,
@@ -154,6 +157,43 @@ needs a distance sensor and is not taken. Measured in SITL
 (`rtl_command_climbs_returns_home_lands_and_disarms`): a Return from
 PX4's `RTL_RETURN_ALT` of 60 m descends in 44.9 s (67.9 s from the
 command, 30 m out); at one rate of 0.7 m/s the descent took 86 s.
+
+### Hold, Takeoff and "go here"
+
+ADR-0057 NP4, PX4's AUTO_LOITER, AUTO_TAKEOFF and its guided commands
+(`core-autopilot/src/guided.rs`, the navigator's `loiter.rs` and
+`reposition.rs`). Each needs what Return needs: the attitude, armed, a
+valid position and home (`refused: no position, height or heading`
+otherwise), and none is taken while the fence's action is in force.
+
+- **Hold** (mode 9) holds the point and height where it was selected;
+  a vehicle in motion brakes and comes back to it. The sticks do not
+  move it (PX4 leaves Hold for Position on a stick, `COM_RC_OVERRIDE`;
+  not yet here). On the ground it idles and disarms after
+  `DISARM_IDLE`.
+- **Takeoff** (mode 10) climbs where the vehicle stands to `TKO_ALT_MAX`
+  above home (PX4's `MIS_TAKEOFF_ALT`; under the fence ceiling; already
+  higher: its present height), then the mode becomes Hold at that
+  point. Taken on the ground or in the air; refused while a thrust hop
+  runs. `NAV_TAKEOFF` stays the AltHold take-off of
+  [below](#commanded-take-off).
+- **`DO_REPOSITION`** ("go here") flies to the point at the asked ground
+  speed (slower than 3 m/s only, today's position hold limit) and holds
+  it in Hold, the heading turned when one is given. A point or height
+  not given keeps Hold's (or, from another mode, where the vehicle is).
+  Refused on the ground (`on the ground: take off first`), below home,
+  and beyond the fence: outside its radius or above its ceiling, each
+  less its buffer (`compliance`).
+- **`DO_CHANGE_ALTITUDE`** is a reposition with only a height.
+
+Like Mission and Return, Hold and Takeoff go to the failsafe when the
+position is lost (the level descent), when the attitude is lost, and
+when the supervising link is lost (its hold, then Return). Flown in
+SITL by `scenarios/guided/`: Takeoff ends within 0.11 m of its 5 m and
+0.35 m from where it stood; a reposition 26.9 m out arrives and holds
+within 0.1 m; Hold selected at speed holds within 0.21 m with the stick
+still forward; and the faults (disarmed, on the ground, no position,
+beyond the fence, the position lost in Hold).
 
 ### Commanded take-off
 
@@ -309,9 +349,10 @@ path from the ground station is in
 | 8 | `MotorOutputs` (15) | a motor position of the frame has no output or two (`OUTn_FUNC`), an output beyond the board's, or no mixer for the frame | `motor outputs (OUTn_FUNC)` | `arming_is_refused_when_a_motor_position_has_no_output`, `a_vehicle_whose_motors_give_no_mixer_cannot_arm` |
 | 9 | `EstimatorNotReady` (0) | the attitude estimate is not good enough for control; a silent IMU is that too (no usable sample for 50 ms drops the flag, and it comes back on the filter's own check after the samples do, see [IMU loss](#imu-loss)) | `estimator not ready` | `arming_is_refused_before_the_estimate_is_ready` |
 | 10 | `NotLevel` (18) | tilted more than 30 degrees or upside down (`ARM_TILT_MAX_RAD`, fixed; not `STAB_TILT_MAX`, so a tuned-down stick tilt does not block arming on a slope); a wrong IMU rotation shows here first | `not level (or IMU rotation wrong)` | `arming_is_refused_upside_down_or_tilted_and_allowed_level`, `the_arming_tilt_limit_does_not_follow_the_stick_tilt_parameter` |
-| 10a | `OutsideFence` (29) | outside the geofence: beyond the radius or the ceiling, outside every inclusion zone of the fence plan or inside one of its exclusion zones ([Compliance](compliance.md#the-fence-plan-adr-0057-np6), ADR-0057 NP6) | `outside the fence` | `arming_inside_an_exclusion_zone_of_the_fence_plan_is_refused_with_its_reason`; scenario `fence/prearm_outside_refused.toml` |
+| 10a | `OutsideFence` (33) | outside the geofence: beyond the radius or the ceiling, outside every inclusion zone of the fence plan or inside one of its exclusion zones ([Compliance](compliance.md#the-fence-plan-adr-0057-np6), ADR-0057 NP6) | `outside the fence` | `arming_inside_an_exclusion_zone_of_the_fence_plan_is_refused_with_its_reason`; scenario `fence/prearm_outside_refused.toml` |
 | 11 | `ComplianceDenied` (3) | Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
 | 11a | `NoPosition` (28) | `ARM_POS_REQ` 0 and no horizontal position (no GNSS fix yet); with 1 (default) the arm is accepted and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`, ADR-0035 amendment) | `no position (ARM_POS_REQ 0)` | `the_strict_parameter_refuses_to_arm_without_a_position`; scenario `strict_arm_needs_position.toml` |
+| 11b | `NnModelMismatch` (29), `NnBudget` (30), `NnNoSource` (31) | only in an NN-capable image with `NN_ENABLE` 1 and `NN_STRICT` 1, for the first port in active mode (`NN_<PORT>_MODE` 2) that fails its boot check (`NN off: ...`), whose last refused result was another model's, or that has no fresh valid result (the monitor: nothing watches); ports off or in shadow and `NN_STRICT` 0 never refuse ([Neural networks](../guides/add-neural-network.md#the-boot-check-and-nn_strict), ADR-0054 section 19) | `NN model mismatch (NN_STRICT 1)`, `NN over budget or late (NN_STRICT 1)`, `NN port has no result (NN_STRICT 1)` | `nn_strict_0_never_refuses`, `an_active_port_without_a_result_refuses_arming`, `another_models_result_refuses_arming`, `a_runner_of_another_model_refuses_arming`, `a_runner_over_the_budget_or_too_slow_refuses_arming`, `a_port_its_source_does_not_feed_refuses_arming`, `an_active_monitor_that_watches_nothing_refuses_arming`, `a_shadow_port_never_refuses` |
 | 12 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell; never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
 | 13 | `RcMissing` (11) | `RC_NEED` 1 (default) and no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
 | 14 | `NoGroundStation` (27) | `RC_NEED` 0 and no ground-station HEARTBEAT within 3 s (`Inputs::gcs_heartbeat`): nothing would notice the supervising link go silent | `no ground station heartbeat` | `rc_need_0_arms_without_any_rc_and_needs_the_ground_station_instead` |

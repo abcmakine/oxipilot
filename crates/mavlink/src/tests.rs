@@ -94,6 +94,22 @@ fn crc_extra_constants_are_computed_from_the_definitions() {
         ("uint8_t", "confirmation", 0),
     ];
     assert_eq!(crc_extra("COMMAND_LONG", &cl), CommandLong::CRC_EXTRA);
+    let ci = [
+        ("float", "param1", 0),
+        ("float", "param2", 0),
+        ("float", "param3", 0),
+        ("float", "param4", 0),
+        ("int32_t", "x", 0),
+        ("int32_t", "y", 0),
+        ("float", "z", 0),
+        ("uint16_t", "command", 0),
+        ("uint8_t", "target_system", 0),
+        ("uint8_t", "target_component", 0),
+        ("uint8_t", "frame", 0),
+        ("uint8_t", "current", 0),
+        ("uint8_t", "autocontinue", 0),
+    ];
+    assert_eq!(crc_extra("COMMAND_INT", &ci), CommandInt::CRC_EXTRA);
     let ca = [("uint16_t", "command", 0), ("uint8_t", "result", 0)];
     assert_eq!(crc_extra("COMMAND_ACK", &ca), CommandAck::CRC_EXTRA);
     let prr = [

@@ -9,6 +9,7 @@ pub mod observation;
 pub mod params;
 pub mod signals;
 
+pub use crate::multirotor::nn::boot::{self, NnOff, NnPlatform, NnRunner, port_mode, port_name};
 pub use crate::multirotor::nn::{Tally, port_len};
 
 use core_types::nn::{NnSnapshot, snapshot_flags as f};

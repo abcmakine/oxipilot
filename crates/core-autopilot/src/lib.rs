@@ -87,6 +87,7 @@ mod commands;
 mod control;
 mod failsafe;
 mod fence;
+mod guided;
 mod mag_cal;
 mod mission;
 mod multirotor;
@@ -1381,5 +1382,7 @@ mod tests_hop;
 mod tests_liftoff;
 #[cfg(all(test, feature = "nn"))]
 mod tests_nn;
+#[cfg(all(test, feature = "nn"))]
+mod tests_nn_strict;
 #[cfg(test)]
 mod tests_touchdown;

@@ -54,7 +54,7 @@ use core_autopilot::params::Params;
 use core_math::QuatExt;
 use core_types::{Command, Event, FlightMode, Outputs, ParamId, ParamValue as Value, Timestamp};
 use oxi_mavlink::{
-    Attitude, CommandAck, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
+    Attitude, CommandAck, CommandInt, CommandLong, Endpoint, Frame, GlobalPositionInt, Heartbeat,
     MAX_FRAME_LEN, ManualControl, Message, MissionCurrent, Name16, OxiNnResult, OxiNnSnapshot,
     ParamRequestList, ParamRequestRead, ParamSet, ParamValue, Parser, SetMode, StatusText, Text50,
     cmd, encode, mode_flag, param_type, result, severity, state,
@@ -86,6 +86,31 @@ const fn takeoff(c: &CommandLong) -> Option<Command> {
 
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 value that forces a disarm.
 const FORCE_DISARM: f32 = 21196.0;
+
+/// `DO_REPOSITION` and `DO_CHANGE_ALTITUDE` (ADR-0057 NP4) with the
+/// board's decoder (`oxi_mavlink::guided`): the integer point of a
+/// `COMMAND_INT` when the command came as one. `None`: another command;
+/// `Err`: the `MAV_RESULT` of values not taken.
+pub fn guided_command(c: &CommandLong, int: Option<&CommandInt>) -> Option<Result<Command, u8>> {
+    use oxi_mavlink::guided;
+    let reposition = |r: guided::Reposition| Command::Reposition {
+        lat_1e7: r.lat_1e7,
+        lon_1e7: r.lon_1e7,
+        alt_m: r.alt_m,
+        amsl: r.amsl,
+        speed_mps: r.speed_mps,
+        yaw_rad: r.yaw_rad,
+    };
+    let change = |a: guided::ChangeAltitude| Command::ChangeAltitude {
+        alt_m: a.alt_m,
+        amsl: a.amsl,
+    };
+    match int {
+        Some(i) => guided::reposition_int(i).map(|r| r.map(reposition)),
+        None => guided::reposition_long(c).map(|r| r.map(reposition)),
+    }
+    .or_else(|| guided::change_altitude(c).map(|r| r.map(change)))
+}
 
 /// SITL ↔ ground station bridge.
 pub struct MavlinkBridge {
@@ -209,11 +234,28 @@ impl MavlinkBridge {
         }
         let t_us = sim.step_index_us();
         // SET_MODE is the DO_SET_MODE it means: one handler, one ACK.
+        // COMMAND_INT is its COMMAND_LONG, the integer point kept for
+        // the guided commands.
+        let int = f.parse::<CommandInt>();
         let command = f
             .parse::<CommandLong>()
-            .or_else(|| f.parse::<SetMode>().map(|m| CommandLong::from_set_mode(&m)));
+            .or_else(|| f.parse::<SetMode>().map(|m| CommandLong::from_set_mode(&m)))
+            .or_else(|| int.map(|i| i.to_long()));
         if let Some(c) = command {
             let command = match c.command {
+                cmd::DO_REPOSITION | cmd::DO_CHANGE_ALTITUDE => {
+                    match guided_command(&c, int.as_ref()) {
+                        Some(Ok(k)) => Some(k),
+                        Some(Err(r)) => {
+                            self.push(&CommandAck {
+                                command: c.command,
+                                result: r,
+                            });
+                            return;
+                        }
+                        None => None,
+                    }
+                }
                 cmd::COMPONENT_ARM_DISARM if c.param1 >= 0.5 => Some(Command::Arm),
                 // param2 21196 forces the disarm (PX4, ArduPilot): a
                 // confirmed emergency stop the core honours in the air;

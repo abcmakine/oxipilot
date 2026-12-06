@@ -77,7 +77,11 @@ impl Autopilot {
             && (is_operator_mode(self.mode)
                 || matches!(
                     self.mode,
-                    FlightMode::ReturnToLaunch | FlightMode::Mission | FlightMode::Land
+                    FlightMode::ReturnToLaunch
+                        | FlightMode::Mission
+                        | FlightMode::Land
+                        | FlightMode::Hold
+                        | FlightMode::Takeoff
                 ))
         {
             // Attitude lost: descend without waiting.
@@ -101,10 +105,17 @@ impl Autopilot {
                 events.push(t, Event::HomeSetInAir);
             }
         }
-        if matches!(self.mode, FlightMode::ReturnToLaunch | FlightMode::Mission)
-            && !flags.supports_position_control()
+        if matches!(
+            self.mode,
+            FlightMode::ReturnToLaunch
+                | FlightMode::Mission
+                | FlightMode::Hold
+                | FlightMode::Takeoff
+        ) && !flags.supports_position_control()
         {
-            // Position lost during Return: descend in place (without waiting).
+            // Position lost during Return, a mission, Hold or Takeoff
+            // (PX4: they need a position): descend in place (without
+            // waiting).
             self.enter_failsafe(t, false, events);
         }
         if self.mode == FlightMode::PositionHold
@@ -148,14 +159,19 @@ impl Autopilot {
     }
 
     /// A supervising link (RC, or the ground station with `RC_NEED` 0) was
-    /// lost: from a mode the operator flies, or Mission, the failsafe's
+    /// lost: from a mode the operator flies, Mission, Hold or Takeoff, the failsafe's
     /// Hold first (PX4: wait for the link to return), then the action.
     /// Land, Return and the failsafe itself carry on.
     pub(crate) fn link_lost(&mut self, t: Timestamp, events: &mut EventQueue) {
         if self.hop.is_some() {
             // A hop ramps down by itself: nothing to wait for.
             self.end_hop(t, HopEnd::LinkLost, events);
-        } else if is_operator_mode(self.mode) || self.mode == FlightMode::Mission {
+        } else if is_operator_mode(self.mode)
+            || matches!(
+                self.mode,
+                FlightMode::Mission | FlightMode::Hold | FlightMode::Takeoff
+            )
+        {
             self.enter_failsafe(t, true, events);
         }
     }

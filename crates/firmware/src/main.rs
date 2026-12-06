@@ -88,8 +88,8 @@ use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
-    Attitude, CommandAck, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry,
-    LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
+    Attitude, CommandAck, CommandInt, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData,
+    LogEntry, LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
     ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
     cmd, encode, mode_flag, result, severity, state,
 };

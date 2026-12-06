@@ -55,8 +55,11 @@
 //! t_s = 6.0
 //! kind = "command"              # a ground-station command to the core
 //! command = "takeoff"           # arm | disarm | takeoff | land | return
-//!                               # | set_mode | thrust_hop
-//! alt_m = 0.3                   # takeoff only
+//!                               # | set_mode | thrust_hop | mission_start
+//!                               # | reposition | change_altitude
+//! alt_m = 0.3                   # takeoff, change_altitude; reposition
+//!                               # optional (above home)
+//! # reposition: north_m, east_m (of the origin), ground_speed_mps optional
 //! # thrust_hop: ceiling = 0.74 (level motor command), ramp_s, hold_s
 //!
 //! [[events]]
@@ -447,9 +450,20 @@ pub struct FaultEvent {
     /// The command (`command` only).
     #[serde(default)]
     pub command: Option<CommandName>,
-    /// Take-off height, m (`command = "takeoff"` only).
+    /// Height, m: the take-off's (`command = "takeoff"`), a change of
+    /// altitude's (`change_altitude`), a reposition's (optional), above
+    /// home.
     #[serde(default)]
     pub alt_m: Option<f32>,
+    /// A reposition's point north of the simulation origin, m.
+    #[serde(default)]
+    pub north_m: Option<f32>,
+    /// A reposition's point east of the simulation origin, m.
+    #[serde(default)]
+    pub east_m: Option<f32>,
+    /// A reposition's ground speed, m/s (optional).
+    #[serde(default)]
+    pub ground_speed_mps: Option<f32>,
     /// Thrust hop ceiling, level motor command (`command = "thrust_hop"`).
     #[serde(default)]
     pub ceiling: Option<f32>,
@@ -517,14 +531,27 @@ pub enum MissionEntry {
 /// Earth radius of the simulated GNSS receiver, m (`sim_sensors`).
 const EARTH_RADIUS_M: f32 = 6_378_137.0;
 
+/// The global point `north_m`, `east_m` of the simulation origin, as the
+/// simulated receiver would report it (the same spherical conversion).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "offsets within 10 km, as the simulated receiver"
+)]
+pub(crate) fn ne_to_global(origin: &GeoOrigin, north_m: f32, east_m: f32) -> (i32, i32) {
+    let rad_to_1e7deg = 180.0 / core::f32::consts::PI * 1e7;
+    let lat0_rad = origin.lat_1e7 as f32 * 1e-7 * core::f32::consts::PI / 180.0;
+    let dlat = north_m / EARTH_RADIUS_M * rad_to_1e7deg;
+    let dlon = east_m / (EARTH_RADIUS_M * lat0_rad.cos()) * rad_to_1e7deg;
+    (
+        origin.lat_1e7.saturating_add(dlat.round() as i32),
+        origin.lon_1e7.saturating_add(dlon.round() as i32),
+    )
+}
+
 impl MissionEntry {
     /// The core's item; a waypoint's position as the simulated receiver
-    /// would report that point (the same spherical conversion).
-    #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        reason = "offsets within 10 km, as the simulated receiver"
-    )]
+    /// would report that point ([`ne_to_global`]).
     fn item(self, origin: &GeoOrigin) -> MissionItem {
         match self {
             Self::Takeoff { alt_m } => MissionItem::Takeoff { alt_m },
@@ -535,13 +562,10 @@ impl MissionEntry {
                 hold_s,
                 accept_radius_m,
             } => {
-                let rad_to_1e7deg = 180.0 / core::f32::consts::PI * 1e7;
-                let lat0_rad = origin.lat_1e7 as f32 * 1e-7 * core::f32::consts::PI / 180.0;
-                let dlat = north_m / EARTH_RADIUS_M * rad_to_1e7deg;
-                let dlon = east_m / (EARTH_RADIUS_M * lat0_rad.cos()) * rad_to_1e7deg;
+                let (lat_1e7, lon_1e7) = ne_to_global(origin, north_m, east_m);
                 MissionItem::Waypoint {
-                    lat_1e7: origin.lat_1e7.saturating_add(dlat.round() as i32),
-                    lon_1e7: origin.lon_1e7.saturating_add(dlon.round() as i32),
+                    lat_1e7,
+                    lon_1e7,
                     alt_m,
                     hold_s,
                     accept_radius_m,
@@ -595,6 +619,12 @@ pub enum CommandName {
     Return,
     /// `Command::MissionStart` from the first item.
     MissionStart,
+    /// `Command::Reposition` ("go here", ADR-0057 NP4): needs `north_m`
+    /// and `east_m` (of the simulation origin); `alt_m` (above home) and
+    /// `ground_speed_mps` optional.
+    Reposition,
+    /// `Command::ChangeAltitude` (needs `alt_m`, above home).
+    ChangeAltitude,
 }
 
 /// Event kind.
@@ -849,6 +879,8 @@ pub enum ModeName {
     ReturnToLaunch,
     Land,
     SafetyOverride,
+    Hold,
+    Takeoff,
 }
 
 impl ModeName {
@@ -865,6 +897,8 @@ impl ModeName {
             FlightMode::ReturnToLaunch => Self::ReturnToLaunch,
             FlightMode::Land => Self::Land,
             FlightMode::SafetyOverride => Self::SafetyOverride,
+            FlightMode::Hold => Self::Hold,
+            FlightMode::Takeoff => Self::Takeoff,
         }
     }
 
@@ -879,6 +913,8 @@ impl ModeName {
             Self::ReturnToLaunch => FlightMode::ReturnToLaunch,
             Self::Land => FlightMode::Land,
             Self::SafetyOverride => FlightMode::SafetyOverride,
+            Self::Hold => FlightMode::Hold,
+            Self::Takeoff => FlightMode::Takeoff,
         }
     }
 }
@@ -1150,8 +1186,35 @@ impl FaultEvent {
         if (self.kind == EventKind::Command) != self.command.is_some() {
             return Err("command goes with kind = \"command\" (and it requires one)".into());
         }
-        if self.alt_m.is_some() != (self.command == Some(CommandName::Takeoff)) {
-            return Err("alt_m goes with command = \"takeoff\" (and it requires one)".into());
+        let height_needed = matches!(
+            self.command,
+            Some(CommandName::Takeoff | CommandName::ChangeAltitude)
+        );
+        let reposition = self.command == Some(CommandName::Reposition);
+        if (self.alt_m.is_some() && !(height_needed || reposition))
+            || (height_needed && self.alt_m.is_none())
+        {
+            return Err(
+                "alt_m goes with command = \"takeoff\" or \"change_altitude\" (which \
+                 require one) or \"reposition\""
+                    .into(),
+            );
+        }
+        if self.north_m.is_some() != reposition || self.east_m.is_some() != reposition {
+            return Err(
+                "north_m and east_m go with command = \"reposition\" (and it requires both)".into(),
+            );
+        }
+        if self.ground_speed_mps.is_some() && !reposition {
+            return Err("ground_speed_mps goes with command = \"reposition\"".into());
+        }
+        if reposition
+            && ![self.north_m, self.east_m, self.alt_m, self.ground_speed_mps]
+                .into_iter()
+                .flatten()
+                .all(|v| finite_in(v, -10_000.0, 10_000.0))
+        {
+            return Err("reposition: north_m, east_m, alt_m, ground_speed_mps finite".into());
         }
         let hop = self.command == Some(CommandName::ThrustHop);
         for (name, v) in [
@@ -1311,6 +1374,25 @@ impl FaultEvent {
                     },
                     Some(CommandName::Return) => Command::ReturnToLaunch,
                     Some(CommandName::MissionStart) => Command::MissionStart { from_item: 0 },
+                    Some(CommandName::Reposition) => {
+                        let (lat_1e7, lon_1e7) = ne_to_global(
+                            origin,
+                            self.north_m.unwrap_or(0.0),
+                            self.east_m.unwrap_or(0.0),
+                        );
+                        Command::Reposition {
+                            lat_1e7,
+                            lon_1e7,
+                            alt_m: self.alt_m.unwrap_or(f32::NAN),
+                            amsl: false,
+                            speed_mps: self.ground_speed_mps.unwrap_or(f32::NAN),
+                            yaw_rad: f32::NAN,
+                        }
+                    }
+                    Some(CommandName::ChangeAltitude) => Command::ChangeAltitude {
+                        alt_m: self.alt_m.unwrap_or(f32::NAN),
+                        amsl: false,
+                    },
                     // Validation rejects this.
                     None => return,
                 };

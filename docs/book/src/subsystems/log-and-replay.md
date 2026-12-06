@@ -77,7 +77,11 @@ frame did. Readers take the frames through `oxi_log::HeaderReader` (or
 the `HEADER` frame where the count stands now (a real schema-31 log,
 `crates/log/tests/data/schema31.oxl`, is decoded by a test). The other
 records are unchanged. With the door the version is 34 (33 with the
-tail), and such a build reads 34, 33, 32 and 31.
+tail), and such a build reads 34, 33, 32 and 31. The arm refusals of
+`NN_STRICT` 1, `NnModelMismatch` 29, `NnBudget` 30 and `NnNoSource` 31
+(ADR-0054 section 19), came without a new schema: only an image with the
+door writes them, and a reader that does not know them refuses only a
+record that carries one.
 
 **Schema 32, the neural-network door** (ADR-0054 NNa), only in a build
 with `oxi-log`'s `nn` feature (the host tools; no board image yet): a

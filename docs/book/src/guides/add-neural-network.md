@@ -194,8 +194,9 @@ whose results the port takes: the **low 24 bits** of its hash, 0 to
 2^24, so a full 32-bit hash set from a ground station would never
 match), `NN_<PORT>_SRC` (the result instance it takes, 0 or 1),
 `NN_RAMP_S`, `NN_STRICT` (0: problems drop the port and say why; 1: they
-refuse arming, *planned*). `<PORT>` is `MON`, `RATE_FF`, `RATE_SP`,
-`ACC`, `HOVER`. The platform's side: `NN_RUN_HZ`, `NN_RUN_PORT`,
+also refuse arming, see
+[the boot check](#the-boot-check-and-nn_strict)). `<PORT>` is `MON`,
+`RATE_FF`, `RATE_SP`, `ACC`, `HOVER`. The platform's side: `NN_RUN_HZ`, `NN_RUN_PORT`,
 `NN_RUN_IN0`..`NN_RUN_IN5`, `NN_DUTY_MAX` (the on-board runner, below)
 and `NN_TX_HZ` (the companion link).
 
@@ -215,7 +216,48 @@ nn run 9us 0.05% n 1234 tx 0 rx 0            the runner: state, last inference, 
 
 The runner's state is `idle` (`NN_ENABLE` 0 or `NN_RUN_HZ` 0), `run`,
 `overload` (paused), `duty` (over `NN_DUTY_MAX`) or `fail`; ` sk N`
-follows when turns were skipped or results dropped for their source.
+follows when turns were skipped or results dropped for their source
+(or for a port that fails its boot check).
+
+### The boot check and `NN_STRICT`
+
+Before a port is handed a result, the board checks that its source can
+feed it (`boot::check` in `core-autopilot/src/multirotor/nn/boot.rs`, a
+pure function of the port, the parameters, the loop rate and what the
+image carries: the on-board runner's model and the board's `[nn]`
+budget). The verdicts, in this order:
+
+| Text | When |
+|---|---|
+| `NN off: <port> no source` | `NN_<PORT>_SRC` 0 and the image has no runner, `NN_RUN_HZ` is 0, or `NN_RUN_PORT` is another port |
+| `NN off: <port> input <n> index <i>` | an `NN_RUN_INn` is not an index of the observation vector |
+| `NN off: <port> model <got> != <want>` | the runner's model hash is not `NN_<PORT>_HASH` (low 24 bits, hex) |
+| `NN off: <port> latency` | a companion (`_SRC` 1) for the rate feedforward or the rate set-point residual (a maximum age under 20 steps at 1 kHz), or a runner whose period is longer than the port's maximum age (50 Hz is 20 steps; the rate feedforward takes 2) |
+| `NN off: <port> budget` | the runner's MACs times `NN_RUN_HZ` above `NN_DUTY_MAX` of the board's MACs per ms (`[nn] step_macs_per_ms`) |
+
+A port that fails is handed no result, so it stays in standby and adds
+nothing; the vehicle flies classically. The board says the line once (a
+WARNING `STATUSTEXT`) for each port whose mode is not 0, again when the
+reason changes and after `NN_ENABLE` went to 0 and back; it checks once
+a second against the parameters as they are, so fixing a binding
+parameter clears it without a reboot. A companion's model is known only
+from its results, which the port refuses by hash.
+
+With `NN_STRICT` 1 (and `NN_ENABLE` 1) an arm is also refused for the
+first port in **active** mode (2) that
+
+- fails its boot check: `NnBudget` (latency or budget) or
+  `NnModelMismatch` (model or input);
+- last refused a result of another model: `NnModelMismatch`;
+- has no fresh valid result (its source is silent, or every result is
+  refused): `NnNoSource`. For the monitor this means nothing watches.
+
+The texts are `arm refused: NN model mismatch (NN_STRICT 1)`,
+`NN over budget or late (NN_STRICT 1)` and
+`NN port has no result (NN_STRICT 1)` (row 11b of the
+[arming table](../subsystems/modes-and-failsafe.md#arming)). A port off
+or in shadow never refuses; nor does `NN_STRICT` 0, the default. The
+monitor has no score threshold yet: it refuses only when it is not fed.
 
 **Status.** `Outputs::nn` holds each port's state (off, shadow,
 standby, engaged, latched), its events of the step (engaged, latched,
@@ -396,7 +438,7 @@ If the cable is pulled, the network's term fades out within 0.1 s and
 the vehicle flies on the classical controller. When the cable comes
 back, `NN_STRICT` decides what happens:
 
-- strict: the port stays off until disarm;
+- strict: the port stays off until disarm *(planned)*;
 - hobby: the port ramps back in.
 
 ## Path 2: in the firmware with the reference runner
@@ -520,7 +562,8 @@ NN-capable:
   is NN-capable when the budget left is above zero: `tools/fw-build.sh`
   then builds with the firmware's feature `nn`, and its `build.rs`
   refuses a build where the feature and the files disagree. The
-  per-port budget check at boot (`NN off: budget`) is *planned, NNe*.
+  per-port budget check (`NN off: budget`) is in
+  [the boot check](#the-boot-check-and-nn_strict).
 - **The task.** `crates/firmware/tasks.toml` lists the NN task (`nn`:
   reads `nn_snapshot`, publishes `nn_result`, `executor = "nn"`) and the
   three NN topics with `when = "nn"`: an entry whose capability the image

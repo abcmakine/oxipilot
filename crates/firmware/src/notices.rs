@@ -412,7 +412,7 @@ pub(crate) fn reason(code: u32) -> &'static str {
 }
 
 fn mode(code: u32) -> &'static str {
-    const ALL: [FlightMode; 9] = [
+    const ALL: [FlightMode; 11] = [
         FlightMode::Disarmed,
         FlightMode::Manual,
         FlightMode::Stabilize,
@@ -422,6 +422,8 @@ fn mode(code: u32) -> &'static str {
         FlightMode::ReturnToLaunch,
         FlightMode::Land,
         FlightMode::SafetyOverride,
+        FlightMode::Hold,
+        FlightMode::Takeoff,
     ];
     match ALL.into_iter().find(|m| *m as u32 == code) {
         Some(FlightMode::Disarmed) => "Disarmed",
@@ -433,6 +435,8 @@ fn mode(code: u32) -> &'static str {
         Some(FlightMode::ReturnToLaunch) => "Return",
         Some(FlightMode::Land) => "Land",
         Some(FlightMode::SafetyOverride) => "Failsafe",
+        Some(FlightMode::Hold) => "Hold",
+        Some(FlightMode::Takeoff) => "Takeoff",
         None => "?",
     }
 }

@@ -315,12 +315,34 @@ the class's name.
 | `FW_FS_LOIT_T` | float | 120 | 0 .. 3600 | s | no | plane | Failsafe: time the circle is flown at FW_THR_TRIM before the motor stops and it glides down circling |
 | `FW_FS_PITCH` | float | -4 | -20 .. 10 | deg | no | plane | Failsafe: pitch held in the gliding circle, motor off, negative nose down |
 
+## Plane altitude hold
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `FW_T_ALT_TC` | float | 3 | 1 .. 10 | s | no | plane | AltHold: height error over it is the climb rate asked for (PX4 FW_T_ALT_TC) |
+| `FW_T_CLMB_MAX` | float | 2 | 0.5 .. 15 | m/s | no | plane | AltHold: largest climb rate asked for, also the rate at full back pitch stick (PX4 FW_T_CLMB_MAX) |
+| `FW_T_SINK_MAX` | float | 2 | 0.5 .. 15 | m/s | no | plane | AltHold: largest sink rate asked for, also the rate at full forward pitch stick (PX4 FW_T_SINK_MAX) |
+| `FW_T_I_GAIN_PIT` | float | 0.4 | 0 .. 2 | - | no | plane | AltHold: pitch integrator gain on the climb-rate error, rad per m/s of error and second over FW_AIRSPD_TRIM; it finds the pitch of level flight (PX4 FW_T_I_GAIN_PIT) |
+| `FW_T_PTCH_DAMP` | float | 0.5 | 0 .. 2 | - | no | plane | AltHold: pitch from the climb-rate error, rad per rad of flight-path error (PX4 FW_T_PTCH_DAMP) |
+| `FW_T_THR_CLMB` | float | 0.1 | 0 .. 0.5 | s/m | no | plane | AltHold: throttle added per m/s of climb asked for, negative in a descent: the energy a climb costs without an airspeed sensor |
+| `FW_THR_MIN` | float | 0.2 | 0 .. 1 | - | no | plane | AltHold: lowest throttle; at it the pitch is capped at FW_FS_PITCH, at FW_THR_TRIM and above at FW_P_LIM_MAX (PX4 FW_THR_MIN) |
+| `FW_THR_MAX` | float | 1 | 0 .. 1 | - | no | plane | AltHold: highest throttle (PX4 FW_THR_MAX) |
+
+## Plane launch detection
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `FW_LAUN_DETCN_ON` | int32 | 0 | 0 .. 1 | - | no | plane | Launch detection: 1 the motor stays stopped after arming until a throw is detected, 0 off (PX4 FW_LAUN_DETCN_ON) |
+| `FW_LAUN_AC_THLD` | float | 30 | 5 .. 100 | m/s^2 | no | plane | Launch detection: forward acceleration of a throw (PX4 FW_LAUN_AC_THLD) |
+| `FW_LAUN_AC_T` | float | 0.05 | 0 .. 1 | s | no | plane | Launch detection: time the acceleration stays above the threshold (PX4 FW_LAUN_AC_T) |
+| `FW_LAUN_MOT_DEL` | float | 0 | 0 .. 10 | s | no | plane | Launch detection: delay from the detection to the motor (PX4 FW_LAUN_MOT_DEL) |
+
 ## Neural network
 
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
 |---|---|---|---|---|---|---|---|
 | `NN_ENABLE` | int32 | 0 | 0 .. 1 | - | yes | multirotor | The neural-network door: 0 (default) off, the step does nothing for it beyond one branch and every port reports off; 1 the ports follow their own NN_*_MODE |
-| `NN_STRICT` | int32 | 0 | 0 .. 1 | - | no | multirotor | What a network problem (a model mismatch) does: 0 (default) drops the port and says why; 1 also refuses arming (the refusal is stage NNb; today 1 acts as 0) |
+| `NN_STRICT` | int32 | 0 | 0 .. 1 | - | no | multirotor | What a network problem does: 0 (default) drops the port and says why (NN off: ...); 1 also refuses arming while a port in active mode is not fed, is fed by another model or over its budget |
 | `NN_RAMP_S` | float | 1 | 0.1 .. 10 | s | no | multirotor | Time an engaged port's blend takes from 0 to 1 after its first valid result in flight |
 | `NN_MON_MODE` | int32 | 0 | 0 .. 2 | - | no | multirotor | Monitor port: 0 (default) off, 1 shadow, 2 active (a score for the log and the ground station; it never actuates) |
 | `NN_MON_HASH` | int32 | 0 | 0 .. 16777215 | - | yes | multirotor | Monitor port: the model whose results it takes, as the low 24 bits of the network's hash (a MAVLink parameter is a float, exact to 2^24); any other is refused |

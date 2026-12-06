@@ -3328,7 +3328,8 @@ fn a_nonsense_stored_hover_thrust_falls_back_to_the_default() {
     // autopilot starts from the default.
     for bad in [f32::NAN, 0.95, -1.0, f32::INFINITY] {
         let p = Params::DEFAULT;
-        let mut img = [0u8; 4096];
+        // Room for any build's table (the store's limit is the firmware's).
+        let mut img = [0u8; 8192];
         let n = p.encode(&mut img);
         let at = oxi_params::STORAGE_OVERHEAD - 4
             + Params::DEFAULT

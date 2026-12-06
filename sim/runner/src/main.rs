@@ -255,6 +255,17 @@ fn run_external_plane(
     println!("level after it     : roll {}", span(s.relevel_roll));
     println!("pitch step         : {}", span(s.pitch_up));
     println!(
+        "launch detection   : motor {:.2} in the hand, {:.2} after the throw",
+        s.motor_held, s.motor_thrown
+    );
+    let m = |s: external_plane::Span| format!("{:.1} .. {:.1} m", s.0, s.1);
+    println!(
+        "AltHold            : entered at {:?} m, hold {}, climb {}",
+        s.althold_alt_m.map(|h| (h * 10.0).round() / 10.0),
+        m(s.hold_dev),
+        m(s.climb_dev)
+    );
+    println!(
         "RC-loss circle     : roll {} in {:?}",
         span(s.circle_roll),
         s.circle_mode

@@ -732,6 +732,8 @@ wire_enum!(FlightMode {
     ReturnToLaunch = 6,
     Land = 7,
     SafetyOverride = 8,
+    Hold = 9,
+    Takeoff = 10,
 });
 wire_enum!(SensorKind {
     Imu = 0,
@@ -772,7 +774,11 @@ wire_enum!(RejectReason {
     NoEscRpm = 26,
     NoGroundStation = 27,
     NoPosition = 28,
-    OutsideFence = 29,
+    NnModelMismatch = 29,
+    NnBudget = 30,
+    NnNoSource = 31,
+    OnGround = 32,
+    OutsideFence = 33,
 });
 wire_enum!(Frame {
     QuadX = 0,
@@ -873,6 +879,27 @@ impl Wire for Command {
                 ramp_s.put(w);
                 hold_s.put(w);
             }
+            Self::Reposition {
+                lat_1e7,
+                lon_1e7,
+                alt_m,
+                amsl,
+                speed_mps,
+                yaw_rad,
+            } => {
+                13u8.put(w);
+                lat_1e7.put(w);
+                lon_1e7.put(w);
+                alt_m.put(w);
+                amsl.put(w);
+                speed_mps.put(w);
+                yaw_rad.put(w);
+            }
+            Self::ChangeAltitude { alt_m, amsl } => {
+                14u8.put(w);
+                alt_m.put(w);
+                amsl.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -899,6 +926,18 @@ impl Wire for Command {
                 ceiling: Wire::get(r)?,
                 ramp_s: Wire::get(r)?,
                 hold_s: Wire::get(r)?,
+            },
+            13 => Self::Reposition {
+                lat_1e7: Wire::get(r)?,
+                lon_1e7: Wire::get(r)?,
+                alt_m: Wire::get(r)?,
+                amsl: Wire::get(r)?,
+                speed_mps: Wire::get(r)?,
+                yaw_rad: Wire::get(r)?,
+            },
+            14 => Self::ChangeAltitude {
+                alt_m: Wire::get(r)?,
+                amsl: Wire::get(r)?,
             },
             t => return Err(DecodeError::BadTag(t)),
         })

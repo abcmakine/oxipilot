@@ -81,6 +81,34 @@ pub enum Command {
     },
     /// Pause the mission, hold the current position.
     MissionPause,
+    /// "Go here" (MAVLink `DO_REPOSITION`, ADR-0057 NP4): fly to the
+    /// point and hold there, in Hold. Armed and in the air, with a valid
+    /// position; a point beyond the fence is refused.
+    Reposition {
+        /// Latitude, 1e-7 degree; with `lon_1e7`, both 0: keep the
+        /// horizontal point (only the height or the speed changes).
+        lat_1e7: i32,
+        /// Longitude, 1e-7 degree.
+        lon_1e7: i32,
+        /// Height, m, on the scale `amsl` names; NaN: keep the height.
+        alt_m: f32,
+        /// `alt_m` is above mean sea level (the estimator origin's
+        /// scale), not above home.
+        amsl: bool,
+        /// Ground speed on the way, m/s; not positive or NaN: the
+        /// vehicle's default.
+        speed_mps: f32,
+        /// Heading to hold there, rad; NaN: keep the heading.
+        yaw_rad: f32,
+    },
+    /// Change the height of the point held (MAVLink `DO_CHANGE_ALTITUDE`,
+    /// ADR-0057 NP4): Hold at the same horizontal point, at `alt_m`.
+    ChangeAltitude {
+        /// Height, m, on the scale `amsl` names.
+        alt_m: f32,
+        /// `alt_m` is above mean sea level, not above home.
+        amsl: bool,
+    },
     /// Emergency stop: the actuators go to the safe state immediately.
     ///
     /// In the air this command drops the vehicle; therefore it is accepted only from the `Rc` and

@@ -17,6 +17,9 @@ use serde::Deserialize;
 use crate::DmaSlot;
 use crate::placement::Placement;
 
+pub mod memory;
+pub use memory::{Need, Offer, Placed, place};
+
 /// A whole MCU table.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,13 +270,10 @@ pub struct MemoryRegion {
     /// the table does not say (an empty list: none does, e.g. a TCM).
     #[serde(default)]
     pub dma: Option<Vec<u8>>,
-    /// The firmware links its CPU-only statics here (section
-    /// `.bss.oxi_cpu.*`: zero-initialised, never a DMA buffer; DL401): a
-    /// RAM region the generated `memory.x` would otherwise leave unused
-    /// (the F405's CCM data RAM), so the data and stack region keeps its
-    /// room. At most one region; not the `[link]` data or stack region.
+    /// What the region offers beyond plain RAM (ADR-0058 RC1): the build
+    /// places a static that needs it there ([`memory::place`]).
     #[serde(default)]
-    pub cpu_statics: bool,
+    pub offers: Vec<Offer>,
     /// Compared with the manufacturer's document.
     #[serde(default)]
     pub verified: bool,
@@ -968,26 +968,7 @@ fn check_memory(mcu: &McuDef, e: &mut Vec<String>) {
                     <= u64::from(m.origin) + u64::from(m.length)
         })
     };
-    let cpu: Vec<&MemoryRegion> = mcu.memory.iter().filter(|m| m.cpu_statics).collect();
-    if cpu.len() > 1 {
-        e.push("[[memory]] cpu_statics: at most one region".into());
-    }
-    for m in cpu {
-        if m.kind != "ram" {
-            e.push(format!(
-                "[[memory]] {}: cpu_statics on a {} region",
-                m.name, m.kind
-            ));
-        }
-        if let Some(l) = &mcu.link
-            && (l.ram == m.name || l.stack == m.name)
-        {
-            e.push(format!(
-                "[[memory]] {}: cpu_statics on the [link] data or stack region",
-                m.name
-            ));
-        }
-    }
+    memory::check(mcu, e);
     if mcu.memory.is_empty() {
         return;
     }
@@ -1403,36 +1384,6 @@ mod tests {
         );
         finds(&(r("A", "ram", 0, 32) + FLASH), "is in no flash region");
         assert!(findings(&(r("A", "flash", 0x1000, 0x400) + FLASH)).is_empty());
-    }
-
-    #[test]
-    fn cpu_statics_go_into_one_spare_ram_region() {
-        let r = |name: &str, kind: &str, o: u32| {
-            format!(
-                "[[memory]]
-name = \"{name}\"
-kind = \"{kind}\"
-origin = {o}
-length = 16
-cpu_statics = true
-"
-            )
-        };
-        finds(
-            &(r("A", "ram", 0) + &r("B", "ram", 64)),
-            "at most one region",
-        );
-        finds(&r("A", "flash", 0), "cpu_statics on a flash region");
-        finds(
-            &(r("A", "ram", 0)
-                + "[link]
-flash = \"A\"
-ram = \"A\"
-stack = \"A\"
-"),
-            "the [link] data or stack region",
-        );
-        assert!(findings(&r("A", "ram", 0)).is_empty());
     }
 
     #[test]

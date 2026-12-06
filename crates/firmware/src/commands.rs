@@ -10,12 +10,21 @@ use super::*;
 /// `NAV_LAND`, or `NAV_TAKEOFF` (the height above the ground in param7).
 /// `None` when the command is not one of these; `Some(Err(result))` when
 /// it is but its values are not accepted. Mode 0 never disarms here.
-/// `THRUST_HOP` (31012) is the thrust hop (param1..3).
+/// `THRUST_HOP` (31012) is the thrust hop (param1..3). `DO_REPOSITION`
+/// and `DO_CHANGE_ALTITUDE` (ADR-0057 NP4) are decoded by
+/// `oxi_mavlink::guided`, from `int`'s integer point when the command
+/// came as `COMMAND_INT`.
 /// `PREFLIGHT_CALIBRATION` with param1 exactly 1 starts a gyro
 /// calibration, with param5 exactly 1 the six-side accelerometer
 /// calibration; every other calibration is not supported.
-pub(crate) fn core_command(c: &CommandLong) -> Option<Result<core_types::Command, u8>> {
+pub(crate) fn core_command(
+    c: &CommandLong,
+    int: Option<&CommandInt>,
+) -> Option<Result<core_types::Command, u8>> {
     use core_types::Command;
+    if let Some(k) = guided_command(c, int) {
+        return Some(k);
+    }
     #[allow(clippy::float_cmp, reason = "exact protocol values")]
     if c.command == cmd::PREFLIGHT_CALIBRATION {
         return Some(if c.param1 == 1.0 {
@@ -89,6 +98,33 @@ pub(crate) fn core_command(c: &CommandLong) -> Option<Result<core_types::Command
     None
 }
 
+/// `DO_REPOSITION` and `DO_CHANGE_ALTITUDE` as core commands; `None`
+/// for another command.
+fn guided_command(
+    c: &CommandLong,
+    int: Option<&CommandInt>,
+) -> Option<Result<core_types::Command, u8>> {
+    use core_types::Command;
+    use oxi_mavlink::guided;
+    let reposition = |r: guided::Reposition| Command::Reposition {
+        lat_1e7: r.lat_1e7,
+        lon_1e7: r.lon_1e7,
+        alt_m: r.alt_m,
+        amsl: r.amsl,
+        speed_mps: r.speed_mps,
+        yaw_rad: r.yaw_rad,
+    };
+    let change = |a: guided::ChangeAltitude| Command::ChangeAltitude {
+        alt_m: a.alt_m,
+        amsl: a.amsl,
+    };
+    match int {
+        Some(i) => guided::reposition_int(i).map(|r| r.map(reposition)),
+        None => guided::reposition_long(c).map(|r| r.map(reposition)),
+    }
+    .or_else(|| guided::change_altitude(c).map(|r| r.map(change)))
+}
+
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 magic value that forces a disarm.
 pub(crate) const FORCE_DISARM: f32 = 21196.0;
 
@@ -129,7 +165,12 @@ pub(crate) fn motor_test(c: &CommandLong, armed: bool) -> u8 {
     result::ACCEPTED
 }
 
-pub(crate) async fn handle_command(c: &CommandLong, class: &mut Transport, seq: &mut u8) {
+pub(crate) async fn handle_command(
+    c: &CommandLong,
+    int: Option<&CommandInt>,
+    class: &mut Transport,
+    seq: &mut u8,
+) {
     // Addressed to another system: not ours to answer.
     if c.target_system != 0 && c.target_system != VEHICLE.sysid {
         return;
@@ -210,7 +251,7 @@ pub(crate) async fn handle_command(c: &CommandLong, class: &mut Transport, seq: 
         } else {
             result::UNSUPPORTED
         }
-    } else if let Some(k) = core_command(c) {
+    } else if let Some(k) = core_command(c, int) {
         match k {
             Ok(command) => {
                 motors::stop_test();
@@ -246,6 +287,10 @@ pub(crate) async fn handle_command(c: &CommandLong, class: &mut Transport, seq: 
                     Some("refused: take-off height (param7) must be > 0")
                 } else if c.command == cmd::THRUST_HOP {
                     Some("refused: thrust hop needs param1 > 0, ramp, hold")
+                } else if c.command == cmd::DO_REPOSITION {
+                    Some("refused: reposition point or frame")
+                } else if c.command == cmd::DO_CHANGE_ALTITUDE {
+                    Some("refused: altitude not a number, frame not 0/3")
                 } else {
                     None
                 };
@@ -361,6 +406,9 @@ pub(crate) enum Done {
     /// A thrust hop: still armed and the core refused nothing meanwhile
     /// (the hop's start is its own STATUSTEXT).
     Hop,
+    /// A reposition or a change of altitude: in Hold and the core
+    /// refused nothing meanwhile.
+    Guided,
     /// Land: in Land (already in it counts), or, during a thrust hop
     /// (which Land ends without a mode change), still armed and nothing
     /// refused.
@@ -382,6 +430,7 @@ impl Done {
             Command::Land => Some(Self::Land),
             Command::Takeoff { .. } => Some(Self::Takeoff),
             Command::ThrustHop { .. } => Some(Self::Hop),
+            Command::Reposition { .. } | Command::ChangeAltitude { .. } => Some(Self::Guided),
             _ => None,
         }
     }
@@ -391,7 +440,13 @@ impl Done {
     fn seen(self, o: Option<&Outputs>, refused: bool) -> bool {
         match self {
             Self::Armed(a) => o.is_some_and(Outputs::is_armed) == a,
+            // A take-off already at its height is in Hold by now.
+            Self::Mode(FlightMode::Takeoff) => {
+                !refused
+                    && o.is_some_and(|o| matches!(o.mode, FlightMode::Takeoff | FlightMode::Hold))
+            }
             Self::Mode(m) => o.is_some_and(|o| o.mode == m),
+            Self::Guided => !refused && o.is_some_and(|o| o.mode == FlightMode::Hold),
             Self::Takeoff => !refused && o.is_some_and(|o| o.mode == FlightMode::AltHold),
             Self::Hop => !refused && o.is_some_and(Outputs::is_armed),
             Self::Land => {

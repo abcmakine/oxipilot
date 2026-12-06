@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4, a fault: a "go here" beyond the fence's reach. Fence:
+# 30 m radius, 20 m ceiling, 5 m buffer. Holding at 5 m after Takeoff,
+# the ground station asks for a point 50 m north (outside the radius),
+# then one over home at 18 m (above the ceiling less its buffer): both
+# are refused (PX4 refuses a reposition outside its geofence), and the
+# vehicle keeps holding where it was. A point inside, 20 m north, is then
+# taken and flown.
+
+[scenario]
+name = "guided_reposition_beyond_fence"
+description = "DO_REPOSITION outside the fence radius or above its ceiling is refused, Hold stays; one inside is flown"
+vehicle = "quad_x_2kg"
+params = { TKO_ALT_MAX = 5.0 }
+duration_s = 45.0
+seed = 5706
+wind_ned_mps = [1.5, 0.5, 0.0]
+
+[scenario.geofence]
+radius_m = 30.0
+ceiling_m = 20.0
+margin_m = 5.0
+action = "return"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "set_mode"
+flight_mode = "Takeoff"
+
+[[events]]
+t_s = 15.0
+kind = "command"
+command = "reposition"
+north_m = 50.0
+east_m = 0.0
+alt_m = 5.0
+
+[[events]]
+t_s = 16.0
+kind = "command"
+command = "reposition"
+north_m = 0.0
+east_m = 0.0
+alt_m = 18.0
+
+[[events]]
+t_s = 25.0
+kind = "command"
+command = "reposition"
+north_m = 20.0
+east_m = 0.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+min = 2
+max = 2
+
+[[assert]]
+check = "mode"
+equals = "Hold"
+from_s = 15.0
+
+[[assert]]
+check = "max_home_dist_m"
+max = 1.5
+to_s = 25.0
+
+[[assert]]
+check = "max_alt_m"
+max = 6.0
+to_s = 25.0
+
+[[assert]]
+check = "events"
+event = "GeofenceBreach"
+max = 0
+
+[[assert]]
+check = "max_home_dist_m"
+min = 19.0
+max = 21.5
+from_s = 25.0

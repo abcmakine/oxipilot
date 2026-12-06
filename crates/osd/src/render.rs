@@ -267,6 +267,8 @@ pub const fn mode_name(m: FlightMode) -> &'static [u8] {
         FlightMode::ReturnToLaunch => b"RTL",
         FlightMode::Land => b"LAND",
         FlightMode::SafetyOverride => b"FAILSF",
+        FlightMode::Hold => b"HOLD",
+        FlightMode::Takeoff => b"TAKEOF",
     }
 }
 

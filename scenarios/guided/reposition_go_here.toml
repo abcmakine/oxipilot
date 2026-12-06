@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0057 NP4: "go here" from the map (MAVLink DO_REPOSITION). After the
+# Takeoff mode ends in Hold, the ground station sends a point 25 m north
+# and 10 m east at 8 m: the vehicle flies there and holds it (Hold, the
+# point it was sent to). Then a second point back over home at 1 m/s
+# (param1, the ground speed): ten seconds later it is still on the way,
+# where at the default 3 m/s it would be home; it arrives later and holds.
+
+[scenario]
+name = "guided_reposition_go_here"
+description = "DO_REPOSITION in Hold: flies to the map point and holds it; a second one at the asked 1 m/s"
+vehicle = "quad_x_2kg"
+params = { TKO_ALT_MAX = 5.0 }
+duration_s = 90.0
+seed = 5702
+wind_ned_mps = [1.5, 0.5, 0.0]
+gust = { sigma_mps = 0.5, tau_s = 3.0 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "set_mode"
+flight_mode = "Takeoff"
+
+[[events]]
+t_s = 15.0
+kind = "command"
+command = "reposition"
+north_m = 25.0
+east_m = 10.0
+alt_m = 8.0
+
+[[events]]
+t_s = 40.0
+kind = "command"
+command = "reposition"
+north_m = 0.0
+east_m = 0.0
+ground_speed_mps = 1.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Hold"
+from_s = 15.0
+
+# Out to the point (26.9 m from home), not beyond it.
+[[assert]]
+check = "max_home_dist_m"
+min = 25.5
+max = 28.5
+from_s = 15.0
+to_s = 40.0
+
+# At the point, holding it.
+[[assert]]
+check = "max_drift_m"
+max = 1.5
+from_s = 32.0
+to_s = 40.0
+
+# Its height: 8 m, kept by the second point (no height given).
+[[assert]]
+check = "max_alt_m"
+min = 7.5
+max = 9.0
+from_s = 32.0
+
+[[assert]]
+check = "min_alt_m"
+min = 7.0
+from_s = 32.0
+
+# At 1 m/s it has not covered 27 m in 12 s.
+[[assert]]
+check = "max_home_dist_m"
+min = 10.0
+from_s = 52.0
+to_s = 52.5
+
+# Home at last, holding over it.
+[[assert]]
+check = "max_home_dist_m"
+max = 1.5
+from_s = 80.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 8.0
