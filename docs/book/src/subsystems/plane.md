@@ -80,7 +80,8 @@ A new layout is one entry and its tests, no control code:
 |---|---|
 | Disarmed | motor stopped, surfaces at their trim |
 | Manual | the sticks: roll, pitch, yaw demands plus the trims (pitch stick forward is nose down, as on the multirotor), the throttle stick the motor |
-| Stabilize, AltHold, PositionHold | Stabilize (below): the sticks ask for a bank and a pitch, the throttle stick is the motor. AltHold and PositionHold fly Stabilize until the plane has its own (TECS and navigation, later stages) |
+| Stabilize, PositionHold | Stabilize (below): the sticks ask for a bank and a pitch, the throttle stick is the motor. PositionHold flies Stabilize until the plane has navigation |
+| AltHold (mode 3) | AltHold (below): the roll stick banks as in Stabilize, pitch holds the barometric height, the throttle adds the energy a climb needs |
 | the safety override, Return, Mission, Land | the failsafe (below): wings level, then a circle, then a gliding circle |
 
 The multirotor's control step, landing detection and crash guards do not
@@ -92,8 +93,13 @@ battery failsafe must not take it for landed. The multirotor's in-flight
 tilt cut-off (`CRASH_AIR`) does not run for a plane: a bank is not a tip
 over.
 
-When the estimator's attitude is not valid, Stabilize and the failsafe
-cannot run: the motor stops and the surfaces go to their trim.
+When the estimator's attitude is not valid, Stabilize, AltHold and the
+failsafe cannot run: the motor stops and the surfaces go to their trim.
+AltHold needs a height estimate to be entered; losing it in AltHold
+falls back to Stabilize (the shared supervision's rule).
+
+With launch detection on (below) the motor of every armed mode waits
+for the throw.
 
 **The kill switch** stops the motor only: the plane stays armed and its
 surfaces keep following the sticks, or Stabilize keeps the wings level
@@ -124,6 +130,57 @@ The gains are tuned at `FW_AIRSPD_TRIM` and not scaled with airspeed
 (no airspeed sensor yet). The motor is the throttle stick; Stabilize
 holds attitude, not height or speed.
 
+## AltHold
+
+An energy controller without an airspeed sensor (ADR-0052 sections 4
+and 5, FW8; `plane/althold.rs`), in the shape of PX4's TECS when it has
+no airspeed: pitch flies the height, the throttle pays for the climb at
+an assumed constant speed.
+
+1. **Target.** Entering AltHold takes the height the plane is at. The
+   pitch stick out of its dead zone asks for a climb (back) up to
+   `FW_T_CLMB_MAX` or a sink (forward) up to `FW_T_SINK_MAX` and moves
+   the target at that rate, never more than
+   `FW_T_CLMB_MAX x FW_T_ALT_TC` from the height; let go, the target
+   stays where it is.
+2. **Climb rate.** The stick's rate plus the height error over
+   `FW_T_ALT_TC`, within the two limits.
+3. **Pitch.** The flight path of that climb rate at `FW_AIRSPD_TRIM`,
+   plus an integrator on the climb-rate error that finds the pitch of
+   level flight (the unknown angle of attack, `FW_T_I_GAIN_PIT`), plus
+   `FW_T_PTCH_DAMP` times the error. It starts at the pitch flown, so
+   the nose does not jump on entry, and stops growing at a limit.
+4. **Throttle.** The throttle stick sets it around `FW_THR_TRIM`
+   (centre is the trim, full `FW_THR_MAX`, idle `FW_THR_MIN`), plus
+   `FW_T_THR_CLMB` per m/s of climb asked for (less in a descent).
+5. **No stall protection by speed** (section 5 item 2): below the trim
+   the stick's throttle shrinks the climb that may be asked for, to none
+   at the idle, and the highest pitch falls from `FW_P_LIM_MAX` to the
+   glide's `FW_FS_PITCH`: with little power the plane sinks instead of
+   pulling its nose up towards the stall.
+
+The roll stick banks as in Stabilize, the yaw stick is added to the yaw
+demand. Measured on the FW4 plant: the flying wing holds 5.5 .. 5.7 m
+for 15 s after entering at 5.6 m, a 3 s full back stick lifts it 5.9 m,
+a 22.5° turn keeps it within 0.4 m, a 2 s forward stick lowers it 3.7 m;
+at idle with the stick back it glides down at -4° pitch above 17 m/s, and
+climbs back when the throttle returns.
+
+## Launch detection
+
+Off by default (`FW_LAUN_DETCN_ON` 0; ADR-0052 section 6 item 1, FW8;
+`plane/launch.rs`). On, an armed plane keeps its motor stopped,
+whatever the throttle stick, until it is thrown: the forward specific
+force at or above `FW_LAUN_AC_THLD` for `FW_LAUN_AC_T`, then the motor
+after `FW_LAUN_MOT_DEL` (PX4's names and defaults). The surfaces fly the
+mode all the while, so the plane leaves the hand with its wings already
+held. Whether it is on is read at arming: turning it on in flight does
+not stop the motor; once released the motor stays free until disarmed.
+
+A hand launch is flown in Stabilize and AltHold is entered in the air:
+AltHold entered in the hand holds the height of the throw (about the
+hand's), which is not a climb-out.
+
 ## The failsafe without navigation
 
 The shared supervision decides the mode (RC loss, a critical battery,
@@ -145,8 +202,10 @@ plane to the pilot's mode (the shared failsafe's rule).
 ## Tuning
 
 Every number above is a parameter (`plane/params.rs`, groups "Plane
-stabilize", "Plane rate controller", "Plane failsafe"; the defaults are
-PX4's where PX4 has the parameter):
+stabilize", "Plane rate controller", "Plane failsafe", "Plane altitude
+hold", "Plane launch detection"; the defaults are PX4's where PX4 has
+the parameter, but for AltHold's climb and sink limits, which are a small
+wing's):
 
 | Parameters | What they change |
 |---|---|
@@ -156,6 +215,10 @@ PX4's where PX4 has the parameter):
 | `FW_AIRSPD_TRIM` | the speed the turn coordination assumes |
 | `FW_THR_TRIM` | the motor in the hold and the circle |
 | `FW_FS_BANK`, `FW_FS_LOIT_T`, `FW_FS_PITCH` | the failsafe circle's bank, its powered time, the glide's pitch |
+| `FW_T_ALT_TC`, `FW_T_CLMB_MAX`, `FW_T_SINK_MAX` | AltHold: how fast a height error is closed, the climb and sink limits and the stick's full rates |
+| `FW_T_I_GAIN_PIT`, `FW_T_PTCH_DAMP` | AltHold's pitch: how fast the level-flight pitch is found, the damping of the climb rate |
+| `FW_THR_MIN`, `FW_THR_MAX`, `FW_T_THR_CLMB` | AltHold's throttle range and the throttle a climb costs; at `FW_THR_MIN` the pitch is capped at the glide's |
+| `FW_LAUN_DETCN_ON`, `FW_LAUN_AC_THLD`, `FW_LAUN_AC_T`, `FW_LAUN_MOT_DEL` | launch detection: on, the throw's acceleration and time, the motor's delay |
 
 After a change, run the plane's scenarios on both airframes
 (`cargo run --release -p sim-runner -- --scenario scenarios/plane`) and
@@ -165,18 +228,25 @@ recovery from a bank and from gusts, the RC-loss hold, circle and glide
 with its touchdown speed, the link coming back, and the battery's glide;
 `rc_loss_circle_*` sets `FW_FS_LOIT_T` 40 to keep the run short.
 
-The same Stabilize also flies in JSBSim (FW7): the flying wing
-`sim/jsbsim/aircraft/oxiwing`, thrown from the hand, holds the wings
-level, follows a full roll stick and a pitch stick step and flies the
+The same Stabilize and AltHold also fly in JSBSim (FW7, FW8): the
+flying wing `sim/jsbsim/aircraft/oxiwing`, armed with launch detection
+on, keeps its motor stopped in the hand and starts it on the throw,
+holds the wings level, follows a full roll stick and a pitch stick step,
+holds its height in AltHold and climbs 6 m on the stick, and flies the
 RC-loss circle; the `jsbsim` gate checks it and replays its log
 bit-exact (`bash tools/ci/gates.sh jsbsim`; the profile and its limits are
 in the book's validation page). The conventional trainer has no JSBSim
 file yet.
 
 **Not yet:** airspeed scaling of the gains, rate limits (PX4's
-`FW_R_RMAX` and the like: a plane build has 193 of the
-parameter store's 194 entries), height and speed control (TECS), navigation
-to home. A long 45-degree bank on the trainer makes the estimator reset
+`FW_R_RMAX` and the like), speed control (TECS with an airspeed
+sensor, FW9), navigation to home. **The parameter store:** with FW8's
+12 parameters a plane build that also carries the neural-network door
+has 205 parameters, past the F4 store's 194 entries (4096 bytes); the
+firmware's compile-time check refuses that image, so a plane board
+needs a larger store or no `nn` before it builds (no board file has the
+plane class yet; the core's host tests encode the table into an 8192-byte
+buffer for that reason). A long 45-degree bank on the trainer makes the estimator reset
 its position once (no wind or sideslip fusion), which the bank scenarios
 allow. The kill switch is covered by core tests only: the SITL's four RC
 channels leave no channel for it.

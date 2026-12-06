@@ -20,6 +20,10 @@
 //!   as instance 1.
 //! - **The status lines** ([`text`]): what the ports took and refused,
 //!   the runner's time and duty, the link's counts.
+//! - **The boot check** ([`platform`], [`OffTold`], stage NNe): what this
+//!   image can feed the ports with goes to the core once; a port its
+//!   source cannot feed is handed no result and the link says once why
+//!   (`NN off: <port> <why>`).
 
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -52,7 +56,8 @@ static WATCH_TERM: AtomicU32 = AtomicU32::new(0);
 /// Every port's tally summed: ok, foreign hash, stale, non-finite,
 /// wrong length, out of distribution.
 static TALLY: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
-/// Results of an instance the port they name does not take.
+/// Results of an instance the port they name does not take, or for a port
+/// that fails its boot check.
 static UNROUTED: AtomicU32 = AtomicU32::new(0);
 /// The runner: its last inference's compute time (µs, without the
 /// yields), its share of the last second (0.01 %), inferences, turns
@@ -90,6 +95,85 @@ pub struct Feed {
     seen: [u64; 2],
     /// Steps since the status was last stored.
     since: u8,
+}
+
+/// What this image can feed the ports with: the reference runner's model
+/// and the board's `[nn]` budget (from `build.rs`).
+pub fn platform() -> core_autopilot::nn::NnPlatform {
+    use core_nn::models::example_mlp as m;
+    core_autopilot::nn::NnPlatform {
+        runner: Some(core_autopilot::nn::NnRunner {
+            hash: m::HASH,
+            macs: m::MACS,
+            #[allow(clippy::cast_possible_truncation, reason = "six inputs")]
+            inputs: m::INPUTS as u8,
+        }),
+        step_macs_per_ms: env!("OXI_NN_MACS_PER_MS").parse().unwrap_or(0),
+    }
+}
+
+/// Whether port `port` passes its boot check now (a port that does not is
+/// handed no result).
+fn fed(p: &Params, port: u8) -> bool {
+    NnPort::from_u8(port).is_some_and(|q| {
+        core_autopilot::nn::boot::check(q, p, &platform(), f32::from(crate::loop_hz())).is_none()
+    })
+}
+
+/// The `NN off:` lines already sent, per port (the link's, not shared).
+pub struct OffTold {
+    told: [u8; NN_PORTS],
+}
+
+impl OffTold {
+    /// Nothing told.
+    pub const fn new() -> Self {
+        Self {
+            told: [0; NN_PORTS],
+        }
+    }
+
+    /// The next `NN off: <port> <why>` line: once for each port in use
+    /// (`NN_<PORT>_MODE` not 0) that fails its boot check, again when the
+    /// reason changes, and again after `NN_ENABLE` went to 0 and back.
+    pub fn next(&mut self, t: &mut TextBuf) -> bool {
+        use core_autopilot::nn::{NnOff, boot, port_mode, port_name};
+        let Some(p) = crate::params::TABLE.latest() else {
+            return false;
+        };
+        if p.nn.enable != 1 {
+            self.told = [0; NN_PORTS];
+            return false;
+        }
+        let platform = platform();
+        let hz = f32::from(crate::loop_hz());
+        for port in NnPort::ALL {
+            let off = if port_mode(&p, port) == 0 {
+                None
+            } else {
+                boot::check(port, &p, &platform, hz)
+            };
+            let code = match off {
+                None => 0,
+                Some(NnOff::NoSource) => 1,
+                Some(NnOff::Latency) => 2,
+                Some(NnOff::Budget) => 3,
+                Some(NnOff::Model { .. }) => 4,
+                Some(NnOff::Input { .. }) => 5,
+            };
+            let told = &mut self.told[port as usize];
+            if code == *told {
+                continue;
+            }
+            *told = code;
+            if let Some(off) = off {
+                let _ = write!(t, "NN off: {} ", port_name(port));
+                let _ = off.write(t);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// The result instance port `port` takes (`NN_<PORT>_SRC`).
@@ -138,7 +222,7 @@ impl Feed {
             let Some(r) = topic.latest() else {
                 continue;
             };
-            if source(p, r.port) == Some(i) {
+            if source(p, r.port) == Some(i) && fed(p, r.port) {
                 return Some(r);
             }
             let _ = UNROUTED.fetch_add(1, Ordering::Relaxed);

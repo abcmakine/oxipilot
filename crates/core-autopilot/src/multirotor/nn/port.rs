@@ -235,6 +235,22 @@ impl Port {
         self.applied
     }
 
+    /// Whether the newest result it took is still within its maximum age
+    /// at step `seq` (its source is feeding it).
+    #[must_use]
+    pub fn fresh(&self, seq: u32, loop_hz: f32) -> bool {
+        self.last
+            .and_then(|(s, _)| Self::age(seq, s))
+            .is_some_and(|a| a <= self.spec.max_age(loop_hz))
+    }
+
+    /// Whether the last result it refused was another model's, with no
+    /// valid one since.
+    #[must_use]
+    pub const fn mismatched(&self) -> bool {
+        self.mismatch_said
+    }
+
     /// Back to off (mode 0, or `NN_ENABLE` 0).
     pub fn reset(&mut self) {
         *self = Self::new(self.spec);

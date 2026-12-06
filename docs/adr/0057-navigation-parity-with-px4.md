@@ -121,8 +121,8 @@ follows NV5; NP9 follows NP4; NP10..NP13 last, as they need hardware for
 the bench (each is tested fully in simulation first). NV3..NV7 of
 ADR-0056 go on in their own order between these.
 
-**NP4 note** (2026-12-04, DL-new-np4modes, DL-new-np4takeoff,
-DL-new-np4guided, DL-new-np4wire). Modes 9 Hold and 10 Takeoff, fly the
+**NP4 note** (2026-12-04, DL431, DL432,
+DL433, DL434). Modes 9 Hold and 10 Takeoff, fly the
 multirotor's Mission branch without items; `DO_REPOSITION` and
 `DO_CHANGE_ALTITUDE` (board and SITL, `COMMAND_LONG` and `COMMAND_INT`)
 enter Hold at the point. Eight scenarios in `scenarios/guided/` (each

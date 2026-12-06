@@ -718,7 +718,10 @@ wire_enum!(RejectReason {
     NoEscRpm = 26,
     NoGroundStation = 27,
     NoPosition = 28,
-    OnGround = 29,
+    NnModelMismatch = 29,
+    NnBudget = 30,
+    NnNoSource = 31,
+    OnGround = 32,
 });
 wire_enum!(Frame {
     QuadX = 0,

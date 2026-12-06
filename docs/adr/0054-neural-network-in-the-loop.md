@@ -758,10 +758,11 @@ built. Decision-log rows DL397 and DL398.
   7295 instructions against 7243 without the feature (+0.7 %; NNa as
   received was 8284); the port code, the snapshot and the `STEP` writer
   are out of line. Not measured on the board.
-- **Not done:** the per-port boot check and its `NN off:` text (NNe),
-  `NN_STRICT`'s arm refusal (a new `RejectReason` changes every image),
-  synchronous and split runners, window and arena sizes taken from
-  `[nn]`, the vibration signals and the SITL scenario of section 12.
+- **Not done:** synchronous and split runners, window and arena sizes
+  taken from `[nn]`, the vibration signals and the SITL scenario of
+  section 12. (The per-port boot check, its `NN off:` text and
+  `NN_STRICT`'s arm refusal, listed here at first, were built after:
+  section 19.)
 - **On the Cube Orange (2026-12-03, bench CO17, disarmed, shadow on the
   monitor port):**
   - **On-board runner** (`example-mlp`, 50 Hz): 9 us per inference,
@@ -805,3 +806,65 @@ built. Decision-log rows DL397 and DL398.
     about 0.12 m (5.22 to 5.10 m), back within 6 s;
   - the same flight with the port in shadow (`NN_HOVER_MODE` 1): the
     height stayed within 5.20..5.24 m throughout.
+
+## 19. Amendment: the boot check and `NN_STRICT` as built (2026-12-04)
+
+Two items of section 18's "Not done" list, without the model store and
+the bindings table of stage NNe (the bindings are still the parameters
+`NN_<PORT>_SRC`, `_HASH` and `NN_RUN_*`). Decision-log rows
+DL429 and DL428.
+
+- **The per-port boot check** (`core-autopilot/src/multirotor/nn/boot.rs`)
+  is a pure function of a port, the parameters, the loop rate and what
+  the image carries (`NnPlatform`: the on-board runner's hash, MACs per
+  inference and input count; the board's `[nn] step_macs_per_ms`, which
+  the firmware's `build.rs` passes to the source). Its verdicts, in
+  order: *no source* (no runner in the image, `NN_RUN_HZ` 0, or
+  `NN_RUN_PORT` another port), *input* (an `NN_RUN_INn` outside the
+  observation vector), *model* (the runner's hash is not
+  `NN_<PORT>_HASH`, low 24 bits), *latency* (a companion for a port whose
+  maximum age is under 20 steps at 1 kHz, the rate feedforward and the
+  rate set-point residual; a runner whose period in steps exceeds the
+  port's maximum age), *budget* (the runner's MACs times `NN_RUN_HZ`
+  above `NN_DUTY_MAX` of the board's MACs per ms; a budget of 0 is not
+  checked). A companion's model is known only from its results, which
+  the port already refuses by hash.
+- **When.** Against the parameters now, not only at power-on: the
+  bindings are parameters and may change while disarmed. The core is told
+  the platform's facts once (`Autopilot::set_nn_platform`, at boot);
+  `Autopilot::nn_off(port)` gives the verdict.
+- **Off is the platform's routing.** The firmware hands a port that fails
+  its check no result (counted with the unrouted ones in the `sk` of the
+  runner's status line), so the port sees no source and the core's inputs
+  stay what the log records: replay matches without the platform's facts
+  in the log header. The core does not force the port off itself.
+- **The text.** The link says `NN off: <port> <why>` (WARNING; `<why>`
+  one of `no source`, `latency`, `budget`, `model <got> != <want>` in
+  hex, `input <n> index <i>`) once for each port in use
+  (`NN_<PORT>_MODE` not 0) that fails, again when its reason changes and
+  after `NN_ENABLE` went to 0 and back; checked once a second.
+- **`NN_STRICT` 1** (`multirotor/nn/strict.rs`, with `NN_ENABLE` 1):
+  the arm is refused for the first port in active mode (2) that fails its
+  boot check (`NnBudget` for latency or budget, `NnModelMismatch` for a
+  model or an input, `NnNoSource` for no source), whose last refused
+  result was another model's (`NnModelMismatch`), or that has no fresh
+  valid result (`NnNoSource`; for the monitor this is "nothing
+  watches"). The check comes after `NoPosition` in `arm_reject_reason`.
+  A port off or in shadow never refuses, nor does `NN_STRICT` 0. Section
+  7 named `NnModelMismatch` and `NnBudget`; the missing source it lists
+  as the third condition got its own reason, so the pilot knows which to
+  fix. A score threshold for the monitor is not defined here (the ADR
+  gives none); the monitor refuses only when it is not fed.
+- **Wire codes** 29, 30 and 31 in `oxi-log`. The log schema is not
+  raised: only an NN-capable image (schema 34) can write them, and a
+  reader that does not know them refuses only a record that carries one.
+- **Cost** (`hotpath`, baseline accepted): only the NN-capable images'
+  step changes. GEPRC F405 47763 to 48361 instructions reachable
+  (+1.2 %), Cube Orange 48046 to 48678 (+1.3 %): the strict check
+  (363) and the boot check (197) on the arm path, which only an arm
+  request or the pre-arm report runs, and 25 more in the firmware's
+  result routing, run only with `NN_ENABLE` 1. The boards without the
+  door keep their step's code.
+- **Not done:** the model store and the bindings table of NNe, the window
+  budget (`window_bytes`, no windowed model yet), the strict profile's
+  "the port stays off until disarm" after a lost link (section 9).

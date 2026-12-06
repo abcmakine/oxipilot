@@ -65,7 +65,13 @@ use oxi_board::placement::{self, Slot};
 /// passes it from the same files.
 fn check_nn(def: Option<&oxi_board::board::BoardDef>, mcu: &oxi_board::mcu::McuDef) {
     let built = env::var_os("CARGO_FEATURE_NN").is_some();
-    let capable = oxi_board::nn::budget(def, mcu).capable();
+    let budget = oxi_board::nn::budget(def, mcu);
+    let capable = budget.capable();
+    // The per-port boot check reads the budget (`nn::platform`).
+    println!(
+        "cargo:rustc-env=OXI_NN_MACS_PER_MS={}",
+        budget.step_macs_per_ms
+    );
     assert!(
         built == capable,
         "the board's [nn] budget makes this image {}NN-capable, but the build {} the feature nn (tools/fw-build.sh passes it from the board and MCU files)",
@@ -459,16 +465,18 @@ fn generated_memory_x(
     t
 }
 
-/// The `[[memory]]` region marked `cpu_statics` (DL401) added to
+/// The region the MCU table offers for CPU-only statics (ADR-0058 RC1,
+/// `oxi_board::mcu::place` with `Need::CpuOnly`; DL401) added to
 /// `memory.x`: its line in the MEMORY block, and an output section there
 /// that takes the CPU-only statics (input sections `.bss.oxi_cpu.*`, see
 /// `src/log.rs`). It is inserted before cortex-m-rt's `.bss`, so its
 /// pattern is matched first; cortex-m-rt does not zero it, the start-up
-/// does (`src/handover.rs`, `__soxi_cpu_bss..__eoxi_cpu_bss`). Without
-/// such a region those statics fall into `.bss` like any other and the
-/// two symbols are equal: nothing to zero, the link is as before.
+/// does (`src/handover.rs`, `__soxi_cpu_bss..__eoxi_cpu_bss`). On an MCU
+/// that offers no spare CPU-only region those statics fall into `.bss`
+/// like any other and the two symbols are equal: nothing to zero.
 fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String {
-    let Some(r) = table.memory.iter().find(|m| m.cpu_statics) else {
+    use oxi_board::mcu::{Need, Placed, place};
+    let Placed::Region(r) = place(table, Need::CpuOnly) else {
         return format!("{text}\n__soxi_cpu_bss = 0;\n__eoxi_cpu_bss = 0;\n");
     };
     let end = text
@@ -478,7 +486,7 @@ fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> St
     let mut t = String::from(&text[..end]);
     let _ = writeln!(
         t,
-        "  {} : ORIGIN = {:#010x}, LENGTH = {:#x}  /* cpu_statics */",
+        "  {} : ORIGIN = {:#010x}, LENGTH = {:#x}  /* CPU-only statics */",
         r.name, r.origin, r.length
     );
     t.push_str(&text[end..]);

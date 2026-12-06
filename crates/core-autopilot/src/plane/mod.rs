@@ -11,8 +11,14 @@
 //!   The attitude loop ([`attitude`]) asks for body rates, coordinated in
 //!   a turn; the rate loop ([`rate`]) gives the surface demands. The yaw
 //!   stick is added to the yaw demand; the throttle is the stick's.
-//!   AltHold and PositionHold fly as Stabilize until the plane has them
-//!   (FW8, navigation).
+//!   PositionHold flies as Stabilize until the plane has navigation.
+//! - **AltHold** (FW8): the roll stick banks as in Stabilize; pitch holds
+//!   the barometric height and the throttle adds the energy a climb needs,
+//!   without an airspeed sensor ([`althold`]); the pitch stick moves the
+//!   height target.
+//! - **Launch detection** (FW8, off by default): armed, the motor stays
+//!   stopped until a throw is detected ([`launch`]); the surfaces fly the
+//!   mode meanwhile.
 //! - **The failsafe, Return, Land, Mission**: the failsafe circle
 //!   ([`failsafe`]): wings level while the link is waited for, then a
 //!   powered circle, then a gliding one; a critical battery glides at
@@ -30,8 +36,10 @@
 //! shared. A plane has no landing detection yet (ADR-0052 section 6 item
 //! 2): armed, it counts as in the air, so the battery's failsafe acts.
 
+mod althold;
 mod attitude;
 mod failsafe;
+mod launch;
 mod mix;
 pub mod outputs;
 pub mod params;
@@ -54,6 +62,8 @@ enum Drive {
     Sticks,
     /// The sticks as angles (Stabilize).
     Stabilize,
+    /// The roll stick as an angle, the height held (AltHold).
+    AltHold,
     /// The failsafe circle.
     Failsafe,
 }
@@ -62,7 +72,8 @@ const fn drive(mode: FlightMode) -> Drive {
     match mode {
         FlightMode::Disarmed => Drive::Rest,
         FlightMode::Manual => Drive::Sticks,
-        FlightMode::Stabilize | FlightMode::AltHold | FlightMode::PositionHold => Drive::Stabilize,
+        FlightMode::Stabilize | FlightMode::PositionHold => Drive::Stabilize,
+        FlightMode::AltHold => Drive::AltHold,
         FlightMode::Mission
         | FlightMode::ReturnToLaunch
         | FlightMode::Land
@@ -79,6 +90,10 @@ pub(crate) struct PlaneState {
     rate: rate::RateLoop,
     /// The failsafe circle's timer.
     circle: failsafe::Circle,
+    /// AltHold's pitch integrator.
+    alt: althold::AltHold,
+    /// The launch detector.
+    launch: launch::Launch,
 }
 
 impl PlaneState {
@@ -87,6 +102,8 @@ impl PlaneState {
         Self {
             rate: rate::RateLoop::new(),
             circle: failsafe::Circle::new(),
+            alt: althold::AltHold::new(),
+            launch: launch::Launch::new(),
         }
     }
 }
@@ -134,9 +151,20 @@ impl Autopilot {
         if drive != Drive::Failsafe {
             self.plane.circle.reset();
         }
+        if drive != Drive::AltHold {
+            self.plane.alt.reset();
+        }
+        let motor_free = if drive == Drive::Rest {
+            self.plane.launch.reset();
+            false
+        } else {
+            let fw_laun = self.params.fw_laun;
+            self.plane.launch.update(t, self.accel_mps2.x, &fw_laun)
+        };
         let [s_roll, s_pitch, s_yaw] =
             [RC_ROLL, RC_PITCH, RC_YAW].map(|axis| self.stick(axis).unwrap_or(0.0));
-        let stick_throttle = self.stick(RC_THROTTLE).map_or(0.0, |v| 0.5 * (v + 1.0));
+        let s_throttle = self.stick(RC_THROTTLE);
+        let stick_throttle = s_throttle.map_or(0.0, |v| 0.5 * (v + 1.0));
         let mut control_mode = ControlMode::Passthrough;
         match drive {
             Drive::Rest => self.plane.rate.reset(),
@@ -149,16 +177,41 @@ impl Autopilot {
                 d.yaw += s_yaw;
                 d.throttle = stick_throttle;
             }
-            Drive::Stabilize | Drive::Failsafe if self.attitude_ok(t) => {
+            Drive::Stabilize | Drive::AltHold | Drive::Failsafe if self.attitude_ok(t) => {
                 let att = self.params.fw_att;
                 let fs = self.params.fw_fs;
                 let r_lim = att.r_lim_deg.to_radians();
+                let st = self.estimator.state(t);
+                let e = st.att.to_euler();
                 let (roll_sp, pitch_sp, throttle) = if drive == Drive::Stabilize {
                     (
                         s_roll * r_lim,
                         stick_pitch_rad(s_pitch, att.p_lim_min_deg, att.p_lim_max_deg),
                         stick_throttle,
                     )
+                } else if drive == Drive::AltHold {
+                    let alt = self.params.fw_alt;
+                    let gains = althold::Gains {
+                        alt: &alt,
+                        att: &att,
+                        fs: &fs,
+                    };
+                    let m = althold::Measured {
+                        alt_m: st.altitude_m(),
+                        climb_mps: st.climb_rate_mps(),
+                        pitch_rad: e.y,
+                        stick_pitch: s_pitch,
+                        // No throttle channel: the trim, not the idle.
+                        stick_throttle: s_throttle.unwrap_or(0.0),
+                    };
+                    if self.plane.launch.waiting() {
+                        // In the hand: the height where it is thrown.
+                        self.alt_sp = m.alt_m;
+                        self.plane.alt.reset();
+                    }
+                    let dt = self.config.dt_s();
+                    let s = self.plane.alt.update(&gains, &m, &mut self.alt_sp, dt);
+                    (s_roll * r_lim, s.pitch_rad, s.throttle)
                 } else {
                     let holding = self.fs_hold;
                     let battery = self.bat_forced;
@@ -171,8 +224,6 @@ impl Autopilot {
                     att.p_lim_min_deg.to_radians(),
                     att.p_lim_max_deg.to_radians(),
                 );
-                let st = self.estimator.state(t);
-                let e = st.att.to_euler();
                 let w_sp = attitude::body_rates(
                     e.x,
                     e.y,
@@ -192,16 +243,16 @@ impl Autopilot {
                 d.roll += u[0];
                 d.pitch += u[1];
                 d.yaw += u[2];
-                if drive == Drive::Stabilize {
+                if drive != Drive::Failsafe {
                     d.yaw += s_yaw;
                 }
                 d.throttle = throttle;
                 control_mode = ControlMode::AttitudeControl;
             }
             // No attitude: motor off, surfaces at their trim.
-            Drive::Stabilize | Drive::Failsafe => self.plane.rate.reset(),
+            Drive::Stabilize | Drive::AltHold | Drive::Failsafe => self.plane.rate.reset(),
         }
-        if self.kill_switch_on() {
+        if self.kill_switch_on() || !motor_free {
             d.throttle = 0.0;
         }
         let actuators = match &self.mixer {

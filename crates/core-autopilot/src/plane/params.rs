@@ -81,6 +81,45 @@ oxi_params::group! {
 }
 
 oxi_params::group! {
+    /// Plane: AltHold, an energy controller without airspeed (ADR-0052
+    /// sections 4 and 5, FW8): pitch holds the barometric height, the
+    /// throttle adds the energy a climb needs.
+    pub struct FwAltParams in "Plane altitude hold", class PLANE {
+        /// AltHold: height error over it is the climb rate asked for (PX4 FW_T_ALT_TC)
+        pub alt_tc_s: f32 = 3.0 as "FW_T_ALT_TC", range 1.0..=10.0, unit "s";
+        /// AltHold: largest climb rate asked for, also the rate at full back pitch stick (PX4 FW_T_CLMB_MAX)
+        pub clmb_max_mps: f32 = 2.0 as "FW_T_CLMB_MAX", range 0.5..=15.0, unit "m/s";
+        /// AltHold: largest sink rate asked for, also the rate at full forward pitch stick (PX4 FW_T_SINK_MAX)
+        pub sink_max_mps: f32 = 2.0 as "FW_T_SINK_MAX", range 0.5..=15.0, unit "m/s";
+        /// AltHold: pitch integrator gain on the climb-rate error, rad per m/s of error and second over FW_AIRSPD_TRIM; it finds the pitch of level flight (PX4 FW_T_I_GAIN_PIT)
+        pub i_gain_pit: f32 = 0.4 as "FW_T_I_GAIN_PIT", range 0.0..=2.0;
+        /// AltHold: pitch from the climb-rate error, rad per rad of flight-path error (PX4 FW_T_PTCH_DAMP)
+        pub ptch_damp: f32 = 0.5 as "FW_T_PTCH_DAMP", range 0.0..=2.0;
+        /// AltHold: throttle added per m/s of climb asked for, negative in a descent: the energy a climb costs without an airspeed sensor
+        pub thr_clmb: f32 = 0.1 as "FW_T_THR_CLMB", range 0.0..=0.5, unit "s/m";
+        /// AltHold: lowest throttle; at it the pitch is capped at FW_FS_PITCH, at FW_THR_TRIM and above at FW_P_LIM_MAX (PX4 FW_THR_MIN)
+        pub thr_min: f32 = 0.2 as "FW_THR_MIN", range 0.0..=1.0;
+        /// AltHold: highest throttle (PX4 FW_THR_MAX)
+        pub thr_max: f32 = 1.0 as "FW_THR_MAX", range 0.0..=1.0;
+    }
+}
+
+oxi_params::group! {
+    /// Plane: launch detection, off by default (ADR-0052 section 6 item 1,
+    /// FW8): armed, the motor waits for a throw.
+    pub struct FwLaunchParams in "Plane launch detection", class PLANE {
+        /// Launch detection: 1 the motor stays stopped after arming until a throw is detected, 0 off (PX4 FW_LAUN_DETCN_ON)
+        pub detcn_on: i32 = 0 as "FW_LAUN_DETCN_ON", range 0..=1;
+        /// Launch detection: forward acceleration of a throw (PX4 FW_LAUN_AC_THLD)
+        pub ac_thld_mps2: f32 = 30.0 as "FW_LAUN_AC_THLD", range 5.0..=100.0, unit "m/s^2";
+        /// Launch detection: time the acceleration stays above the threshold (PX4 FW_LAUN_AC_T)
+        pub ac_t_s: f32 = 0.05 as "FW_LAUN_AC_T", range 0.0..=1.0, unit "s";
+        /// Launch detection: delay from the detection to the motor (PX4 FW_LAUN_MOT_DEL)
+        pub mot_del_s: f32 = 0.0 as "FW_LAUN_MOT_DEL", range 0.0..=10.0, unit "s";
+    }
+}
+
+oxi_params::group! {
     /// The vehicle class, in a build that carries more than one (DL71,
     /// ADR-0052 section 2 item 6).
     pub struct ClassParams in "Vehicle class" {

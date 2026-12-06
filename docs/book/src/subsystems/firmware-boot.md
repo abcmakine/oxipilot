@@ -100,10 +100,13 @@ starts at the top of the `[link] stack` region (`DTCM`, 128 KB) with
 `_stack_end` at its bottom. A table without `[link]` (the F405) links
 with `link/memory.x` as before.
 
-**CPU-only statics (DL401).** A `[[memory]]` region marked
-`cpu_statics = true` (the F405's 64 KB CCM data RAM at `0x10000000`,
-which no DMA controller reaches) is added to the generated `memory.x`
-with an output section `.oxi_cpu_bss` (NOLOAD) inserted before
+**CPU-only statics (DL401; placed by attribute, ADR-0058 RC1).** A
+static says what it needs and the MCU table says what each region
+offers: `oxi_board::mcu::place(table, Need::CpuOnly)` picks the first RAM
+region with `offers = ["cpu_only"]` (which requires `dma = []`) that the
+link does not already use (not the `[link]` data or stack region, not
+`[shared]`). On the F405 that is the 64 KB CCM data RAM at `0x10000000`;
+it is added to the generated `memory.x` with an output section `.oxi_cpu_bss` (NOLOAD) inserted before
 cortex-m-rt's `.bss`. It takes the input sections `.bss.oxi_cpu.*`:
 statics that are zero at start and only ever copied in and out by the
 CPU, never handed to a DMA (today the log's frame ring `log::RING`,
@@ -111,8 +114,12 @@ CPU, never handed to a DMA (today the log's frame ring `log::RING`,
 only `.bss`, so the start-up's `__pre_init` (`src/handover.rs`) zeroes
 `__soxi_cpu_bss..__eoxi_cpu_bss` before any Rust code runs; the region's
 clock (`CCMDATARAMEN`) is on at reset and OxiBoot leaves it on. A table
-without such a region (the H7) gets the two symbols equal and the
-statics fall into `.bss` as before. The point is the stack: on the F405
+without a spare CPU-only region gets the two symbols equal and the
+statics fall into `.bss` as before: the H7's DTCM offers `cpu_only` but
+is the stack's region, so on the H743 and H757 the rings stay in AXI
+SRAM. `Need::DmaReachable` (a DMA buffer) always gets the default data
+region, which the table check requires a DMA controller to reach; no
+code branches on a chip name. The point is the stack: on the F405
 it is what the 128 KB SRAM leaves above `.uninit`, and with the NN door
 (ADR-0054) it had shrunk to about 19 KB and overflowed into `.bss` at
 boot; with the two rings in CCM it is about 43 KB (GEPRC F405, 2026-12-03).

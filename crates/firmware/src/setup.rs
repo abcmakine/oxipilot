@@ -488,6 +488,12 @@ pub(crate) fn install_ctrl(
         load: LoadWindow::for_rate(loop_hz),
         yaw_osc: YawOsc::new(loop_hz),
     });
+    // The neural-network door's boot check (ADR-0054 NNe): what this
+    // image can feed the ports with.
+    #[cfg(feature = "nn")]
+    if let Some(c) = slot.as_mut() {
+        c.ap.set_nn_platform(nn::platform());
+    }
     // The plans (ADR-0057 NP1): the core's mission storage, the plans kept
     // on the parameter store's medium loaded and the mission offered to
     // the first step.

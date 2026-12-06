@@ -11,9 +11,9 @@ use core_types::nn::{NN_OUT_MAX, NnPort, NnPortState, NnPortStatus, NnResult, po
 use core_types::{GnssFix, GnssFixType, ImuSample, MagSample, ParamValue, RcInput, SensorId};
 
 const G: f32 = 9.806_65;
-const HASH: i32 = 0x0034_5678;
+pub(crate) const HASH: i32 = 0x0034_5678;
 
-fn rc8(throttle_us: u16, arm_us: u16) -> RcInput {
+pub(crate) fn rc8(throttle_us: u16, arm_us: u16) -> RcInput {
     let mut r = RcInput::default();
     r.channels[..6].copy_from_slice(&[1500, 1500, throttle_us, 1500, arm_us, 1500]);
     r.channel_count = 8;
@@ -22,7 +22,7 @@ fn rc8(throttle_us: u16, arm_us: u16) -> RcInput {
 
 /// One still step at `k` ms with GNSS and a compass, and `nn` as the
 /// network's result.
-fn step(a: &mut Autopilot, k: u64, r: RcInput, nn: Option<NnResult>) -> Outputs {
+pub(crate) fn step(a: &mut Autopilot, k: u64, r: RcInput, nn: Option<NnResult>) -> Outputs {
     let ts = Timestamp::from_micros(k * 1000);
     let imu = [ImuSample {
         t: ts,
@@ -66,7 +66,7 @@ fn step(a: &mut Autopilot, k: u64, r: RcInput, nn: Option<NnResult>) -> Outputs 
     )
 }
 
-fn set(a: &mut Autopilot, name: &str, v: i32) {
+pub(crate) fn set(a: &mut Autopilot, name: &str, v: i32) {
     tests::set_param(a, name, ParamValue::I32(v));
 }
 
@@ -90,7 +90,7 @@ fn flying(rate_ff_mode: i32) -> Autopilot {
 }
 
 /// A result for `port` from the snapshot of the step before (age 1).
-fn result(a: &Autopilot, port: NnPort, v: f32) -> NnResult {
+pub(crate) fn result(a: &Autopilot, port: NnPort, v: f32) -> NnResult {
     let mut y = [0.0; NN_OUT_MAX];
     y[..3].fill(v);
     #[allow(clippy::cast_possible_truncation)]

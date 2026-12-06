@@ -595,6 +595,19 @@ pub enum RejectReason {
     /// `ARM_POS_REQ` is 0 and there is no horizontal position (no GNSS fix
     /// yet): the horizontal fence and Return would be unavailable.
     NoPosition,
+    /// `NN_STRICT` 1 and an active neural-network port (`NN_<PORT>_MODE`
+    /// 2) whose model is not the one expected: the on-board runner's hash
+    /// is not `NN_<PORT>_HASH`, a runner input is outside the observation
+    /// vector, or the last result refused was another model's (ADR-0054).
+    NnModelMismatch,
+    /// `NN_STRICT` 1 and an active neural-network port whose source cannot
+    /// serve it: too slow for the port's maximum age, or over the board's
+    /// budget at `NN_DUTY_MAX` (ADR-0054 section 7).
+    NnBudget,
+    /// `NN_STRICT` 1 and an active neural-network port with no fresh valid
+    /// result: its source does not feed it or is silent (for the monitor:
+    /// nothing watches).
+    NnNoSource,
     /// The command needs the vehicle in the air (`DO_REPOSITION`,
     /// `DO_CHANGE_ALTITUDE`): on the ground take off first (ADR-0057 NP4).
     OnGround,
