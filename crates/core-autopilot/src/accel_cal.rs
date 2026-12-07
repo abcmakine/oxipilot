@@ -101,6 +101,13 @@ pub struct AccelCal {
 }
 
 impl AccelCal {
+    /// The step's clock was re-anchored to `t` (`clock.rs`): the time-out
+    /// and the side window after it are pulled back to it.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        self.last_progress = self.last_progress.min(t);
+        crate::clock::not_after(&mut self.window_start, t);
+    }
+
     /// A calibration starting at `t`.
     #[must_use]
     pub const fn new(t: Timestamp) -> Self {

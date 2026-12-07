@@ -145,6 +145,21 @@ fn secs(from: Timestamp, to: Timestamp) -> f32 {
 }
 
 impl BlindDescent {
+    /// The step's clock was re-anchored to `t` (`clock.rs`): the kept
+    /// times after it are pulled back to it, so the sink creep, the
+    /// settle time, a probe and its back-off do not stand still until the
+    /// clock catches up.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        self.start = self.start.min(t);
+        for s in [
+            &mut self.settled_since,
+            &mut self.probe,
+            &mut self.backoff_until,
+        ] {
+            crate::clock::not_after(s, t);
+        }
+    }
+
     /// A descent starting at `t` with the time bound `bound_s` ([`bound_s`]).
     #[must_use]
     pub const fn new(t: Timestamp, bound_s: f32) -> Self {

@@ -116,6 +116,9 @@ of `Autopilot` unless a crate is named.
    |
  1 time        t < last_t ?  -> TimeRegression; reject_params; handle_commands(clock_fault)
    |                            actuators held (armed) or safe; return
+   |           the TIME_REANCHOR_STEPS-th (20) such step in a row: TimeRegression,
+   |                            kept times after t pulled back to t, step accepted
+   |                            (a forward jump of the clock: clock.rs)
    |           bench profile armed for BENCH_ARM_LIMIT -> set_mode(Disarmed)
  2 sensors     each IMU sample: plausible -> imu_ok_t, GyroCal::add, AccelCal::add
    |                            (accel_cal_progress); else SensorRejected

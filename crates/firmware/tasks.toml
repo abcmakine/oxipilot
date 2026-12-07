@@ -444,63 +444,65 @@ writes = ["gnss"]
 reads = ["mavlink_usb", "radio_link", "osd"]
 share = "image"
 
-# log.rs (the hand-written rings: `Queue`, `FrameRing`, `StreamRing`, each
-# one producer and one consumer with acquire/release indices)
+# log.rs and log/ (the hand-written rings: `Queue`, `FrameRing`, `StreamRing`,
+# each one producer and one consumer with acquire/release indices)
 
 [[shared]]
-statics = ["log::STEPS"]
+statics = ["log::feed::STEPS"]
 writes = ["control"]
 reads = ["log_encoder"]
 share = "image"
 
 [[shared]]
-statics = ["log::RING"]
+statics = ["log::ring::RING"]
 writes = ["boot", "control", "log_encoder"]
 reads = ["log_writer", "mavlink_usb", "radio_link"]
 share = "core"
 work = "two producers (the control interrupt in replay mode, log_encoder in normal mode), exclusive only by the log mode chosen at boot: one ring per producer, or the exclusion in the type"
 
 [[shared]]
-statics = ["log::DL_REQ"]
+statics = ["log::download::DL_REQ"]
 writes = ["mavlink_usb", "radio_link"]
 reads = ["log_writer"]
 share = "core"
 work = "a one-producer queue that both links reach (only the USB link at run time): one producer"
 
 [[shared]]
-statics = ["log::DL_OUT"]
+statics = ["log::download::DL_OUT"]
 writes = ["log_writer"]
 reads = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "a one-consumer queue that both links reach (only the USB link at run time): one consumer"
 
 [[shared]]
-statics = ["log::STEPS_DROPPED", "log::FEED_MAX_US"]
+statics = ["log::feed::STEPS_DROPPED", "log::feed::FEED_MAX_US"]
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["log::PACE"]
+statics = ["log::feed::PACE"]
 writes = ["control"]
 reads = ["log_writer"]
 share = "image"
 
 [[shared]]
-statics = ["log::DL_ACTIVE"]
+statics = ["log::download::DL_ACTIVE"]
 writes = ["log_writer"]
 reads = ["hover_save", "mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["log::STATE", "log::FLIGHT", "log::WRITTEN_KB", "log::INPUTS_OFF",
-           "log::STREAM_DROPPED"]
+statics = ["log::writer::STATE", "log::writer::FLIGHT", "log::writer::WRITTEN_KB",
+           "log::writer::INPUTS_OFF",
+           "log::stream::STREAM_DROPPED"]
 writes = ["log_writer"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["log::MODE", "log::DEST", "log::REFUSED", "log::LOWERED_FROM"]
+statics = ["log::MODE", "log::dest::DEST", "log::dest::REFUSED",
+           "log::dest::LOWERED_FROM"]
 writes = ["boot"]
 reads = ["control", "log_writer", "mavlink_usb", "radio_link"]
 share = "image"
@@ -512,22 +514,23 @@ reads = ["log_writer"]
 share = "image"
 
 [[shared]]
-statics = ["log::STREAM"]
+statics = ["log::stream::STREAM"]
 writes = ["log_writer"]
 reads = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "a one-consumer ring that both links reach (only the USB link streams): one consumer"
 
 [[shared]]
-statics = ["log::STREAM_ON", "log::STREAM_GEN"]
+statics = ["log::stream::STREAM_ON", "log::stream::STREAM_GEN"]
 writes = ["mavlink_usb", "radio_link"]
 reads = ["log_writer"]
 share = "core"
 work = "the stream's switch, written by both links: one writer"
 
 [[shared]]
-statics = ["log::STREAM_STOPPED", "log::STREAM_BPS", "log::STREAM_WRITE_MAX_US",
-           "log::STREAM_CMD", "log::WARN_TURN"]
+statics = ["log::stream::STREAM_STOPPED", "log::stream::STREAM_BPS",
+           "log::stream::STREAM_WRITE_MAX_US",
+           "log::stream::STREAM_CMD", "log::status::WARN_TURN"]
 writes = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "link state written by both links: one copy per link"

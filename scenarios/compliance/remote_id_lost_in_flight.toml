@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Remote ID required; the transmitter goes silent in flight. After the
+# silence time-out the core raises RemoteIdFailed, once: an alarm only
+# (PX4 too), no forced mode, the vehicle keeps flying in AltHold. Landed
+# and disarmed, it would not arm again (remote_id_silent_refuses_arm).
+
+[scenario]
+name = "remote_id_lost_in_flight"
+description = "Remote ID required: the transmitter goes silent in flight, one RemoteIdFailed, the flight goes on"
+vehicle = "quad_x_2kg"
+duration_s = 16.0
+seed = 703
+remote_id_required = true
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 2.0
+kind = "remote_id"
+healthy = true
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 7.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 9.0
+kind = "remote_id_off"
+
+[[assert]]
+check = "events"
+event = "RemoteIdFailed"
+max = 0
+to_s = 9.0
+
+[[assert]]
+check = "events"
+event = "RemoteIdFailed"
+min = 1
+max = 1
+from_s = 9.0
+to_s = 13.0
+
+[[assert]]
+check = "events"
+event = "RemoteIdFailed"
+max = 1
+
+# An alarm only: AltHold all along, height held.
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.31
+
+[[assert]]
+check = "min_alt_m"
+min = 2.0
+from_s = 9.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0

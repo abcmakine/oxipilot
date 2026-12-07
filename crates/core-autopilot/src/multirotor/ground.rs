@@ -95,6 +95,13 @@ impl Default for GroundCue {
 }
 
 impl GroundCue {
+    /// The step's clock was re-anchored to `t` (`clock.rs`): the settle
+    /// time and a back-off after it are pulled back to it.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        crate::clock::not_after(&mut self.settled_since, t);
+        crate::clock::not_after(&mut self.backoff_until, t);
+    }
+
     /// No measurement yet.
     #[must_use]
     pub const fn new() -> Self {

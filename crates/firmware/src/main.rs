@@ -472,8 +472,11 @@ const FLASH_BASE: usize = layout::APP_START;
 const FIRMWARE_MAX: usize = layout::APP_LEN;
 // The vector table is in slot A (at most one header after its start), and
 // the board image is outside the firmware (build.rs, from the layout).
+// Written as two bounds on `APP_START`, not as its distance from `SLOT_A`:
+// under an interim bootloader or without a layout the two are equal, and a
+// distance of 0 made the check read as trivially true.
 const _: () =
-    assert!(layout::APP_START >= layout::SLOT_A && layout::APP_START - layout::SLOT_A <= 0x400);
+    assert!(layout::SLOT_A <= layout::APP_START && layout::APP_START <= layout::SLOT_A + 0x400);
 const _: () = assert!(
     layout::BOARD_IMAGE + platform_embassy::board::IMAGE_MAX <= FLASH_BASE
         || layout::BOARD_IMAGE >= FLASH_BASE + FIRMWARE_MAX
@@ -927,7 +930,7 @@ async fn main(_thread: Spawner) {
         }
     }
     handover::finish();
-    platform_embassy::dfu::check();
+    platform_embassy::dfu::check(layout::ROM_LOADER);
     let reset = core_reset(platform_embassy::watchdog::take_reset_cause());
     // Before the watchdog: a pending save erases flash (the CPU stalls).
     #[cfg(oxi_family = "stm32f4")]
@@ -1039,9 +1042,11 @@ async fn main(_thread: Spawner) {
     let osd_chip = image.as_ref().ok().and_then(osd::setup);
     io.spawn(
         io_main(
-            p.USB_OTG_FS,
-            p.PA12,
-            p.PA11,
+            UsbPeri {
+                otg: p.USB_OTG_FS,
+                dp: p.PA12,
+                dm: p.PA11,
+            },
             assignment,
             baro,
             compass,

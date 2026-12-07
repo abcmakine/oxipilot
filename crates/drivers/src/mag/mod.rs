@@ -169,13 +169,30 @@ fn attempt<S, B: I2c>(
     addr: u8,
     sensor: SensorId,
 ) -> Result<crate::MagDevice<S, B>, B> {
-    use crate::MagDevice as M;
     // One arm per driver: create, identify, hand the bus back on failure.
+    // Defined only when an arm below is compiled (the same ids), so a
+    // board with no I2C compass carries no unused macro.
+    #[cfg(any(
+        oxi_driver = "qmc5883l",
+        oxi_driver = "ist8310",
+        oxi_driver = "lis3mdl",
+        oxi_driver = "hmc5883l",
+        oxi_driver = "ak09916",
+        oxi_driver = "rm3100",
+        oxi_driver = "ak09940a",
+        oxi_driver = "ak8963",
+        oxi_driver = "ist8308",
+        oxi_driver = "qmc5883p",
+        oxi_driver = "iis2mdc",
+        oxi_driver = "lsm303agr",
+        oxi_driver = "mmc5983ma",
+        oxi_driver = "bmm150",
+    ))]
     macro_rules! attempt {
         ($module:ident, $variant:ident) => {{
             let mut d = $module::Driver::new(bus, addr, sensor);
             if d.init().is_ok() {
-                return Ok(M::$variant(d));
+                return Ok(crate::MagDevice::$variant(d));
             }
             Err(d.release())
         }};

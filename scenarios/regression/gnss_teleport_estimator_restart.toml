@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# A receiver that "teleports": on the ground, disarmed, the reported
+# position jumps 9 km north and 9 km east (12.7 km) and stays there. The
+# filter refuses it, then resets its position to the receiver, and its
+# health check restarts it once (EstimatorDiverged; seen 2026-12-07 with
+# a PositionReset beside it, 13..20 s after the jump; which limit of the
+# health check trips is not traced here). A restart is never silent and
+# happens once, not in a loop; the attitude and heading survive it. The
+# position then follows the receiver: 12.7 km off the truth, which is
+# what the receiver says.
+
+[scenario]
+name = "gnss_teleport_estimator_restart"
+description = "A 12.7 km GNSS jump on the ground: one position reset, one estimator restart, the attitude and heading kept"
+vehicle = "quad_x_2kg"
+duration_s = 40.0
+seed = 5
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "offset"
+offset_m = [9000.0, 9000.0]
+
+[[assert]]
+check = "events"
+event = "EstimatorDiverged"
+max = 0
+to_s = 15.0
+
+[[assert]]
+check = "events"
+event = "EstimatorDiverged"
+min = 1
+max = 1
+from_s = 15.0
+to_s = 25.0
+
+# Once, not in a loop.
+[[assert]]
+check = "events"
+event = "EstimatorDiverged"
+max = 1
+
+[[assert]]
+check = "events"
+event = "PositionReset"
+min = 1
+max = 1
+
+# The heading survives the restart (the error is the sim field's ~4.4°
+# declination the core is not told).
+[[assert]]
+check = "max_heading_error_deg"
+max = 8.0
+from_s = 26.0
+
+# The position follows the receiver.
+[[assert]]
+check = "max_pos_error_m"
+min = 12000.0
+max = 13500.0
+from_s = 30.0
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"

@@ -209,11 +209,12 @@ pub(crate) async fn handle_command(
         result::DENIED
     } else if replug {
         result::ACCEPTED
-    } else if rom && layout::STARTER == Starter::Interim {
+    } else if rom && (layout::STARTER == Starter::Interim || layout::ROM_LOADER.is_none()) {
         // ADR-0033 BC7e: under the bootloader the board shipped with
         // (ADR-0042 9.2 stage 1) nothing of ours may reach its sectors, and
         // the chip's ROM loader could write them; the board is reloaded
-        // through that bootloader (param1 3) only.
+        // through that bootloader (param1 3) only. A chip whose MCU table
+        // gives no `[rom_loader]` has no address to jump to.
         result::UNSUPPORTED
     } else if dfu {
         #[allow(clippy::float_cmp, reason = "exact protocol values")]

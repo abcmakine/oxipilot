@@ -49,30 +49,35 @@ impl Autopilot {
     ///
     /// On a breach in the air the configured action is forced; on the
     /// ground only the event is raised and the landed vehicle disarms as
-    /// usual.
+    /// usual. The breach is an edge, the verdict a state: a breach first
+    /// seen on the ground has its action forced at take-off, while the
+    /// verdict is still outside (as on a fresh breach in the air).
     pub(crate) fn supervise_fence(&mut self, t: Timestamp, events: &mut EventQueue) {
         if let Some(zone) = self.fence_step.breached {
             events.push(t, Event::GeofenceBreach { zone });
-            let action = self.compliance.config().geofence.action;
-            if !self.landed && action != FenceAction::Warn {
-                self.fence_forced = true;
-                if self.bat_forced || self.landing_now() {
-                    // A battery action in force is not replaced: it brings
-                    // the vehicle down (or home) on a pack that cannot
-                    // wait. A landing under way is not replaced by Return
-                    // either (PX4's failsafe: "if already landing, do not go
-                    // into Return"; D7c). Manual modes stay refused outside
-                    // the fence.
-                } else if action == FenceAction::Return && self.can_return(t) {
-                    if self.mode != FlightMode::ReturnToLaunch {
-                        self.enter_return(t, events);
-                    }
-                } else if self.mode != FlightMode::SafetyOverride || self.fs_hold {
-                    // PX4: brake, then land where it stopped; flying back
-                    // to the breach point would take it inside before the
-                    // touchdown (ADR-0035).
-                    self.forced_landing(t, events);
+        }
+        let action = self.compliance.config().geofence.action;
+        // A fresh breach, or one held since it was seen on the ground.
+        let unacted = self.fence_step.breached.is_some()
+            || (!self.fence_forced && self.fence_step.verdict.geofence.is_outside());
+        if unacted && !self.landed && action != FenceAction::Warn {
+            self.fence_forced = true;
+            if self.bat_forced || self.landing_now() {
+                // A battery action in force is not replaced: it brings
+                // the vehicle down (or home) on a pack that cannot
+                // wait. A landing under way is not replaced by Return
+                // either (PX4's failsafe: "if already landing, do not go
+                // into Return"; D7c). Manual modes stay refused outside
+                // the fence.
+            } else if action == FenceAction::Return && self.can_return(t) {
+                if self.mode != FlightMode::ReturnToLaunch {
+                    self.enter_return(t, events);
                 }
+            } else if self.mode != FlightMode::SafetyOverride || self.fs_hold {
+                // PX4: brake, then land where it stopped; flying back
+                // to the breach point would take it inside before the
+                // touchdown (ADR-0035).
+                self.forced_landing(t, events);
             }
         }
         if let Some(zone) = self.fence_step.escalated

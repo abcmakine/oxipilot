@@ -501,3 +501,9 @@ marked "not used" was not used on `main` when the log was split
 | DL436 | 2026-12-05 | Worker session | NP6: the fence plan reaches the core as `Inputs::fence` into lent storage; firmware `try_lock` on a version flag; whole polygons checked at upload; STEP tag bit 1 |
 | DL437 | 2026-12-05 | Worker session | NP6: `GF_PREDICT` 1 judges the plan where the vehicle would stop; a plan breach ends a margin back inside; cylinder not predicted |
 | DL438 | 2026-12-05 | Worker session | NP6: arming outside the fence refused as `OutsideFence` (29), before `ComplianceDenied` |
+| DL439 | 2026-12-07 | Coordinator | A geofence breach first seen armed on the ground is acted on at take-off; on the ground the event only |
+| DL440 | 2026-12-07 | Coordinator | 20 consecutive regressed stamps re-anchor the step's clock and pull the kept times back; a forward jump no longer freezes the step |
+| DL441 | 2026-12-07 | Coordinator | The ROM loader's address from the MCU table through `layout.rs`; no section, no ROM-loader command |
+| DL442 | 2026-12-07 | Coordinator | F4 SPI flag waits bounded (20 000 polls), `SpiTimeout` as on the H7 |
+| DL443 | 2026-12-07 | Coordinator | `fmt` and `lint` cover the firmware and platform crates; `size` and `hotpath` fail when nothing was measured |
+| DL444 | 2026-12-07 | Coordinator | `core-autopilot` `tests.rs` split by topic into `tests_<topic>.rs` (moves only) |

@@ -9,22 +9,23 @@
 //!
 //! # Layout
 //!
-//! One directory per driver family, one file per chip or protocol:
+//! One directory per driver family, one file per chip or protocol (or per
+//! register map several chips share: `imu::icm426xx`, `imu::icm206xx`):
 //!
 //! | Family | Contract | Drivers |
 //! |---|---|---|
 //! | [`imu`] | [`Imu`] | `icm42688p`, `bmi088`, `mpu6000`, `icm20602`, `icm20948`, `icm20649`, `icm20608g`, `icm20689`, `iam20680hp`, `mpu6500`, `mpu9250`, `icm42605`, `icm40609d`, `iim42652`, `iim42653`, `icm42670p`, `lsm6dsv`, `lsm9ds1`, `adis16470`, `adis16477`, `adis16507` (+ `mock` for tests) |
 //! | [`baro`] | [`Baro`] | `dps310`, `bmp280`, `bmp388`, `ms5611`, `bmp581`, `icp101xx`, `icp201xx`, `lps22hb`, `lps33hw`, `lps25h` ([`baro::lps`]), `ms5837`, `spl06`, `spa06`, `mpc2520`, `tcbp001ta` ([`baro::spl`]), `mpl3115a2` |
 //! | [`mag`] | [`Mag`] | `qmc5883l`, `ist8310`, `lis3mdl`, `hmc5883l`, `ak09916` (I2C, or SPI inside an ICM-20948), `rm3100` (+ [`mag::probe`]) |
-//!
-//! Which of them have run on a real board is the manifest's `verified`
-//! flag; the others were written from the datasheet and are tested on the
-//! host only.
 //! | [`gnss`] | [`Gnss`] | `ubx` |
 //! | [`rc`] | [`Rc`] | `crsf`, `sbus` |
 //! | [`esc`] | (encoding only) | `dshot`, `brushed` (duty, timer period) |
 //! | [`osd`] | (character writes) | `max7456` (also AT7456E) |
 //! | [`usb`] | (decisions only) | [`usb::OutWatch`]: when to re-arm an OTG OUT endpoint; [`usb::InWatch`]: when to re-attach after the IN direction stopped |
+//!
+//! Which of them have run on a real board is the manifest's `verified`
+//! flag; the others were written from the datasheet and are tested on the
+//! host only.
 //!
 //! # Dispatch (ADR-0007)
 //!

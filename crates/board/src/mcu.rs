@@ -1231,6 +1231,16 @@ mod tests {
     }
 
     #[test]
+    fn each_chip_gives_its_own_rom_loader_address() {
+        // The firmware jumps to this address (`platform_embassy::dfu`):
+        // the F4 and H7 system memories are not at the same place.
+        let rom = |name: &str| table(name).rom_loader.map(|r| r.address);
+        assert_eq!(rom("stm32f405"), Some(0x1FFF_0000));
+        assert_eq!(rom("stm32h743"), Some(0x1FF0_0000));
+        assert_eq!(rom("esp32"), Some(0x4000_0000));
+    }
+
+    #[test]
     fn the_esp32_table_passes_and_its_layout_resolves_without_an_id_register() {
         let m = table("esp32");
         assert_eq!(check_table(&m), Vec::<String>::new());

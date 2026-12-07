@@ -507,10 +507,20 @@ fn a_static_missing_from_the_inventory_fails_the_run() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("inventory_src");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    for e in std::fs::read_dir(repo_root().join("crates/firmware/src")).unwrap() {
-        let p = e.unwrap().path();
-        std::fs::copy(&p, dir.join(p.file_name().unwrap())).unwrap();
+    // The source has folders (a topic split into files): copied whole.
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let p = e.unwrap().path();
+            let dest = to.join(p.file_name().unwrap());
+            if p.is_dir() {
+                copy_tree(&p, &dest);
+            } else {
+                std::fs::copy(&p, &dest).unwrap();
+            }
+        }
     }
+    copy_tree(&repo_root().join("crates/firmware/src"), &dir);
     let led = dir.join("led.rs");
     let text = std::fs::read_to_string(&led).unwrap();
     std::fs::write(

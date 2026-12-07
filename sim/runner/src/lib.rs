@@ -277,6 +277,9 @@ pub struct Sim {
     watchdog: watchdog::VirtualWatchdog,
     /// Fault injection: the core is not stepped before this time (a hang).
     hung_until_us: Option<u64>,
+    /// Fault injection: the next step's time is stamped this far ahead of
+    /// the simulation's (a clock that jumps forward once, [`Sim::jump_clock`]).
+    clock_jump_us: u64,
     /// Last core output; held on the actuators while the core hangs.
     last_outputs: Outputs,
     watchdog_resets: u32,
@@ -465,6 +468,7 @@ impl Sim {
             pending_fence: None,
             watchdog: watchdog::VirtualWatchdog::new(watchdog::WATCHDOG_TIMEOUT_US, 0),
             hung_until_us: None,
+            clock_jump_us: 0,
             last_outputs: Outputs::default(),
             watchdog_resets: 0,
             battery: cfg.battery.map(sim_vehicles::battery::Battery::new),
@@ -727,6 +731,15 @@ impl Sim {
         self.hung_until_us = Some(self.k * self.period_us + for_us);
     }
 
+    /// Fault injection: the next step reaches the core stamped `by_us` after
+    /// the simulation's time (its samples keep their own stamps), and the
+    /// steps after it at the simulation's time again: a clock that jumped
+    /// forward once and came back, so the core sees a run of steps before
+    /// the last one it accepted (`Event::TimeRegression`).
+    pub fn jump_clock(&mut self, by_us: u64) {
+        self.clock_jump_us = by_us;
+    }
+
     /// How many times the virtual watchdog restarted the autopilot.
     #[must_use]
     pub const fn watchdog_resets(&self) -> u32 {
@@ -874,7 +887,7 @@ impl Sim {
             ..Inputs::empty()
         };
 
-        let t = Timestamp::from_micros(t_us);
+        let t = Timestamp::from_micros(t_us + core::mem::take(&mut self.clock_jump_us));
         let hung = self.hung_until_us.is_some_and(|until| t_us < until);
         if !hung {
             self.hung_until_us = None;

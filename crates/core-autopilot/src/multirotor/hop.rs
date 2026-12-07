@@ -75,6 +75,13 @@ pub enum Level {
 }
 
 impl Hop {
+    /// The step's clock was re-anchored to `t` (`clock.rs`): a start
+    /// after it is pulled back to it, so the profile does not stand still
+    /// until the clock catches up.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        self.start = self.start.min(t);
+    }
+
     /// A hop starting at `t` from `idle` with clamped arguments
     /// ([`clamp_args`]).
     #[must_use]

@@ -125,8 +125,9 @@ const NO_ANSWER: u8 = 0;
 static ASK: AtomicU32 = AtomicU32::new(0);
 /// The control interrupt's answer to [`ASK`]: the index and the core's
 /// item there (`None`: it has none).
-static GOT: IsrMutex<CriticalSectionRawMutex, Cell<Option<(u16, Option<MissionItem>)>>> =
-    IsrMutex::new(Cell::new(None));
+static GOT: IsrMutex<CriticalSectionRawMutex, Cell<Option<Got>>> = IsrMutex::new(Cell::new(None));
+/// One answer in [`GOT`]: the index asked for and the core's item there.
+type Got = (u16, Option<MissionItem>);
 /// How long a download waits for the control interrupt, in 250 µs polls.
 const ASK_POLLS: u32 = 80;
 

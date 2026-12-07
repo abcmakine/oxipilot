@@ -55,5 +55,17 @@ gate): `commanded_hop_and_land`, `link_loss_in_hover`,
 `link_loss_on_the_ground` (`command` and `gcs_link_up` / `gcs_link_down`
 events; [Testing](../contributing/testing.md#scenarios)).
 
+Other event kinds (the format's authority is the module comment of
+`sim/runner/src/scenario.rs`): `param` (`param`, `value`: the ground
+station sets a parameter, which the core may refuse;
+`scenarios/gcs/param_rejected_return_alt.toml`); `remote_id`
+(`healthy`) and `remote_id_off` (the transmitter reports every step, or
+goes silent), with `remote_id_required = true` in `[scenario]` making
+the core need it to arm
+(`scenarios/compliance/remote_id_silent_refuses_arm.toml`);
+`clock_jump` (`jump_s`: the next step is stamped that far ahead, the
+following ones on time again;
+`scenarios/regression/clock_jump_10s_rc_loss.toml`).
+
 What each of these proves and how to read a failure:
 [Testing and measuring](../contributing/testing.md).

@@ -21,8 +21,10 @@ summarised in [Validation](../architecture/validation.md).
 
 Every crate tests itself on the host. Where they are:
 
-- **Core:** `crates/core-autopilot/src/tests.rs` (arming, modes, failsafe,
-  calibrations, switches, landing; the largest set), `params.rs` (table
+- **Core:** `crates/core-autopilot/src/tests_<topic>.rs`, one file per
+  topic (arming, failsafe, calibration, rc, land, manual, ...; the largest
+  set; `tests.rs` keeps the shared helpers and the `step()` contract
+  tests: the first step, time going backwards, determinism), `params.rs` (table
   rules), `crates/core-estimator/src/tests.rs` (Jacobians against numeric
   derivatives, the rate split against the per-sample filter, health),
   `crates/core-math/src/tests.rs`, and tests inside `core-control`,
@@ -134,7 +136,11 @@ simulation origin, `{ item = "land" }`, `{ item = "return" }`;
 `scenarios/mission/`); `rc` with `sticks = [roll, pitch, throttle,
 yaw]` in µs, a transmitter that sends them from then on, and `rc_off`;
 `gcs_link_up` / `gcs_link_down`, a ground station's 1 Hz
-heartbeat starting or stopping; `motor_fault`), and `[[assert]]` checks (`mode`,
+heartbeat starting or stopping; `motor_fault`; `param` with `param` and
+`value`, a ground station's parameter write; `remote_id` with `healthy`
+and `remote_id_off`, what the Remote ID transmitter reports (with
+`remote_id_required = true` in `[scenario]`, the default arming path);
+`clock_jump` with `jump_s`, one step stamped that far ahead), and `[[assert]]` checks (`mode`,
 `events` with an `event` name and `severity`, `dropped_events`,
 `samples`, `max_alt_m`, `min_alt_m`, `touchdown_time_s`,
 `touchdown_speed_mps`, `no_touchdown`, `max_motor_cmd`, `max_tilt_deg`,

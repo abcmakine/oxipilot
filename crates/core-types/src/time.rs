@@ -69,31 +69,50 @@ impl Timestamp {
 
     /// Difference between `self` and `earlier`. Negative if `earlier` is larger;
     /// sensor timestamps arriving out of order is a real situation and
-    /// is not silently clipped to zero.
+    /// is not silently clipped to zero. Total: a difference beyond the
+    /// `i64` range saturates (only a corrupt stamp can be that far away).
     #[must_use]
+    #[allow(
+        clippy::cast_possible_wrap,
+        reason = "the magnitude is at most i64::MAX when cast"
+    )]
     pub const fn duration_since(self, earlier: Self) -> Duration {
-        Duration {
-            micros: self.micros as i64 - earlier.micros as i64,
-        }
-    }
-
-    /// Adds a duration; saturates on overflow.
-    #[must_use]
-    pub const fn saturating_add(self, d: Duration) -> Self {
-        let sum = self.micros as i64 + d.micros;
-        Self {
-            micros: if sum < 0 { 0 } else { sum as u64 },
-        }
-    }
-
-    /// Adds a duration; `None` on overflow.
-    #[must_use]
-    pub const fn checked_add(self, d: Duration) -> Option<Self> {
-        let sum = self.micros as i64 + d.micros;
-        if sum < 0 {
-            None
+        const MAX: u64 = u64::MAX >> 1; // i64::MAX
+        let micros = if self.micros >= earlier.micros {
+            let d = self.micros - earlier.micros;
+            if d > MAX { i64::MAX } else { d as i64 }
         } else {
-            Some(Self { micros: sum as u64 })
+            let d = earlier.micros - self.micros;
+            if d > MAX { i64::MIN } else { -(d as i64) }
+        };
+        Duration { micros }
+    }
+
+    /// Adds a duration; saturates at zero and at the largest time.
+    #[must_use]
+    #[allow(clippy::cast_sign_loss, reason = "d.micros is not negative there")]
+    pub const fn saturating_add(self, d: Duration) -> Self {
+        Self {
+            micros: if d.micros >= 0 {
+                self.micros.saturating_add(d.micros as u64)
+            } else {
+                self.micros.saturating_sub(d.micros.unsigned_abs())
+            },
+        }
+    }
+
+    /// Adds a duration; `None` below zero or past the largest time.
+    #[must_use]
+    #[allow(clippy::cast_sign_loss, reason = "d.micros is not negative there")]
+    pub const fn checked_add(self, d: Duration) -> Option<Self> {
+        let sum = if d.micros >= 0 {
+            self.micros.checked_add(d.micros as u64)
+        } else {
+            self.micros.checked_sub(d.micros.unsigned_abs())
+        };
+        match sum {
+            Some(micros) => Some(Self { micros }),
+            None => None,
         }
     }
 }
@@ -277,6 +296,19 @@ mod tests {
     }
 
     #[test]
+    fn a_difference_beyond_the_signed_range_saturates_instead_of_overflowing() {
+        let far = Timestamp::from_micros(u64::MAX);
+        let near = Timestamp::ZERO;
+        assert_eq!(far.duration_since(near).as_micros(), i64::MAX);
+        assert_eq!(near.duration_since(far).as_micros(), i64::MIN);
+        // At the edge of the range the difference is still exact.
+        let edge = Timestamp::from_micros(u64::MAX >> 1);
+        assert_eq!(edge.duration_since(near).as_micros(), i64::MAX);
+        assert_eq!(near.duration_since(edge).as_micros(), -i64::MAX);
+        assert_eq!((far - far).as_micros(), 0);
+    }
+
+    #[test]
     fn period_from_frequency() {
         assert_eq!(Duration::from_hz(1000.0).as_micros(), 1_000);
         assert_eq!(Duration::from_hz(400.0).as_micros(), 2_500);
@@ -306,5 +338,24 @@ mod tests {
             Timestamp::ZERO
         );
         assert_eq!(t.checked_add(Duration::from_micros(-500)), None);
+    }
+
+    #[test]
+    fn adding_to_a_time_past_the_signed_range_does_not_overflow() {
+        let far = Timestamp::from_micros(u64::MAX - 10);
+        let max = Duration::from_micros(i64::MAX);
+        assert_eq!(far.saturating_add(max), Timestamp::from_micros(u64::MAX));
+        assert_eq!(far.checked_add(max), None);
+        // Still exact where it fits, both ways, from a time above i64::MAX.
+        let d = Duration::from_micros(5);
+        assert_eq!(far + d, Timestamp::from_micros(u64::MAX - 5));
+        assert_eq!(
+            far.checked_add(-d),
+            Some(Timestamp::from_micros(u64::MAX - 15))
+        );
+        assert_eq!(
+            Timestamp::ZERO.saturating_add(Duration::from_micros(i64::MIN)),
+            Timestamp::ZERO
+        );
     }
 }

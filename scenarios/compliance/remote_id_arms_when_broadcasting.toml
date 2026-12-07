@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The firmware's default multirotor arming path: Remote ID required
+# (`ComplianceConfig::regulated`), not the SITL profile. The transmitter
+# reports healthy from 2 s; the arm at 5 s is accepted and the vehicle
+# takes off in AltHold. No Remote ID failure is raised.
+
+[scenario]
+name = "remote_id_arms_when_broadcasting"
+description = "Remote ID required: a healthy transmitter lets it arm and fly"
+vehicle = "quad_x_2kg"
+duration_s = 12.0
+seed = 701
+remote_id_required = true
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 2.0
+kind = "remote_id"
+healthy = true
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "AltHold"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1900, 1500]
+
+[[events]]
+t_s = 7.5
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[assert]]
+check = "events"
+event = "ArmRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "RemoteIdFailed"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "AltHold"
+from_s = 5.31
+
+[[assert]]
+check = "max_alt_m"
+min = 2.0

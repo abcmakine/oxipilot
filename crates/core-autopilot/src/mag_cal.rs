@@ -125,6 +125,12 @@ fn vmax(a: Vec3, b: Vec3) -> Vec3 {
 }
 
 impl MagCal {
+    /// The step's clock was re-anchored to `t` (`clock.rs`): a start after
+    /// it is pulled back to it, so the time-out runs from there.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        self.start = self.start.min(t);
+    }
+
     /// A calibration starting at `t`.
     #[must_use]
     pub const fn new(t: Timestamp) -> Self {

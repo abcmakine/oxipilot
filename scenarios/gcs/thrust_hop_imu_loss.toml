@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The hop of thrust_hop.toml with a 3 s hold, and the IMU goes silent
+# during the ramp at 6.5 s. Without the attitude the hop is not flown on:
+# once the IMU's loss cut-off (1 s) has passed, supervision ends it
+# (HopEnd::AttitudeLost, `supervise.rs`), during the hold and 2.5 s
+# before the hold's own end (10.0 s); it starts no failsafe of its own
+# and the vehicle is down and disarmed by itself. The scenario format
+# counts ThrustHopEnded but cannot read its reason: the timing is what
+# tells this end from the others.
+
+[scenario]
+name = "thrust_hop_imu_loss"
+description = "Nano, IMU lost during a thrust hop: the hop ends at the loss cut-off, well before its hold would"
+vehicle = "quad_nano"
+duration_s = 14.0
+seed = 72
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0, GYRO_LPF_HZ = 100.0, GYRO_DLPF_HZ = 70.0, AIRMODE = 1 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "thrust_hop"
+ceiling = 0.72
+ramp_s = 1.5
+hold_s = 3.0
+
+[[events]]
+t_s = 6.5
+kind = "sensor_fault"
+target = "imu0"
+mode = "off"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "ThrustHopStarted"
+min = 1
+max = 1
+
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+max = 0
+to_s = 7.39
+
+# Ended at the IMU's loss cut-off, 1 s after the loss, in the hold.
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+min = 1
+max = 1
+from_s = 7.4
+to_s = 7.6
+
+[[assert]]
+check = "events"
+event = "ThrustHopEnded"
+max = 1
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 13.0
