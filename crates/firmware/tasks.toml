@@ -599,13 +599,13 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["dual_core::OPTSR", "dual_core::BOOT4", "dual_core::GCR"]  # two-core MCUs only (ADR-0031 P7)
+statics = ["dual_core::OPTSR", "dual_core::BOOT4", "dual_core::GCR", "dual_core::RELEASE"]  # two-core MCUs only (ADR-0031 P7)
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["dual_core::SHARED_DATA"]  # embassy's record for the second image; SRAM4 from P8
+statics = ["dual_core::SHARED_DATA"]  # embassy's record for the second image, in [shared] (SRAM4)
 writes = ["boot"]
 reads = []
 share = "image"

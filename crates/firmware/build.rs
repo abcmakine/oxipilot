@@ -181,6 +181,7 @@ fn main() {
         ),
     };
     let text = with_cpu_statics(&table, &mcu, &text);
+    let text = with_shared(&table, &mcu, &text);
     // The board image's address for the platform layer
     // (`platform_embassy::board`), from the same layout.
     let text = format!("{text}\n__oxi_board_image = {image:#010x};\n");
@@ -509,6 +510,38 @@ fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> St
          __soxi_cpu_bss = .;\n    *(.bss.oxi_cpu.*);\n    . = ALIGN(4);\n    \
          __eoxi_cpu_bss = .;\n  }} > {}\n}}\nINSERT BEFORE .bss;\n",
         r.name
+    );
+    t
+}
+
+/// The region both images of a two-core MCU map (`[shared]`, ADR-0031
+/// P6, ADR-0033 BC8) added to `memory.x`: its MEMORY line and a NOLOAD
+/// output section at its start that takes `.oxi_shared` (embassy's
+/// `SharedData`, `src/dual_core.rs`). The M4 image's link script puts the
+/// same section at the same address; the assert keeps it there. An MCU
+/// without `[shared]` gets nothing.
+fn with_shared(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String {
+    let Some(r) = &table.shared else {
+        return text.to_string();
+    };
+    let end = text
+        .find("MEMORY")
+        .and_then(|m| text[m..].find('}').map(|c| m + c))
+        .unwrap_or_else(|| panic!("mcu/{mcu}.toml: memory.x has no MEMORY block"));
+    let mut t = String::from(&text[..end]);
+    let _ = writeln!(
+        t,
+        "  {} : ORIGIN = {:#010x}, LENGTH = {:#x}  /* [shared]: both images */",
+        r.region, r.origin, r.length
+    );
+    t.push_str(&text[end..]);
+    let _ = write!(
+        t,
+        "\nSECTIONS\n{{\n  .oxi_shared {o:#010x} (NOLOAD) : ALIGN(8)\n  {{\n    \
+         KEEP(*(.oxi_shared .oxi_shared.*));\n  }} > {r}\n}}\nINSERT AFTER .bss;\n\
+         ASSERT(ADDR(.oxi_shared) == {o:#010x}, \"the shared section moved\");\n",
+        o = r.origin,
+        r = r.region
     );
     t
 }

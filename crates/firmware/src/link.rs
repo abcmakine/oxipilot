@@ -272,7 +272,7 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     #[cfg(oxi_dual_core)]
                     let cores_slot = slots;
                     #[cfg(oxi_dual_core)]
-                    let slots = slots + 1;
+                    let slots = slots + dual_core::LINES;
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
                     let slots = slots + plainbench::LINES;
@@ -293,7 +293,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                             sensors_h7::text(s - h7_first)
                         }
                         #[cfg(oxi_dual_core)]
-                        s if s == cores_slot => dual_core::text(),
+                        s if s >= cores_slot && s < cores_slot + dual_core::LINES => {
+                            dual_core::text(s - cores_slot)
+                        }
                         #[cfg(oxi_traffic)]
                         s if Some(s) == traffic_slot => {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
