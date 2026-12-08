@@ -55,6 +55,8 @@ pub mod boot_request;
 #[cfg(feature = "stm32h7")]
 #[path = "h7/clock.rs"]
 pub mod clock;
+#[cfg_attr(feature = "k3", path = "k3/cycles.rs")]
+pub mod cycles;
 #[cfg(not(feature = "k3"))]
 pub mod dfu;
 #[cfg(feature = "stm32h7")]
