@@ -4,6 +4,10 @@
 
 use super::*;
 
+#[cfg_attr(oxi_family = "k3", path = "commands/reset_k3.rs")]
+mod reset;
+pub(crate) use reset::*;
+
 /// The core command a `COMMAND_LONG` asks for: arm and disarm
 /// (`COMPONENT_ARM_DISARM`, param1 exactly 1 or 0) or a flight mode
 /// (`DO_SET_MODE`, param2 = `custom_mode`, an exact integer 1..=7) or
@@ -207,6 +211,10 @@ pub(crate) async fn handle_command(
         // They stop the control loop or drop the ground link: never in
         // flight.
         result::DENIED
+    } else if (dfu || restart || replug) && !RESET_BY_COMMAND {
+        // A family whose core is restarted by another (ADR-0059: Linux
+        // restarts the K3's R5F) has none of these.
+        result::UNSUPPORTED
     } else if replug {
         result::ACCEPTED
     } else if rom && (layout::STARTER == Starter::Interim || layout::ROM_LOADER.is_none()) {
@@ -373,10 +381,10 @@ pub(crate) async fn handle_command(
         // while the host is gone, so a packet is waiting in the USB core
         // exactly as after a real pull with a battery in.
         embassy_time::Timer::after_millis(20).await;
-        pac::USB_OTG_FS.dctl().modify(|w| w.set_sdis(true));
+        usb_attach(false);
         send_ack(c.command, result::ACCEPTED, class, seq).await;
         embassy_time::Timer::after_millis(2000).await;
-        pac::USB_OTG_FS.dctl().modify(|w| w.set_sdis(false));
+        usb_attach(true);
     }
     if hang && !armed {
         // After the ACK is out, so the ground station sees it accepted.
@@ -513,23 +521,6 @@ pub(crate) async fn send_ack(command: u16, r: u8, class: &mut Transport, seq: &m
 /// OxiBoot, so param1 3 ("stay in the bootloader") never goes there on a
 /// board with a layout. For OxiBoot's first install and recovery.
 pub(crate) const ROM_LOADER_PARAM1: f32 = 97.0;
-
-/// Carries out an accepted reboot ([`WANT_DFU`], else a plain one).
-/// Under OxiBoot it writes the request word first (`STAY` to stay on USB,
-/// `BOOT` so a plain reboot starts the firmware without OxiBoot's USB
-/// wait); under an interim bootloader its stay value; on a board without a
-/// layout the ROM loader is the bootloader.
-pub(crate) fn reboot(dfu: u8) -> ! {
-    use platform_embassy::boot_request;
-    match (dfu, layout::STARTER) {
-        (TO_ROM_LOADER, _) | (TO_BOOTLOADER, Starter::Direct) => {
-            platform_embassy::dfu::reboot_to_rom_loader()
-        }
-        (TO_BOOTLOADER, _) => boot_request::reset_with(layout::STAY_WORD),
-        (_, Starter::OxiBoot) => boot_request::reset_with(oxi_board::boot_request::BOOT),
-        _ => cortex_m::peripheral::SCB::sys_reset(),
-    }
-}
 
 /// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 value for the bench
 /// watchdog test (not a MAVLink value; refused while armed).

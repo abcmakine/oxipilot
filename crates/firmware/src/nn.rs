@@ -358,7 +358,7 @@ pub async fn runner() -> ! {
                 None => unknown = unknown.saturating_add(1),
             }
         }
-        let cycles = cortex_m::peripheral::DWT::cycle_count;
+        let cycles = platform_embassy::cycles::count;
         let mut busy: u32 = 0;
         let t0 = cycles();
         let pass = core_nn::pass::Pass::start(&m::MODEL, &x);

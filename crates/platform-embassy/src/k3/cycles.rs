@@ -14,3 +14,6 @@ pub fn count() -> u32 {
     let low = embassy_k3::gtc::now() as u32;
     low
 }
+
+/// Nothing to start: the GTC runs from reset.
+pub fn start() {}
