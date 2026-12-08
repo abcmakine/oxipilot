@@ -247,7 +247,7 @@ pub struct LinkDef {
 
 /// MCU families the platform layer has (or is getting) an implementation
 /// for (ADR-0033 Decision 1): the value of `[mcu] family`.
-pub const FAMILIES: &[&str] = &["stm32f4", "stm32h7", "esp32"];
+pub const FAMILIES: &[&str] = &["stm32f4", "stm32h7", "esp32", "k3"];
 
 /// The smallest vector-table alignment the ARMv7-M architecture allows
 /// (`VTOR.TBLOFF` starts at bit 7); used when a table gives no
@@ -441,6 +441,29 @@ impl McuDef {
         self.mcu
             .vector_table_align
             .unwrap_or(ARCH_VECTOR_TABLE_ALIGN)
+    }
+
+    /// The table names its pins as pads (`MCU_PAD_034`) rather than GPIO
+    /// port pins (`PA5`): every `[pin]` key is a name that is not of the
+    /// port form (ADR-0059, the K3 family). A board pin is then any key of
+    /// the table, and its image code is its index in the table's key order
+    /// ([`McuDef::pin_code`]).
+    #[must_use]
+    pub fn named_pins(&self) -> bool {
+        !self.pin.is_empty() && self.pin.keys().all(|k| crate::Pin::parse(k).is_none())
+    }
+
+    /// The image code of a pin the table knows: the port form's code
+    /// ([`crate::image::pin_code`]) or, on a table of named pins, the pin's
+    /// index in the table; `None` for a pin the table does not have.
+    #[must_use]
+    pub fn pin_code(&self, name: &str) -> Option<u8> {
+        if self.named_pins() {
+            let i = self.pin.keys().position(|k| k == name)?;
+            u8::try_from(i).ok().filter(|&c| c != crate::image::NONE)
+        } else {
+            crate::Pin::parse(name).map(|p| crate::image::pin_code(Some(p)))
+        }
     }
 
     /// Every place request `d` can be bound to: its fixed slots, or every
@@ -771,6 +794,32 @@ pub fn load(path: &std::path::Path) -> Result<McuDef, String> {
     })
 }
 
+/// A table's pins are all of the port form (`PA5`) or all named pads
+/// (upper case, digits, `_`; [`McuDef::named_pins`]), at most 255 of them.
+fn check_pin_names(mcu: &McuDef, e: &mut Vec<String>) {
+    let port = mcu
+        .pin
+        .keys()
+        .filter(|k| crate::Pin::parse(k).is_some())
+        .count();
+    if port != 0 && port != mcu.pin.len() {
+        e.push("[pin]: mixes port pins (PA5) and named pads; a table uses one form".into());
+        return;
+    }
+    if mcu.named_pins() {
+        for k in mcu.pin.keys().filter(|k| !linker_name(k)) {
+            e.push(format!("[pin.{k}]: a pad name (upper case, digits, '_')"));
+        }
+        if mcu.pin.len() >= usize::from(crate::image::NONE) {
+            e.push(format!(
+                "[pin]: {} pads; an image codes at most {}",
+                mcu.pin.len(),
+                crate::image::NONE
+            ));
+        }
+    }
+}
+
 fn linker_name(s: &str) -> bool {
     !s.is_empty()
         && s.bytes()
@@ -808,6 +857,7 @@ pub fn check_table(mcu: &McuDef) -> Vec<String> {
             "[mcu] vector_table_align = {a}: a power of two of at least {ARCH_VECTOR_TABLE_ALIGN}"
         ));
     }
+    check_pin_names(mcu, &mut e);
     check_memory(mcu, &mut e);
     check_periph(mcu, &mut e);
     check_clock_and_link(mcu, &mut e);
@@ -1250,6 +1300,32 @@ mod tests {
         assert_eq!((l.oxiboot.origin, l.oxiboot.length), (0x1000, 0xF000));
         assert_eq!((l.slot_a.origin, l.slot_a.length), (0x10000, 58 * 0x10000));
         assert_eq!(l.board_image.origin, 0x3C_0000);
+    }
+
+    #[test]
+    fn a_table_of_pads_passes_and_codes_a_pad_by_its_place_in_the_table() {
+        let m = table("am67a");
+        assert_eq!(check_table(&m), Vec::<String>::new());
+        assert!(m.named_pins());
+        assert_eq!(m.pin_code("MAIN_PAD_1AC"), Some(0));
+        assert_eq!(m.pin_code("MCU_PAD_004"), Some(6));
+        assert_eq!(
+            m.pin_code("PA5"),
+            None,
+            "a port pin is not a pad of this table"
+        );
+        // A port table keeps the port code, in the table or not.
+        assert_eq!(table("stm32f405").pin_code("PA8"), Some(0x08));
+        assert!(!table("stm32f405").named_pins());
+    }
+
+    #[test]
+    fn a_table_mixing_port_pins_and_pads_is_refused() {
+        finds(
+            "[pin.PA5]\naf = {}\n[pin.MCU_PAD_004]\naf = {}\n",
+            "mixes port pins",
+        );
+        finds("[pin.mcu_pad]\naf = {}\n", "a pad name");
     }
 
     #[test]

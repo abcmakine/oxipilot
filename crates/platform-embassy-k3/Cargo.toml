@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# The platform layer of the TI K3 family (ADR-0059), built from the sources
+# of crates/platform-embassy: this manifest only adds the `embassy-k3`
+# dependency and the feature `k3`. It is a manifest of its own, with its own
+# lock file, because cargo puts every optional dependency into a lock file:
+# with `embassy-k3` in crates/platform-embassy/Cargo.toml an STM32 build
+# would need the (private) embassy-k3 repository to resolve (measured in
+# stage K1, ADR-0059 Decision 5). When embassy-k3 is published on crates.io
+# this manifest goes, and `k3` becomes a feature of the other one.
+#
+# The crate keeps the name `platform_embassy` (the `[lib] name`), so the
+# firmware's `platform_embassy::...` paths are those of the STM32 builds.
+[package]
+name = "platform-embassy-k3"
+description = "The TI K3 (AM67A) family of the platform layer, from crates/platform-embassy's sources (ADR-0059)."
+license = "BSD-3-Clause"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+# No build script: the generated family constants are the STM32 families'.
+build = false
+
+# Its own workspace root (DL246), as crates/platform-embassy has.
+[workspace]
+
+[lib]
+name = "platform_embassy"
+path = "../platform-embassy/src/lib.rs"
+
+[dependencies]
+core-types = { path = "../core-types" }
+oxi-hal = { path = "../hal" }
+oxi-board = { path = "../board", default-features = false }
+oxi-params = { path = "../params" }
+embedded-hal = "1"
+# oxi-hal's serial surface (embedded-io 0.6, ADR-0059 Decision 4); embassy-k3
+# brings its own 0.7, which stays inside src/k3/uart.rs.
+embedded-io = "0.6"
+# Git until it is published (ADR-0059 Decision 5): pinned by revision.
+# The chip feature is the MAIN R5F's; the default features bring the
+# start-up code, the generated memory.x, the time driver (DMTimer 2 with
+# the GTC) and the executors the firmware runs on.
+embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "e717a99", features = ["am67a-main-r5f"], optional = true }
+
+[features]
+# The MCU family; the firmware's mcu-am67a feature enables it.
+k3 = ["dep:embassy-k3", "oxi-board/bringup"]
+
+[lints.rust]
+# The STM32 families' cfgs, in the shared sources.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("stm32f4", "stm32h7"))'] }

@@ -110,7 +110,9 @@ impl Report {
 
 /// A place where a pin is used on the board.
 struct Usage {
-    pin: Pin,
+    /// The pin as the board file names it (one spelling per pin: the port
+    /// form `PA5`, or a pad name of a table of named pins).
+    pin: String,
     place: String,
     /// The requested alternate function; `None` = GPIO (cs, int) or timer
     /// (outputs; the channel is chosen in the search).
@@ -290,7 +292,7 @@ fn check_boot(board: &BoardDef, mcu: &McuDef, r: &mut Report) {
     }
     for (what, p) in [("led", &b.led), ("button", &b.button), ("vbus", &b.vbus)] {
         if let Some(p) = p
-            && (Pin::parse(p).is_none() || !mcu.pin.contains_key(p.as_str()))
+            && mcu.pin_code(p).is_none()
         {
             r.schema(format!(
                 "boot.{what} = \"{p}\": not a pin of the {} table",
@@ -824,12 +826,12 @@ fn collect_usages(
 ) -> Vec<Usage> {
     let mut out = Vec::new();
     let mut add = |r: &mut Report, text: &str, place: String, af: Option<String>| {
-        let Some(pin) = Pin::parse(text) else {
+        if !mcu.named_pins() && Pin::parse(text).is_none() {
             r.schema(format!(
                 "{place} = \"{text}\": invalid pin name (expected: PA0..PK15)"
             ));
             return;
-        };
+        }
         if !mcu.pin.contains_key(text) {
             r.schema(format!(
                 "{place} = \"{text}\": pin is not in the {} table (if the pin exists, fix mcu/{}.toml)",
@@ -837,7 +839,11 @@ fn collect_usages(
             ));
             return;
         }
-        out.push(Usage { pin, place, af });
+        out.push(Usage {
+            pin: text.to_string(),
+            place,
+            af,
+        });
     };
 
     for (name, bus) in &board.bus {
@@ -1000,19 +1006,19 @@ fn collect_usages(
 }
 
 fn check_conflicts(usages: &[Usage], mcu: &McuDef, r: &mut Report) {
-    let mut seen: BTreeMap<Pin, &str> = BTreeMap::new();
+    let mut seen: BTreeMap<&str, &str> = BTreeMap::new();
     for u in usages {
-        if let Some(first) = seen.get(&u.pin) {
+        if let Some(first) = seen.get(u.pin.as_str()) {
             r.resource(format!(
                 "{} is used in two places: {first} and {}",
                 u.pin, u.place
             ));
         } else {
-            seen.insert(u.pin, &u.place);
+            seen.insert(&u.pin, &u.place);
         }
         let Some(af) = &u.af else { continue };
-        let pin_name = u.pin.to_string();
-        let caps = &mcu.pin[&pin_name];
+        let pin_name = &u.pin;
+        let caps = &mcu.pin[pin_name];
         if !caps.af.contains_key(af) {
             let avail: Vec<&str> = caps.af.keys().map(String::as_str).collect();
             r.resource(format!(
@@ -1060,6 +1066,12 @@ fn check_i2c_addresses(board: &BoardDef, r: &mut Report) {
 /// Whether an AF name of the form `tim8_ch1` is a timer channel (not the complementary `_ch1n`).
 fn timer_of(af: &str) -> Option<&str> {
     let (tim, ch) = af.split_once('_')?;
+    // An EPWM module (ADR-0059, the K3 family): one period for both of its
+    // outputs, as a timer has one for its channels.
+    if let Some(n) = tim.strip_prefix("epwm") {
+        let ok = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && (ch == "a" || ch == "b");
+        return ok.then_some(tim);
+    }
     let ok = tim.len() > 3
         && tim.starts_with("tim")
         && tim[3..].bytes().all(|b| b.is_ascii_digit())
@@ -1072,7 +1084,15 @@ fn timer_of(af: &str) -> Option<&str> {
 fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request> {
     let mut reqs = Vec::new();
 
-    for name in board.bus.keys().filter(|n| bus_kind(n) == Some("spi")) {
+    // A table that lists no DMA request at all moves its SPI transfers and
+    // output frames without DMA (the K3 family's McSPI FIFO and EPWM bit
+    // handler, ADR-0059): there is nothing to place.
+    let no_dma = mcu.dma.is_empty();
+    for name in board
+        .bus
+        .keys()
+        .filter(|n| !no_dma && bus_kind(n) == Some("spi"))
+    {
         for dir in ["rx", "tx"] {
             let req = format!("{name}_{dir}");
             let Some(d) = mcu.dma.get(&req) else {
@@ -1153,7 +1173,7 @@ fn build_requests(board: &BoardDef, mcu: &McuDef, r: &mut Report) -> Vec<Request
                     Res::Exclusive(ch.to_string()),
                     Res::Shared(tim.to_string(), proto.clone()),
                 ];
-                if !o.protocol.needs_dma() {
+                if !o.protocol.needs_dma() || no_dma {
                     options.push(Choice {
                         label: ch.to_string(),
                         res: base,
@@ -1407,14 +1427,14 @@ fn warn_unverified(
     mcu: &McuDef,
     r: &mut Report,
 ) {
-    let mut pins: Vec<Pin> = usages
+    // Port pins in port order (PA2 before PA10), pads by name.
+    let mut pins: Vec<String> = usages
         .iter()
-        .map(|u| u.pin)
-        .filter(|p| mcu.pin.get(&p.to_string()).is_some_and(|c| !c.verified))
+        .map(|u| u.pin.clone())
+        .filter(|p| mcu.pin.get(p).is_some_and(|c| !c.verified))
         .collect();
-    pins.sort();
+    pins.sort_by_key(|p| (Pin::parse(p), p.clone()));
     pins.dedup();
-    let pins: Vec<String> = pins.iter().map(Pin::to_string).collect();
 
     // DMA requests in use: SPI rx/tx and the timer channels of DShot outputs
     // (all candidates if the channel chosen in the assignment is not known).

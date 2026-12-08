@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# The firmware of the TI K3 family (ADR-0059), built from crates/firmware's
+# sources: its crate root is `crates/firmware/src/main_k3.rs`, the K3 file
+# beside `main.rs`. A manifest of its own, with its own lock file, because
+# cargo resolves every optional dependency into a lock file: with the
+# `embassy-k3` git dependency in crates/firmware/Cargo.toml every STM32
+# `--locked` build would need that (private) repository (measured in stage
+# K1, ADR-0059 Decision 5). When embassy-k3 is published on crates.io this
+# manifest goes and `mcu-am67a` becomes a feature of crates/firmware.
+#
+# Build (from the repository root; stage K1, the gates do not build it yet):
+#   cd crates/firmware-k3 && cargo build --release --target armv7r-none-eabihf
+[package]
+name = "firmware-k3"
+description = "Oxipilot firmware for the TI K3 family (AM67A MAIN R5F), from crates/firmware's sources (ADR-0059)."
+license = "BSD-3-Clause"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+publish = false
+autobins = false
+
+# Its own workspace root (DL246), as crates/firmware has.
+[workspace]
+
+[[bin]]
+name = "firmware"
+path = "../firmware/src/main_k3.rs"
+test = false
+bench = false
+
+[dependencies]
+core-types = { path = "../core-types" }
+core-autopilot = { path = "../core-autopilot" }
+platform-embassy = { package = "platform-embassy-k3", path = "../platform-embassy-k3" }
+# The same revision as crates/platform-embassy-k3's (one entry in the
+# lock file): start-up code, memory.x, the time driver, the executors, and
+# the panic handler that writes to the remoteproc trace buffer.
+embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "e717a99", features = ["am67a-main-r5f", "panic-trace"] }
+aarch32-rt = "0.5"
+
+[features]
+default = ["mcu-am67a", "class-multirotor"]
+# The MCU (ADR-0033 Decision 1, ADR-0059): one feature per MCU table;
+# this manifest has only the K3 one.
+mcu-am67a = ["platform-embassy/k3"]
+# The vehicle classes, as in crates/firmware (DL71, ADR-0052).
+class-multirotor = []
+class-plane = ["core-autopilot/plane"]
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+debug = 2
+
+# The control path is built for speed, as in crates/firmware.
+[profile.release.package.core-estimator]
+opt-level = 3
+[profile.release.package.core-control]
+opt-level = 3
+[profile.release.package.core-allocation]
+opt-level = 3
+[profile.release.package.core-math]
+opt-level = 3
+[profile.release.package.core-autopilot]
+opt-level = 3
