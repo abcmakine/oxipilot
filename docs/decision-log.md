@@ -509,3 +509,4 @@ marked "not used" was not used on `main` when the log was split
 | DL444 | 2026-12-07 | Coordinator | `core-autopilot` `tests.rs` split by topic into `tests_<topic>.rs` (moves only) |
 | DL-new-h757usb | 2026-12-09 | Worker | H757: USB kernel clock from PLL3 Q (48 MHz), not HSI48 (D+ never came up with HSI48 on the Cube Orange+) |
 | DL-new-h757p7 | 2026-12-09 | Worker | Cube Orange+ stage P7: the H757's M7 image (`init_primary`, direct SMPS from the board image, option-byte line), loaded through the shipped bootloader (board id 1063) |
+| DL-new-h757p8a | 2026-12-09 | Worker | P8a: the M4 image from its own manifest `crates/firmware-m4`, released by the M7, `SharedData` in SRAM4; bench-only `bench-rescue` |

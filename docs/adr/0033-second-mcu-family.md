@@ -1212,8 +1212,22 @@ bench recorder (the method of the BC7g notes, written again small on the
 branch `diag/cube-plus-rec`, never merged): a dump of 40 words written to
 bank 2, read out one word per boot through GET_CRC.
 
-Open: the IMUs do not answer (CP3); the hotpath baseline of the H757
-image; P8 (the M4 image).
+Open: the IMUs do not answer (CP3).
+
+P8a, the same day (DL-new-h757p8a, CP4): the M4 runs. Its image is the
+second build named in "What P8 adds", but from its own manifest
+(`crates/firmware-m4`, entry `crates/firmware/src/main_m4.rs`): the
+`-cm4` chip feature cannot sit beside `-cm7` in one crate's features (the
+K3 family's reason, ADR-0059 Decision 5). Code at 0x08100000, data in
+SRAM4 above embassy's `SharedData` (0x38000000, `.oxi_shared` in both
+link scripts); the M7 releases the M4 after `init_primary` when bank 2
+holds a vector table. Two traps found: the shared section placed after
+`.bss` moved cortex-m-rt's `__ebss` into SRAM4 (the start-up faulted);
+`SharedData` as an uninitialised static of the M4 image let the compiler
+fold the wait for the M7 into an endless loop (a linker symbol now).
+Next: P8b, the `Shm` topics and the HSEM doorbell in the shared region,
+the M4's data in SRAM1-3, the packer carrying both images (the bench
+splices them by hand); P8c, the link and the log on the M4.
 
 ## Family clean-up plan (FC1..FC6, 2026-12-01)
 
