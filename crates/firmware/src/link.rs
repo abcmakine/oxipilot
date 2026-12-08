@@ -19,6 +19,11 @@ pub(crate) const VEHICLE: Endpoint = Endpoint {
 /// spare for attitude: less than one tunnel piece waiting.
 pub(crate) const RADIO_SPARE_BELOW: usize = 18;
 
+/// How long a half-received frame may wait for its rest, ms. A host write
+/// reaches the board in back-to-back packets; a pause this long means the
+/// rest was lost (the host gave up on the write).
+pub(crate) const STALE_FRAME_MS: u64 = 500;
+
 /// MAVLink on a [`Transport`]: heartbeat 1 Hz, attitude 25 Hz, boot status
 /// 1 Hz, reboot-to-bootloader command. On the radio the pace fits its few
 /// hundred bytes a second (ADR-0024 §4): attitude at a third of the rate

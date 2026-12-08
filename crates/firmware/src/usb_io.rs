@@ -172,11 +172,6 @@ impl embassy_usb::Handler for UsbResetHook {
 /// The CDC data endpoints' packet size, bytes (USB full speed bulk).
 pub(crate) const USB_PACKET: usize = 64;
 
-/// How long a half-received frame may wait for its rest, ms. A host write
-/// reaches the board in back-to-back packets; a pause this long means the
-/// rest was lost (the host gave up on the write).
-pub(crate) const STALE_FRAME_MS: u64 = 500;
-
 /// How often `usb_rx` looks at the OUT endpoint while no packet comes, ms.
 pub(crate) const USB_RX_CHECK_MS: u64 = 2;
 

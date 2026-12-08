@@ -99,7 +99,6 @@ use platform_embassy::i2c::I2cBus;
 #[cfg(oxi_family = "stm32f4")]
 use platform_embassy::spi::SpiBus;
 use platform_embassy::spi::SpiDev;
-use platform_embassy::watchdog::Iwdg;
 use static_cell::StaticCell;
 
 bind_interrupts!(struct Irqs {
@@ -121,35 +120,9 @@ type BaroStart = sensors_h7::BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
 use sensors_h7::{setup_baro, setup_imu};
 
-/// Whether external power holds the motor outputs: the power co-processor
-/// reports the vehicle charging or on USB power (ADR-0024 section 8).
-/// Not under the bench profile: a bench run is on the cable by nature
-/// (propellers off, motors capped, time-limited), and it is where the
-/// log and the status lines are read over USB.
-pub(crate) fn power_hold() -> bool {
-    syslink::power_hold() && !BENCH.load(Ordering::Relaxed)
-}
-
 /// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
 #[used]
 static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;
-/// Boot check result: 0 ok, 1 unstamped, 2 mismatch.
-static FW_CRC: AtomicU8 = AtomicU8::new(1);
-/// What starts this firmware (`layout::STARTER`, from `build.rs`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Starter {
-    /// OxiBoot, from slot A after the image header.
-    #[allow(dead_code, reason = "a build has one starter")]
-    OxiBoot,
-    /// The bootloader the board shipped with, from slot A's start
-    /// (`[boot.interim]`).
-    #[allow(dead_code, reason = "a build has one starter")]
-    Interim,
-    /// Nothing of ours: a board without a layout (`board.app_offset`).
-    #[allow(dead_code, reason = "a build has one starter")]
-    Direct,
-}
-
 /// Link layout written by `build.rs` (ADR-0042 OB3): slot A of the MCU
 /// table's `[boot_layout]`, or the flash region moved up by the
 /// `board.app_offset` of a board not on a layout.
@@ -169,15 +142,19 @@ mod metadata {
 include!(concat!(env!("OUT_DIR"), "/placement.rs"));
 // The topic modules of this file, declared after `placement.rs` so its
 // start-list macros are in scope there.
+mod boot;
 mod commands;
 mod control;
+mod install;
 mod io;
 mod link;
 mod setup;
 mod shared;
 mod telemetry;
 mod usb_io;
+use boot::*;
 use commands::*;
+use install::*;
 use io::*;
 use link::*;
 use setup::*;
@@ -207,37 +184,6 @@ const _: () = assert!(
     layout::BOARD_IMAGE + platform_embassy::board::IMAGE_MAX <= FLASH_BASE
         || layout::BOARD_IMAGE >= FLASH_BASE + FIRMWARE_MAX
 );
-/// Core cycles per microsecond (the cycle counter runs at the core clock):
-/// 168 on the F405, the MCU table's `sys_hz` on the H7. Every step and
-/// bench time is cycles divided by this.
-const CYCLES_PER_US: u32 = platform_embassy::cycles::PER_US;
-
-/// The control loop rate [`start_loop_timer`] runs, Hz: the board image's
-/// `loop_hz` ([`fits_this_firmware`]), [`DEFAULT_LOOP_HZ`] without an image
-/// or with a rate this firmware does not run (that boot is a fault). Written
-/// once at boot, before the loop timer starts.
-static LOOP_HZ: AtomicU16 = AtomicU16::new(DEFAULT_LOOP_HZ);
-
-/// The control loop rate, Hz ([`LOOP_HZ`]).
-pub fn loop_hz() -> u16 {
-    LOOP_HZ.load(Ordering::Relaxed)
-}
-
-/// Loads the stored parameter and OSD tables (a pending save first) and
-/// sets the profile flags they decide; returns the table, the bench
-/// profile and `RID_REQUIRED`.
-#[inline(always)]
-fn load_params() -> (core_autopilot::params::Params, bool, bool) {
-    let table = params::boot();
-    osd::boot();
-    let bench = table.system.bench_profile;
-    BENCH.store(bench, Ordering::Relaxed);
-    // ADR-0039: anything but a stored `false` keeps the requirement.
-    let rid_required = table.system.rid_required;
-    NO_RID.store(!bench && !rid_required, Ordering::Relaxed);
-    (table, bench, rid_required)
-}
-
 /// Checks the flashed image against its stamp (~20 ms at 168 MHz).
 fn check_firmware() {
     // SAFETY: a read of our own static; volatile so the compiler cannot use
@@ -252,36 +198,6 @@ fn check_firmware() {
         fwstamp::Verdict::Mismatch => 2,
     };
     FW_CRC.store(v, Ordering::Relaxed);
-}
-
-/// Whether a boot fault must keep the vehicle from arming: the image
-/// check failed, the board setup is incomplete, or the parameter store did
-/// not give the last saved table. The core refuses arming with
-/// `PlatformFault` for the whole run; a reflash, a fixed board image or a
-/// successful Save (which restarts) clears it.
-fn platform_fault() -> bool {
-    FW_CRC.load(Ordering::Relaxed) == 2 || boot_fault() || params::store_fault()
-}
-
-/// A boot code that means the board is not set up as its image says. A
-/// board without a crystal (`BOOT_NO_HSE`) is a warning, not a fault: it
-/// flies on the internal oscillator. Arming, the heartbeat's
-/// `system_status`, the boot STATUSTEXT's severity and the LED all follow
-/// this one answer.
-fn boot_fault() -> bool {
-    !matches!(BOOT.load(Ordering::Relaxed), BOOT_OK | BOOT_NO_HSE)
-}
-
-/// The arm-refusal text for `PlatformFault` (after "arm refused: ", 37
-/// characters left in the STATUSTEXT): which fault, and what to do.
-pub fn platform_fault_text() -> &'static str {
-    if FW_CRC.load(Ordering::Relaxed) == 2 {
-        "firmware CRC mismatch: reflash"
-    } else if boot_fault() {
-        "board setup fault (boot message)"
-    } else {
-        params::fault_text()
-    }
 }
 
 fn firmware_text() -> &'static str {
@@ -302,38 +218,6 @@ fn firmware_line(t: &mut TextBuf) {
         Starter::Interim => write!(t, "; slot A, interim"),
         Starter::Direct => write!(t, "; at {:#010x}", layout::APP_START),
     };
-}
-
-const BOOT_OK: u8 = 0;
-const BOOT_NO_IMAGE: u8 = 1;
-const BOOT_NO_IMU: u8 = 2;
-const BOOT_IMU_BUS: u8 = 3;
-const BOOT_IMU_DRIVER: u8 = 4;
-const BOOT_IMU_INIT: u8 = 5;
-const BOOT_NO_HSE: u8 = 6;
-const BOOT_APP_OFFSET: u8 = 7;
-const BOOT_LOOP_RATE: u8 = 8;
-const BOOT_CLASS_MULTIROTOR: u8 = 9;
-const BOOT_CLASS_PLANE: u8 = 10;
-
-/// The boot line before its reset cause: at most 33 characters, so
-/// "; reset: BROWNOUT" still fits the 50 of a STATUSTEXT; each starts with
-/// one of the prefixes the ground station reads as the boot line
-/// (`Oxipilot `, `no board image`, `board image `, `imu `).
-fn boot_text(code: u8) -> &'static str {
-    match code {
-        BOOT_NO_IMAGE => "no board image in flash",
-        BOOT_NO_IMU => "board image has no imu sensor",
-        BOOT_IMU_BUS => "imu bus could not be configured",
-        BOOT_IMU_DRIVER => "imu driver not in this firmware",
-        BOOT_IMU_INIT => "imu did not answer (WHO_AM_I)",
-        BOOT_NO_HSE => "board image has no crystal",
-        BOOT_APP_OFFSET => "board image app_offset mismatch",
-        BOOT_LOOP_RATE => "board image loop_hz unsupported",
-        BOOT_CLASS_MULTIROTOR => "board image needs multirotor",
-        BOOT_CLASS_PLANE => "board image needs plane",
-        _ => "Oxipilot ready",
-    }
 }
 
 #[panic_handler]

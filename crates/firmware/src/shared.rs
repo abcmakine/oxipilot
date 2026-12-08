@@ -47,8 +47,9 @@ pub(crate) struct Ctrl {
     /// the user's mounting (`BRD_ROT`, `BRD_*_OFF`), as read at boot.
     pub(crate) mount: oxi_board::mounting::Mounting,
     pub(crate) t0_us: u64,
-    /// Fed after every completed step: a stalled loop resets the board.
-    pub(crate) wdg: Iwdg,
+    /// Fed after every completed step: a stalled loop trips it (the STM32
+    /// resets the board, the K3 cuts the outputs; ADR-0059 Decision 10).
+    pub(crate) wdg: platform_embassy::watchdog::Loop,
     /// `BARO.published()` already handed to the core.
     pub(crate) baro_seen: u64,
     /// `rc::FRAME.published()` already handed to the core.

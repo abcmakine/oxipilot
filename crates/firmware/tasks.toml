@@ -611,13 +611,13 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["shared::BOOT", "main::FW_CRC", "shared::BENCH", "shared::NO_RID"]
+statics = ["shared::BOOT", "boot::FW_CRC", "shared::BENCH", "shared::NO_RID"]
 writes = ["boot"]
 reads = ["control", "led", "mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["shared::RESET", "shared::MOTOR_COUNT", "shared::VEHICLE_MAV_TYPE", "shared::IMU_INIT_DETAIL", "main::LOOP_HZ"]
+statics = ["shared::RESET", "shared::MOTOR_COUNT", "shared::VEHICLE_MAV_TYPE", "shared::IMU_INIT_DETAIL", "boot::LOOP_HZ"]
 writes = ["boot"]
 reads = ["control", "mavlink_usb", "radio_link"]
 share = "image"

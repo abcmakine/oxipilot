@@ -67,6 +67,9 @@ const fn decode(csr: u32) -> ResetCause {
 /// keeps it with the control loop state.
 pub struct Iwdg(());
 
+/// The control loop's watchdog on this family (`Ctrl::wdg`).
+pub type Loop = Iwdg;
+
 impl Iwdg {
     /// Starts the watchdog with [`TIMEOUT_MS`]. Irreversible until reset.
     #[must_use]
