@@ -652,7 +652,7 @@ fn firmware_mcu(dir: &Path) -> String {
     );
     // The family as a cfg for the few lines of main.rs that differ by
     // family (clock setup, timer clock enable); never a board or chip name.
-    println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\"))");
+    println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\", \"k3\"))");
     println!("cargo::rustc-cfg=oxi_family=\"{family}\"");
     name.to_string()
 }
