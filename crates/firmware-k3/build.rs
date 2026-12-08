@@ -69,14 +69,17 @@ fn main() {
         "mcu/{}.toml: no control core built for {target}",
         mcu.mcu.name
     );
-    let drivers = oxi_board::drivers::DriverCatalog::parse(&read(
-        &root.join("crates/drivers/manifest.toml"),
-    ))
-    .expect("driver manifest");
+    let drivers =
+        oxi_board::drivers::DriverCatalog::parse(&read(&root.join("crates/drivers/manifest.toml")))
+            .expect("driver manifest");
     let report = oxi_board::lint::lint(&board, &mcu, &drivers);
     if report.has_errors() {
         let all: Vec<String> = report.diagnostics.iter().map(ToString::to_string).collect();
-        panic!("{}: rejected by boardlint:\n{}", board_path.display(), all.join("\n"));
+        panic!(
+            "{}: rejected by boardlint:\n{}",
+            board_path.display(),
+            all.join("\n")
+        );
     }
     write_board_image(&out, &board, &mcu, &report);
     write_topics(&fw, &out, &board, &mcu);
@@ -161,8 +164,8 @@ fn write_board_image(
     report: &oxi_board::lint::Report,
 ) {
     const IMAGE_MAX: usize = 2048;
-    let mut img = oxi_board::image::build(board, mcu, report)
-        .unwrap_or_else(|e| panic!("board image: {e}"));
+    let mut img =
+        oxi_board::image::build(board, mcu, report).unwrap_or_else(|e| panic!("board image: {e}"));
     assert!(img.len() <= IMAGE_MAX, "board image: {} bytes", img.len());
     img.resize(IMAGE_MAX, 0xFF);
     fs::write(

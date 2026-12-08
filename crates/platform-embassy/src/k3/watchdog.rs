@@ -51,7 +51,9 @@ impl Rti {
     /// How often the watchdog has expired since it started.
     #[must_use]
     pub fn expirations(&self) -> u32 {
-        self.0.as_ref().map_or(0, embassy_k3::watchdog::Watchdog::expirations)
+        self.0
+            .as_ref()
+            .map_or(0, embassy_k3::watchdog::Watchdog::expirations)
     }
 }
 

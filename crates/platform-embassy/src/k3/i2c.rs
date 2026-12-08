@@ -46,7 +46,10 @@ impl I2cBus {
         }
         let mut pins = [None; 2];
         for (slot, p) in pins.iter_mut().zip(&bus.pins) {
-            *slot = Some((Pin::from_code(p.pin).ok_or(I2cSetupError::MissingPin)?, p.af));
+            *slot = Some((
+                Pin::from_code(p.pin).ok_or(I2cSetupError::MissingPin)?,
+                p.af,
+            ));
         }
         let mut config = Config::default();
         config.frequency = BUS_HZ;

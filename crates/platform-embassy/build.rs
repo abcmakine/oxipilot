@@ -106,7 +106,11 @@ fn k3_constants(name: &str, def: &McuDef) -> String {
         "/// The MCU table's pads in key order: a board image's pin code is the index.
 ",
     );
-    let _ = writeln!(s, "pub const PADS: [crate::gpio::Pad; {}] = [", def.pin.len());
+    let _ = writeln!(
+        s,
+        "pub const PADS: [crate::gpio::Pad; {}] = [",
+        def.pin.len()
+    );
     for key in def.pin.keys() {
         let (domain, offset) = key
             .split_once("_PAD_")
@@ -120,8 +124,10 @@ fn k3_constants(name: &str, def: &McuDef) -> String {
             .unwrap_or_else(|e| panic!("mcu/{name}.toml: [pin.{key}]: {e}"));
         let _ = writeln!(s, "    crate::gpio::Pad::{ctor}({off:#05x}),");
     }
-    s.push_str("];
-");
+    s.push_str(
+        "];
+",
+    );
     // An McSPI chip select is a pad signal (`spi3_cs1`), not a GPIO: a
     // device's `cs` pin code names its controller line through this.
     s.push_str(
@@ -149,8 +155,10 @@ fn k3_constants(name: &str, def: &McuDef) -> String {
             }
         }
     }
-    s.push_str("];
-");
+    s.push_str(
+        "];
+",
+    );
     s
 }
 

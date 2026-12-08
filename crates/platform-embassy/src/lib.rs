@@ -77,6 +77,9 @@ pub mod memory;
 #[cfg_attr(feature = "k3", path = "k3/onewire.rs")]
 pub mod onewire;
 // The K3 keeps its parameters in a Linux file (ADR-0059 Decision 8, K4).
+#[cfg(feature = "k3")]
+#[path = "k3/loop_timer.rs"]
+pub mod loop_timer;
 #[cfg_attr(feature = "stm32h7", path = "h7/param_flash.rs")]
 #[cfg_attr(feature = "k3", path = "k3/param_flash.rs")]
 pub mod param_flash;
@@ -84,9 +87,6 @@ pub mod param_flash;
 mod periph;
 #[cfg_attr(feature = "k3", path = "k3/pwm.rs")]
 pub mod pwm;
-#[cfg(feature = "k3")]
-#[path = "k3/loop_timer.rs"]
-pub mod loop_timer;
 #[cfg(feature = "k3")]
 #[path = "k3/rpmsg.rs"]
 pub mod rpmsg;
