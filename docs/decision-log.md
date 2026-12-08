@@ -507,3 +507,4 @@ marked "not used" was not used on `main` when the log was split
 | DL442 | 2026-12-07 | Coordinator | F4 SPI flag waits bounded (20 000 polls), `SpiTimeout` as on the H7 |
 | DL443 | 2026-12-07 | Coordinator | `fmt` and `lint` cover the firmware and platform crates; `size` and `hotpath` fail when nothing was measured |
 | DL444 | 2026-12-07 | Coordinator | `core-autopilot` `tests.rs` split by topic into `tests_<topic>.rs` (moves only) |
+| DL-new | 2026-12-08 | Owner | Gemstone O1 (TI AM67A) as a third MCU family: flight controller on the MAIN R5F, Linux as flight computer, MCU R5F supervisor later (ADR-0059) |
