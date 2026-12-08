@@ -14,7 +14,7 @@ Three execution contexts, by priority (ADR-0002):
 
 | File | What it does |
 |---|---|
-| `main.rs` and its topic files | `main.rs`: boot sequence below, the TIM6 handler (`TIM6_DAC`); `setup.rs`: clocks, IMU and baro set-up, the loop timer; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download), `commands.rs`: `COMMAND_LONG`; `telemetry.rs`: heartbeat contract; `usb_io.rs`: the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
+| `main.rs` and its topic files | `main.rs`: boot sequence below, the TIM6 handler (`TIM6_DAC`); `control.rs`: the step's body (`control_tick`); `boot.rs`: boot codes, loop rate, the platform-fault answer; `install.rs`: the image check and the control state's installation; `setup.rs`: clocks, IMU and baro set-up, the loop timer; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (`link/transport.rs`, ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download; the K3's is `link/transport_k3.rs`), `commands.rs`: `COMMAND_LONG` (resets in `commands/reset.rs`); `telemetry.rs`: heartbeat contract; `usb_io.rs`: the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
 | `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS`; `virtual_sticks`: a ground station's `MANUAL_CONTROL` (`oxi_mavlink::ManualControl::sticks`, AETR) published on `FRAME` when no receiver task runs, so the core's RC timeout is the link-loss rule (ADR-0024 D2) |
@@ -174,8 +174,9 @@ over the same sources, each with its own lock file:
 
 - `crates/platform-embassy-k3/Cargo.toml`: the library `platform_embassy`
   from `crates/platform-embassy/src/lib.rs`, feature `k3`, with
-  `embassy-k3` (no build script: the generated family constants are the
-  STM32 families'). In `crates/platform-embassy/Cargo.toml`,
+  `embassy-k3`, and the same `build.rs` (its K3 branch writes the table's
+  pads as `family::PADS` and their McSPI chip selects as
+  `family::SPI_CS`). In `crates/platform-embassy/Cargo.toml`,
   `embassy-stm32` is optional and enabled by `stm32f4` / `stm32h7`.
 - `crates/firmware-k3/Cargo.toml`: the binary `firmware` whose crate root
   is `crates/firmware/src/main_k3.rs`, the K3 file beside `main.rs`;
@@ -193,26 +194,54 @@ exits 3 (no `mcu-am67a` in `crates/firmware/Cargo.toml`), which `size`
 and `hotpath` report as a board not built.
 
 **Module files.** The K3 files are `src/k3/<module>.rs`, chosen by
-`#[cfg_attr(feature = "k3", path = ...)]` with the module paths kept:
+`#[cfg_attr(feature = "k3", path = ...)]` with the module paths kept. They
+have the STM32 modules' surface (ADR-0059 K2), so the firmware's shared
+modules compile for the K3 root unchanged:
 
 | File | What it does |
 |---|---|
-| `k3/gpio.rs` | `Pad` (domain and PADCONFIG offset) and `mux`: a K3 pin is a pad and a mux mode, not a port pin and an alternate function |
-| `k3/spi.rs` | `SpiBus` (an McSPI controller, blocking) and `SpiDev`, one per hardware chip select, implementing embedded-hal 1.0 `SpiDevice` for the drivers |
-| `k3/i2c.rs` | embassy-k3's blocking `I2c` (already an embedded-hal `I2c`) and its set-up |
-| `k3/uart.rs` | the adapter from embassy-k3's UART (embedded-io 0.7) to `oxi-hal`'s serial surface (embedded-io 0.6), ADR-0059 Decision 4; `set_baud` drains the transmitter, then changes the rate (refused beyond 3 %) |
-| `k3/pwm.rs` | EPWM modules (two outputs on one period) with their lock-free `Trip` |
-| `k3/watchdog.rs` | the core's RTI in interrupt mode, its FIQ callback for the motor cut; implements the HAL `Watchdog` |
+| `k3/gpio.rs` | `Pad` and `mux`; `Pin` is a pad of the table (`Pin::from_code` indexes `family::PADS`). No pad has a GPIO line in the table, so `output`, `set` and `input` leave the pad and `is_high` reads low |
+| `k3/slot.rs` | a driver in a static, lent through a try-lock: a second user (an interrupt preempting a transfer) is refused, and no interrupt is masked during a transfer |
+| `k3/spi.rs` | `SpiBus::init` from the image's bus (a copyable handle over a slot), `device(cs)`: the chip select is the controller line its pad carries (`family::SPI_CS`); `SpiDev` is the drivers' embedded-hal `SpiDevice` |
+| `k3/uart.rs` | `Uart::init` from the image's UART (a copyable handle over a slot), `DmaRx` reading embassy-k3's interrupt ring; `try_write` and `tx_idle` wait (embassy-k3 has no non-blocking write or idle query), half duplex and pull-down are refused |
+| `k3/i2c.rs` | `I2cBus::init` from the image's bus, forwarding to embassy-k3's blocking `I2c` |
+| `k3/pwm.rs` | `TimerPwm` over the EPWM modules: the firmware's compare values (for `timer_clock_hz`) rescaled to each module's counts; every module's `Trip` in a `OnceLock`; `stop_all` (the watchdog's FIQ) trips them, `release_trips` (the arming edge) clears them at the next write |
+| `k3/watchdog.rs` | `Loop` = `Rti`, the core's RTI in interrupt mode with `pwm::stop_all` as its expiry; no reset (it would reset Linux) |
+| `k3/loop_timer.rs` | the loop's DMTimer 3 at VIM priority 0 and its overrun count |
+| `k3/rpmsg.rs` | embassy-k3's RPMsg router with one endpoint (`Link`) |
+| `k3/cycles.rs`, `k3/uid.rs` | the step's counter (the GTC's low word); the chip id (eFuse MAC and JTAG id) |
+| `k3/adc.rs`, `k3/onewire.rs` | absent on the family: no ADC (the battery monitor's "no ADC" path), no one-wire line |
+| `k3/dshot.rs`, `k3/bdshot.rs` | absent until stage K5: no DShot line, no capture |
+| `k3/param_flash.rs` | no store until stage K4 (ADR-0059 Decision 8): the board file's defaults at every start, a Save refused with `NoStore`, no room for the plans |
 
-`delay_ns` waits on the GTC. Not compiled for the K3 (no K3 meaning):
-`dfu`, `boot_request`, `bdshot`, `onewire`, `param_flash` (the parameters
-go to a Linux file, stage K4), `adc` (no ADC driver), and `dshot` until
-stage K5 (embassy-k3's EPWM bit handler). `board.rs` is shared.
+`delay_ns` waits on the GTC. Not compiled for the K3: `dfu` and
+`boot_request` (the R5F is restarted by Linux). `board.rs` is shared.
 
-**What K1's image does:** `embassy_k3::init`, a boot line in the
-remoteproc trace buffer, the step linked but not called, then it parks
-answering Linux's stop request. The loop, link, sensors, RC and log come
-in stages K2..K6 (`todo(K<n>)` comments in `main_k3.rs`).
+**The firmware side.** `main_k3.rs` declares the same shared modules as
+`main.rs` (the boot status is `boot.rs`, the control state's
+installation `install.rs`, the step `control.rs`) and adds the K3 parts:
+
+- The board image is linked in: `build.rs` builds it from the board file
+  (`OXI_BOARD`) and the static `OXI_BOARD_IMAGE` is where
+  `__oxi_board_image` points, so `platform_embassy::board::load` reads it
+  as on the STM32.
+- Boot: `load_params` (board defaults), the image check
+  (`fits_this_firmware`), `install_ctrl` (outputs, core, log feed, the RTI
+  watchdog), then `loop_timer::start(loop_hz, control_irq)`.
+- `control_irq` is the K3's `TIM6_DAC`: the bench hang test, then
+  `control::control_tick()`, then `OVERRUNS` from the timer and, on the
+  arming edge, `pwm::release_trips`.
+- The I/O executor (an `InterruptExecutor` at VIM priority 8) runs the
+  RPMsg router and the MAVLink link (`link/transport_k3.rs`); thread
+  mode runs the log writer.
+- Reboot commands are refused (`MAV_RESULT_UNSUPPORTED`,
+  `commands/reset_k3.rs`): Linux starts and stops the core.
+
+**What K2's image does:** the loop at the image's rate with the outputs
+(PWM or OneShot on the EPWM pads), the watchdog and the MAVLink link over
+RPMsg. The IMU and the barometer come in stage K3 (until then the boot
+line says "imu driver not in this firmware" and arming is refused), the
+board's ports (RC on UART1) in K4 (`todo(K4)` in `main_k3.rs`).
 
 **Board pins on the K3.** A table whose `[pin]` keys are not of the port
 form names pads (`MCU_PAD_034`, `MAIN_PAD_1B4`); boardlint takes any of

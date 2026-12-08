@@ -17,7 +17,7 @@ and `r5f-run` is set up (`install-r5f-run.sh`).
 
 ## Open
 
-Stage K1 only builds the image; nothing below has been run.
+Nothing below has been run on the board yet (stage K2 built, not benched).
 
 | Id | Check | Stage | Source |
 |---|---|---|---|
@@ -32,3 +32,36 @@ Stage K1 only builds the image; nothing below has been run.
 | GO9 | Motor test without propellers, one motor at a time on its own confirmation: OneShot125, then DShot300 | K5 | Decision 12 |
 | GO10 | The log to a Linux file over its own endpoint | K6 | Decision 9 |
 | GO11 | Watch, every K2+ run: any spontaneous reboot of the board (the whole SoC, Linux included) is noted and reported to the embassy-k3 session through the coordinator. On 2026-12-08 the board rebooted once by itself at the start of embassy-k3's `uart_loopback` test (rev 20db920); it did not recur in a second full run or alone, cause unknown. A SoC reset also resets the flight controller (ADR-0059 section 5) | K2+ | coordinator, 2026-12-08 |
+
+## Stage K2 on the bench (GO2..GO5)
+
+Motors not powered: no ESC on the header, a scope or logic analyser only.
+
+1. Build the image here: `cd crates/firmware-k3 && cargo build
+   --release` (target and board from `.cargo/config.toml`), and copy the
+   ELF (`target/armv7r-none-eabihf/release/firmware`, or the
+   `--target-dir` used) to the board.
+2. Build the bridge on the board from a checkout of the repository:
+   `cargo build --release -p k3-bridge` (book `guides/k3-bridge.md`; no
+   aarch64 linker on the build machine).
+3. Start the image: `r5f-run firmware`. The trace
+   (`/sys/kernel/debug/remoteproc/remoteproc*/trace0`) shows nothing of
+   ours yet; the boot line comes over MAVLink.
+4. `sudo modprobe rpmsg_ctrl` if `/dev/rpmsg_ctrl*` is missing, then
+   `k3-bridge --to <ground station>:14550`. At the ground station: the
+   heartbeat, attitude, and the boot line, which in K2 says "imu driver
+   not in this firmware" (the sensors are stage K3, so arming is refused)
+   (GO3). The `rpmsg a14 p...` line every 15 s gives the endpoint's
+   counts.
+5. Loop time and overruns from the status-text rotation's loop line, at
+   the board file's `loop_hz` (GO2). Note the worst step and the overrun
+   count after a minute.
+6. Outputs (GO5): header pins 29, 31, 33, 32 on the scope; disarmed, the
+   OneShot125 stop pulse at the loop rate.
+7. Watchdog trip (GO4): `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 99 (the
+   bench hang test) while disarmed. The loop stalls at its own priority,
+   so the link goes silent too; within 50 ms the RTI's FIQ forces every
+   output low (scope), and Linux keeps running. `r5f-run` stops and
+   restarts the core. The trip's release on arming cannot be seen in K2
+   (arming is refused without the IMU): it is checked in K3.
+8. Every run: a spontaneous SoC reboot is noted (GO11).

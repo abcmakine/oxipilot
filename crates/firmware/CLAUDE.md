@@ -4,10 +4,15 @@ Outside the main workspace: build from this folder. `src/main.rs` (1050
 lines: the statics, boot texts, the loop interrupt `TIM6_DAC`, `main`)
 and `src/link.rs` (840) are searched, not read whole. The rest of what
 was `main.rs` is split by topic (DL354): `setup.rs` (clocks, IMU and
-baro set-up, the loop timer, `install_ctrl`), `io.rs` (`io_main`),
+baro set-up, the loop timer), `io.rs` (`io_main`),
 `link.rs` (the MAVLink link loop, stream, log, parameters, transport),
 `commands.rs` (`COMMAND_LONG` handling), `usb_io.rs` (USB transfers),
-`telemetry.rs` (heartbeat, `SYS_STATUS`, status texts). They reach
+`telemetry.rs` (heartbeat, `SYS_STATUS`, status texts), `control.rs`
+(the step's body), `boot.rs` (boot codes, loop rate, platform fault),
+`install.rs` (image check, control state), `shared.rs` (the statics no
+family owns). Family files: `link/transport.rs` / `link/transport_k3.rs`,
+`commands/reset.rs` / `commands/reset_k3.rs`; the K3 root is `main_k3.rs`
+(built from `crates/firmware-k3`). They reach
 `main.rs`'s items through `use super::*`, and `main.rs` re-exports them
 (`use link::*;` ...), so `crate::name` paths are unchanged.
 

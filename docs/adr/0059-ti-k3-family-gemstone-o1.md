@@ -200,6 +200,11 @@ The Gemstone O1 differs from our STM32 boards in these ways:
      for mavproxy, MAVROS or a ground station. It lives in this
      repository as a host tool (`tools/k3-bridge`, Rust, std), together
      with the services of decisions 8, 9 and 12.
+   - 2026-12-09 (K2, coordinator): "`mavlink_link` unchanged" means no
+     new MAVLink logic. The transports are a family file
+     (`link/transport.rs`, `link/transport_k3.rs`) and the USB receive
+     counts the loop read directly became `Transport` methods
+     (DL-new-transport).
 
 8. **Parameters over a second endpoint.**
    - A `Storage` implementation sends read, write and erase requests to a
