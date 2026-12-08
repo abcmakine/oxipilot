@@ -959,3 +959,49 @@ statics = ["platform_embassy::pwm::CCR_ADDR", "platform_embassy::pwm::PIN_CODE"]
 writes = ["boot"]
 share = "image"
 # Read by the panic handler (`pwm::stop_all`) on whichever core panics.
+
+# --- the K3 family's own (ADR-0059): its root (`main_k3.rs`) and platform
+# files (`platform-embassy/src/k3/`). One core runs everything (the MAIN
+# R5F), so nothing here is shared across cores.
+
+[[shared]]
+# The board image, linked into the firmware (no flash slot on the R5F).
+statics = ["main_k3::OXI_BOARD_IMAGE"]
+share = "const"
+
+[[shared]]
+# The executors: the I/O one (the RPMsg router and the MAVLink link) and
+# thread mode's (the log writer); started by boot.
+statics = ["main_k3::IO_EXECUTOR", "main_k3::THREAD"]
+writes = ["boot"]
+share = "core"
+
+[[shared]]
+# The loop timer (its overrun count) and the arming edge that releases a
+# watchdog trip; the trip handles the watchdog's FIQ reads and the release
+# flag the next output write takes.
+statics = ["main_k3::WAS_ARMED", "platform_embassy::k3::loop_timer::TIMER",
+           "platform_embassy::k3::pwm::TRIPS", "platform_embassy::k3::pwm::RELEASE"]
+writes = ["boot", "control"]
+share = "core"
+
+[[shared]]
+# The started UART and SPI drivers, lent through a try-lock to the tasks
+# that own a port or a bus, and to the control interrupt (the IMU's SPI).
+statics = ["platform_embassy::k3::uart::UARTS", "platform_embassy::k3::spi::BUSES"]
+writes = ["boot", "control", "log_writer"]
+share = "core"
+work = "the try-lock (k3/slot.rs) refuses a second user on the same core; drivers used from two cores need the controller's driver behind a cross-core lock"
+
+[[shared]]
+# The RPMsg router: its task fills each endpoint's queue, the link reads it.
+statics = ["platform_embassy::k3::rpmsg::ROUTER"]
+writes = ["boot"]
+share = "core"
+
+[[shared]]
+# The one-wire line's counts: no line on the K3, so they stay 0.
+statics = ["platform_embassy::k3::onewire::TICK_MAX_CYCLES",
+           "platform_embassy::k3::onewire::FRAMING_ERRORS"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"

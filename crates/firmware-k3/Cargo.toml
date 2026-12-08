@@ -32,14 +32,42 @@ test = false
 bench = false
 
 [dependencies]
+# The family-free dependencies of crates/firmware, at its versions.
 core-types = { path = "../core-types" }
 core-autopilot = { path = "../core-autopilot" }
+core-vehicle = { path = "../core-vehicle" }
+core-estimator = { path = "../core-estimator" }
+core-math = { path = "../core-math" }
+oxi-params = { path = "../params" }
+oxi-log = { path = "../log" }
+oxi-bus = { path = "../bus" }
+oxi-board = { path = "../board", default-features = false }
+oxi-drivers = { path = "../drivers", default-features = false }  # its drivers: the board file's (ADR-0047 DM2)
+oxi-mavlink = { path = "../mavlink" }
+oxi-esc = { path = "../esc" }
+oxi-crtp = { path = "../crtp" }
+oxi-osd = { path = "../osd" }
+oxi-report = { path = "../report" }
+oxi-hal = { path = "../hal" }
+embassy-time = "0.5.1"
+embassy-sync = "0.8.0"
+embassy-futures = "0.1.2"
+# No platform feature: embassy-k3 provides the executors and `__pender`.
+embassy-executor = "0.10.0"
+static_cell = "2.1.1"
+embedded-hal = "1"
+libm = "0.2"
+critical-section = "1.2.0"
 platform-embassy = { package = "platform-embassy-k3", path = "../platform-embassy-k3" }
 # The same revision as crates/platform-embassy-k3's (one entry in the
 # lock file): start-up code, memory.x, the time driver, the executors, and
 # the panic handler that writes to the remoteproc trace buffer.
 embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "e717a99", features = ["am67a-main-r5f", "panic-trace"] }
 aarch32-rt = "0.5"
+
+[build-dependencies]
+# build.rs lints the board file, builds its image and the topic types.
+oxi-board = { path = "../board", features = ["std"] }
 
 [features]
 default = ["mcu-am67a", "class-multirotor"]
@@ -69,3 +97,8 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.core-autopilot]
 opt-level = 3
+
+[lints.rust]
+# The STM32 build's features, read by the shared modules; this manifest
+# does not offer them (ADR-0059 Decision 5).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("nn", "plain-bench", "ekf-bench"))'] }

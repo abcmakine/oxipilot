@@ -28,8 +28,10 @@ pub struct CapturePort {
     pub ticks: u32,
 }
 
-/// Why bidirectional DShot could not start.
+/// Why bidirectional DShot could not start (the STM32's has more reasons:
+/// non-exhaustive, so the firmware's match is the same on both).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CaptureError {
     /// No capture on this family (stage K5).
     NoCapture,
@@ -42,6 +44,13 @@ impl Ready {
     /// The samples of port slot `slot`.
     #[must_use]
     pub fn port(&self, _slot: usize) -> &[u16] {
+        match *self {}
+    }
+}
+
+/// Gives the capture back (as the STM32's): there is none to give.
+impl Drop for Ready {
+    fn drop(&mut self) {
         match *self {}
     }
 }

@@ -85,6 +85,12 @@ mod periph;
 #[cfg_attr(feature = "k3", path = "k3/pwm.rs")]
 pub mod pwm;
 #[cfg(feature = "k3")]
+#[path = "k3/loop_timer.rs"]
+pub mod loop_timer;
+#[cfg(feature = "k3")]
+#[path = "k3/rpmsg.rs"]
+pub mod rpmsg;
+#[cfg(feature = "k3")]
 #[path = "k3/slot.rs"]
 mod slot;
 #[cfg_attr(feature = "stm32h7", path = "h7/spi.rs")]
@@ -93,6 +99,8 @@ pub mod spi;
 #[cfg_attr(feature = "stm32h7", path = "h7/uart.rs")]
 #[cfg_attr(feature = "k3", path = "k3/uart.rs")]
 pub mod uart;
+#[cfg_attr(feature = "k3", path = "k3/uid.rs")]
+pub mod uid;
 #[cfg_attr(feature = "k3", path = "k3/watchdog.rs")]
 pub mod watchdog;
 

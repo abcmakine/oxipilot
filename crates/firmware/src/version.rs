@@ -45,7 +45,7 @@ pub(crate) fn text() -> StatusText {
 
 /// `AUTOPILOT_VERSION` of this firmware on this MCU.
 pub(crate) fn message() -> AutopilotVersion {
-    let id = embassy_stm32::uid::uid();
+    let id = platform_embassy::uid::uid();
     let mut uid2 = [0u8; 18];
     uid2[..12].copy_from_slice(&id);
     // The 96-bit id in 64: the first 8 bytes, the last 4 folded into the

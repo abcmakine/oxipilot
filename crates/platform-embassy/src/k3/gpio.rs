@@ -8,9 +8,14 @@
 //!
 //! A board image's pin code is the pad's index in the MCU table's pad list
 //! (`McuDef::pin_code`); `build.rs` writes that list as `family::PADS`, so
-//! [`Pin::from_code`] is a table lookup. Driving a pad as a GPIO line is
-//! not in the table yet: the image's pins are muxed to a peripheral signal
-//! (`af`), which is all stage K2 uses.
+//! [`Pin::from_code`] is a table lookup.
+//!
+//! The image's pins are muxed to a peripheral signal (`af`). The MCU table
+//! gives no pad a GPIO line, so a pin cannot be driven or read as a GPIO on
+//! this family: [`Pin::output`], [`Pin::set`] and [`Pin::input`] leave the
+//! pad as it is and [`Pin::is_high`] reads low. The shared modules that use
+//! them (the one-wire ESC link, a syslink flow line) find no such pin in a
+//! board file of this family.
 
 use embassy_k3::pinmux;
 
@@ -113,5 +118,23 @@ impl Pin {
     /// pad.
     pub fn alternate(self, af: u8, dir: Dir) {
         self.pad().mux(af, dir);
+    }
+
+    /// No GPIO line (see the module notes): the pad is left as it is.
+    pub fn output(self, _high: bool) {}
+
+    /// No GPIO line: the pad is left as it is.
+    pub fn set(self, _high: bool) {}
+
+    /// No GPIO line: the pad is left as it is.
+    pub fn input(self, _pull_up: bool) {}
+
+    /// No GPIO line: the pad is left as it is.
+    pub fn input_pull_up(self) {}
+
+    /// No GPIO line: reads low.
+    #[must_use]
+    pub fn is_high(self) -> bool {
+        false
     }
 }
