@@ -63,7 +63,11 @@ default = ["mcu-stm32f405", "class-multirotor", "nn"]
 mcu-stm32f405 = ["embassy-stm32/stm32f405rg", "platform-embassy/stm32f4"]
 # STM32H743 (Cube Orange). Which drivers it carries is its board file's
 # (ADR-0047 DM2), as for every MCU.
-mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7"]
+mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7", "platform-embassy/pll-fracn"]
+# STM32H757, the M7 image (Cube Orange+; ADR-0031 P7, ADR-0033 BC8). The
+# `-cm7` chip has no `embassy_stm32::init`: the firmware calls
+# `init_primary` (build.rs emits `oxi_dual_core` from the table's cores).
+mcu-stm32h757 = ["embassy-stm32/stm32h757zi-cm7", "platform-embassy/stm32h7"]
 # The vehicle classes (DL71, ADR-0052 section 2): one feature per class
 # a board file may list in `[board] classes`; tools/fw-build.sh passes the
 # board's (absent: multirotor). build.rs refuses a build without a class

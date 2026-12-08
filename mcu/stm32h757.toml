@@ -78,6 +78,20 @@ supplies = [
 ]
 verified = false
 
+# The H743's two-slot layout (mcu/stm32h743.toml, ADR-0042 part 5): the
+# same flash geometry ([flash] in family/stm32h7.toml). Stage P7 uses
+# only slot A (the firmware at 0x08020000 under the shipped bootloader).
+# Stage P8 puts the M4's image in bank 2, where slot B and the parameter
+# slots are: that package decides the bank's split again.
+[boot_layout]
+name = "H7-AB"
+oxiboot = [0]
+slot_a = [1, 2, 3, 4, 5]
+slot_b = [8, 9, 10, 11, 12, 13]
+board_image = [6]
+boot_record = [7]
+params = [15, 14]
+
 # --- Plans (ADR-0057 NP1) ---
 #
 # How many items each plan takes (see mcu/stm32f405.toml): 1000 / 128 / 32

@@ -68,9 +68,31 @@ pub(crate) fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
 
 /// The H7 clock tree from the MCU table's `[clock]` (ADR-0033 BC7d) and
 /// the board image's crystal.
-#[cfg(oxi_family = "stm32h7")]
+#[cfg(all(oxi_family = "stm32h7", not(oxi_dual_core)))]
 pub(crate) fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
     platform_embassy::clock::config(hse_mhz)
+}
+
+/// The same, with the core supply the board image names (`board.supply`,
+/// the index in `oxi_board::board::SUPPLIES`), on a chip whose power
+/// block has the SMPS. `PWR_CR3` takes one write per power-up and the
+/// board's bootloader makes it first, so this must say what the board is
+/// wired for; a board that does not say gets the chip's reset default.
+#[cfg(oxi_dual_core)]
+pub(crate) fn clocks(hse_mhz: Option<u8>, supply: u8) -> embassy_stm32::Config {
+    use embassy_stm32::rcc::{SMPSSupplyVoltage, SupplyConfig};
+    let mut c = platform_embassy::clock::config(hse_mhz);
+    c.rcc.supply_config = match supply {
+        0 => SupplyConfig::LDO,
+        1 => SupplyConfig::DirectSMPS,
+        2 => SupplyConfig::SMPSLDO(SMPSSupplyVoltage::V1_8),
+        3 => SupplyConfig::SMPSLDO(SMPSSupplyVoltage::V2_5),
+        4 => SupplyConfig::SMPSExternalLDO(SMPSSupplyVoltage::V1_8),
+        5 => SupplyConfig::SMPSExternalLDO(SMPSSupplyVoltage::V2_5),
+        6 => SupplyConfig::SMPSDisabledLDOBypass,
+        _ => SupplyConfig::Default,
+    };
+    c
 }
 
 /// Creates and initialises the IMU named by the image, on the bus kind the

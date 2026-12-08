@@ -25,6 +25,8 @@ mod adsb;
 mod battery;
 mod bdshot;
 mod bench;
+#[cfg(oxi_dual_core)]
+mod dual_core;
 mod escid;
 mod gnss;
 mod handover;
@@ -941,6 +943,9 @@ async fn main(_thread: Spawner) {
     // The sleep-mode clock enables are not the bootloader's to choose.
     #[cfg(oxi_family = "stm32h7")]
     platform_embassy::clock::run_in_sleep();
+    #[cfg(oxi_dual_core)]
+    let p = dual_core::init(clocks(hse, platform_embassy::board::setup().supply));
+    #[cfg(not(oxi_dual_core))]
     let p = embassy_stm32::init(clocks(hse));
     // Flash accelerator: embassy-stm32 sets only the wait states. At
     // 168 MHz (5 wait states) code that runs from flash is slower without

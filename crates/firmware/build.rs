@@ -654,6 +654,13 @@ fn firmware_mcu(dir: &Path) -> String {
     // family (clock setup, timer clock enable); never a board or chip name.
     println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\"))");
     println!("cargo::rustc-cfg=oxi_family=\"{family}\"");
+    // An MCU with two cores (the table's `[[core]]` entries): its chip
+    // feature is a per-core one (`-cm7`), whose HAL starts with
+    // `init_primary` and whose power block has the SMPS (ADR-0033 BC8).
+    println!("cargo::rustc-check-cfg=cfg(oxi_dual_core)");
+    if table.core.len() > 1 {
+        println!("cargo::rustc-cfg=oxi_dual_core");
+    }
     name.to_string()
 }
 

@@ -61,3 +61,17 @@ these checks measure, and another project's file is not opened for it.
 | CO4 | On-board compass: `mag icm20948/ak09916 spi4 rot 7 637 mG err 0`, later 642 mG; yaw held at about 257 degrees for 15 s; the heading matched a phone compass (the owner). The external compass on I2C2 is not checked | 2026-11-27 (PR 105, DL311 to DL314) |
 | - | Parameter store in the FRAM: `params: FRAM 32KB 25MHz A:old#1 B:ok#2`, "loaded from FRAM"; `BRD_ROLL_OFF` 10 saved, applied after a restart (roll -2.4 to -12.4 degrees), then set back to 0 | 2026-11-27 (PR 104, DL306 to DL310) |
 | - | Image of `main` at e179301 (the code split PR 126, crash guards PR 127, small fixes PR 128, switch bands PR 129) loaded with `cube-flash.sh` (bootloader crc 0x96f14e8b matched): "firmware crc ok; slot A", "params: loaded from FRAM"; `loop us max 244 overruns 0 imu err 0`, step peak 244 us (baro 234); `imu icm20602 spi4 rot 4 probe ok`, `baro ms5611 101065 Pa err 0`, `mag icm20948/ak09916 spi4 rot 7 618 mG err 0`; the new `RC_KILL_LO`/`RC_KILL_HI` and `CRASH_AIR` are in the parameter list. Nothing armed, no motor test | 2026-11-29 |
+
+## Cube Orange+ (H757)
+
+Board file `boards/cube-orange-plus.toml` (STM32H757, M7 and M4). On the
+bench since 2026-12-09, on USB, not on COM7/COM8 (the Orange's). Its
+work is ADR-0031 P7 (everything on the M7) and then P8 (the M4 image).
+Ids `CP*`. Loaded the same way as the Orange: `bash tools/bench/cube-flash.sh
+--board cube-orange-plus --port <its port>`, through the shipped
+bootloader, which nothing writes.
+
+| Id | Check | Seen |
+|---|---|---|
+| CP1 | **What the unit is**, read only: the running ArduPilot's `AUTOPILOT_VERSION`, then the bootloader's `GET_DEVICE`, `GET_CHIP`, `GET_CHIP_DES` after a reboot-to-bootloader, then `BOOT` back to ArduPilot | 2026-12-09: USB `2DAE:1058`, ArduPilot 4.7.3 (Plane), `board_version` `0x04270000`. Bootloader revision 5, board id **1063**, application flash 1966080 B (from `0x08020000` over both banks), IDCODE `0x20036450` (device `0x450`: the H74x/H75x die, so this cannot tell the H757 from the H743), description "STM32H743/753/750,V". The bootloader protocol gives no option bytes: CP2 reads them. |
+| CP2 | **First boot of our M7 image** (P7): USB heartbeat and boot line, the `cores` status line (`FLASH_OPTSR_CUR` BCM4/BCM7, the M4's boot addresses, `RCC_GCR`), the loop line with no overrun, the sensor lines (ICM-42688-P or 45686 by identity), `params` (the FRAM holds ArduPilot's data: no automatic save overwrites it) | open |

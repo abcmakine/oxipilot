@@ -11,6 +11,8 @@
 #
 #   --port P       the port the running firmware speaks MAVLink on (COM7);
 #                  it gets the reboot-to-bootloader command
+#   --board B      the board file (default cube-orange; cube-orange-plus for
+#                  the Orange+, whose port is not COM7: give --port)
 #   --oxideck EXE  reopen OxiDeck on --port with MCP commands after the load
 #   --dry-run      load step only asks the bootloader who it is: nothing is
 #                  erased or written
@@ -27,7 +29,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
 BOARD=cube-orange
-MCU="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "boards/$BOARD.toml" | head -1)"
 PORT=COM7
 OXIDECK=""
 LOAD=1
@@ -38,10 +39,13 @@ while [[ $# -gt 0 ]]; do
     --dry-run) DRY=1 ;;
     --port) PORT="$2"; shift ;;
     --oxideck) OXIDECK="$2"; shift ;;
+    --board) BOARD="$2"; shift ;;
     *) echo "cube-flash: unknown argument $1" >&2; exit 2 ;;
     esac
     shift
 done
+
+MCU="$(sed -n 's/^mcu *= *"\([^"]*\)".*/\1/p' "boards/$BOARD.toml" | head -1)"
 
 # llvm-objcopy and llvm-objdump of the pinned toolchain (rust-toolchain.toml,
 # component llvm-tools), else any installed toolchain's, else PATH.

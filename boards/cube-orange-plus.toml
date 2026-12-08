@@ -8,9 +8,8 @@
 # (BC8), which has no board on the bench; nothing here was read from a real
 # Orange+.
 #
-# DATA ONLY: no firmware is built for this board (crates/firmware is built
-# for the stm32f405 and refuses this file). boardlint checks it like every
-# board in boards/.
+# Built since 2026-12-09 (stage P7: everything on the M7, the M4 not
+# released); bench rows in docs/bench/cube-orange.md.
 #
 # Source of the wiring: ArduPilot's hwdef for this board (CubeOrangePlus
 # hwdef.dat including CubeOrange/hwdef.inc and sdcard.inc; GPL-3.0), read
@@ -52,8 +51,22 @@ mcu = "stm32h757"
 uid = "cube-orange-plus"
 hse_mhz = 24          # hwdef: OSCILLATOR_HZ 24000000
 led = "PE12"          # amber FMU LED, lights when low (open drain in the hwdef)
-app_offset = 0x20000  # the board keeps its serial bootloader in the first 128 KB sector
 supply = "direct_smps"  # hwdef SMPS_PWR: PWR_CR3 = SMPSEN | USB33DEN
+
+# Loaded through the board's shipped bootloader, as the Cube Orange is
+# (ADR-0042 stage 1, ADR-0033 BC7e): nothing writes that bootloader. Read
+# from the owner's unit on 2026-12-09 (GET_DEVICE, read only): bootloader
+# revision 5, board id 1063, 1966080 bytes of application flash (from
+# 0x08020000 over both banks), chip IDCODE 0x20036450.
+[boot]
+rom_entry = "none"
+
+[boot.interim]
+loader = "ardupilot"
+board_id = 1063        # measured 2026-12-09 (the Cube Orange's is 140)
+stay_register = "rtc_bkp0"
+stay_value = 0xB0070001  # the shipped bootloader's hold value, as on the Cube Orange (DL211)
+params = "ram"
 
 [[power]]
 name = "periph_5v"    # hwdef nVDD_5V_PERIPH_EN: low = on
