@@ -42,7 +42,7 @@ embedded-io = "0.6"
 # The chip feature is the MAIN R5F's; the default features bring the
 # start-up code, the generated memory.x, the time driver (DMTimer 2 with
 # the GTC) and the executors the firmware runs on.
-embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "20db920", features = ["am67a-main-r5f"], optional = true }
+embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "e717a99", features = ["am67a-main-r5f"], optional = true }
 
 [features]
 # The MCU family; the firmware's mcu-am67a feature enables it.

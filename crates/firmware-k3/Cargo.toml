@@ -38,7 +38,7 @@ platform-embassy = { package = "platform-embassy-k3", path = "../platform-embass
 # The same revision as crates/platform-embassy-k3's (one entry in the
 # lock file): start-up code, memory.x, the time driver, the executors, and
 # the panic handler that writes to the remoteproc trace buffer.
-embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "20db920", features = ["am67a-main-r5f", "panic-trace"] }
+embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "e717a99", features = ["am67a-main-r5f", "panic-trace"] }
 aarch32-rt = "0.5"
 
 [features]

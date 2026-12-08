@@ -1307,8 +1307,8 @@ mod tests {
         let m = table("am67a");
         assert_eq!(check_table(&m), Vec::<String>::new());
         assert!(m.named_pins());
-        assert_eq!(m.pin_code("MAIN_PAD_1B0"), Some(0));
-        assert_eq!(m.pin_code("MCU_PAD_004"), Some(4));
+        assert_eq!(m.pin_code("MAIN_PAD_1AC"), Some(0));
+        assert_eq!(m.pin_code("MCU_PAD_004"), Some(6));
         assert_eq!(
             m.pin_code("PA5"),
             None,

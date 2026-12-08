@@ -200,7 +200,7 @@ and `hotpath` report as a board not built.
 | `k3/gpio.rs` | `Pad` (domain and PADCONFIG offset) and `mux`: a K3 pin is a pad and a mux mode, not a port pin and an alternate function |
 | `k3/spi.rs` | `SpiBus` (an McSPI controller, blocking) and `SpiDev`, one per hardware chip select, implementing embedded-hal 1.0 `SpiDevice` for the drivers |
 | `k3/i2c.rs` | embassy-k3's blocking `I2c` (already an embedded-hal `I2c`) and its set-up |
-| `k3/uart.rs` | the adapter from embassy-k3's UART (embedded-io 0.7) to `oxi-hal`'s serial surface (embedded-io 0.6), ADR-0059 Decision 4; a rate change is `Unsupported` until embassy-k3 has one |
+| `k3/uart.rs` | the adapter from embassy-k3's UART (embedded-io 0.7) to `oxi-hal`'s serial surface (embedded-io 0.6), ADR-0059 Decision 4; `set_baud` drains the transmitter, then changes the rate (refused beyond 3 %) |
 | `k3/pwm.rs` | EPWM modules (two outputs on one period) with their lock-free `Trip` |
 | `k3/watchdog.rs` | the core's RTI in interrupt mode, its FIQ callback for the motor cut; implements the HAL `Watchdog` |
 

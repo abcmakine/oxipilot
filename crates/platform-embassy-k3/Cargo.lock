@@ -208,7 +208,7 @@ dependencies = [
 [[package]]
 name = "embassy-k3"
 version = "0.1.0"
-source = "git+https://github.com/abcmakine/embassy-k3?rev=20db920#20db920ad5c55f42d1d5ea9b8974b18643fbcc85"
+source = "git+https://github.com/abcmakine/embassy-k3?rev=e717a99#e717a9933317132c20cdd817c6d7e4f804bf884a"
 dependencies = [
  "aarch32-cpu",
  "aarch32-rt",

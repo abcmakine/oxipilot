@@ -5,7 +5,7 @@
 # runs on the A53 cores and starts the R5F image through remoteproc.
 #
 # SOURCE of every entry: embassy-k3 (github.com/abcmakine/embassy-k3, rev
-# 20db920), its `embassy-k3/build.rs` (the core's memory layout, the
+# e717a99), its `embassy-k3/build.rs` (the core's memory layout, the
 # remoteproc carve-outs of the board device tree), `src/spi.rs`,
 # `src/uart.rs`, `src/i2c.rs`, `src/pwm.rs` (instances and bases) and its
 # board crate `boards/gemstone-o1` (pads and mux modes). The TI J722S TRM
@@ -22,7 +22,7 @@
 
 [mcu]
 name = "am67a"
-source = "embassy-k3 rev 20db920 (build.rs layout, spi/uart/i2c/pwm instance tables, boards/gemstone-o1 pads); TI J722S TRM to be compared at verification"
+source = "embassy-k3 rev e717a99 (build.rs layout, spi/uart/i2c/pwm instance tables, boards/gemstone-o1 pads); TI J722S TRM to be compared at verification"
 family = "k3"
 
 # The MAIN R5F. Linux remoteproc starts it at the vector table in ATCM
@@ -199,10 +199,21 @@ verified = false
 af = { spi3_cs3 = 2 }
 verified = false
 
-# The EPWM outputs on the 40-pin header (vendor PWM overlays). Pad 0x1B0 is
-# UART1 TX by default.
+# UART1 on header pins 8 (TX) and 10 (RX) (`RcUart`, Linux pinmux
+# `main-uart1-default-pins`). Pad 0x1B0 also carries EHRPWM0_B at mode 6.
+[pin.MAIN_PAD_1AC]
+af = { uart1_rx = 2 }
+verified = false
+
 [pin.MAIN_PAD_1B0]
-af = { epwm0_b = 6 }
+af = { uart1_tx = 2, epwm0_b = 6 }
+verified = false
+
+# The EPWM outputs on the 40-pin header (vendor PWM overlays, the
+# Gemstone pinmux DT; `motors::OUTPUTS`).
+
+[pin.MAIN_PAD_1B8]
+af = { epwm0_b = 2 }
 verified = false
 
 [pin.MAIN_PAD_1B4]

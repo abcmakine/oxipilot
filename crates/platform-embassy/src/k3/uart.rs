@@ -79,17 +79,16 @@ impl Write for Uart {
 }
 
 impl SerialConfig for Uart {
-    type ConfigError = ErrorKind;
+    type ConfigError = UartError;
 
-    /// embassy-k3 sets the rate when the UART is created and has no call to
-    /// change it: the same rate is accepted, another is `Unsupported`
-    /// (todo(K4): a rate change in embassy-k3, asked of its session).
-    fn set_baud(&mut self, baud: u32) -> Result<(), ErrorKind> {
-        if baud == self.baud {
-            Ok(())
-        } else {
-            Err(ErrorKind::Unsupported)
-        }
+    /// Waits for the transmitter to drain, then changes the rate; a rate
+    /// the UART cannot make within 3 % is refused (`BadBaudrate`) and the
+    /// old one kept.
+    fn set_baud(&mut self, baud: u32) -> Result<(), UartError> {
+        self.uart.blocking_flush();
+        self.uart.set_baudrate(baud).map_err(UartError)?;
+        self.baud = baud;
+        Ok(())
     }
 
     fn baud(&self) -> u32 {

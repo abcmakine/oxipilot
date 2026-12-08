@@ -6,14 +6,15 @@
 # USB, no radio UART on this board: the link is the family's, not a field
 # here).
 #
-# SOURCE: embassy-k3's board crate `boards/gemstone-o1` (rev 20db920): the
-# sensor SPI (`configure_sensor_pins`, the chip selects and clocks) and the
-# motor outputs (`motors::OUTPUTS`, from the vendor PWM overlays). Nothing
+# SOURCE: embassy-k3's board crate `boards/gemstone-o1` (rev e717a99): the
+# sensor SPI (`configure_sensor_pins`, the chip selects and clocks), the RC
+# UART (`RcUart`, `configure_rc_uart_pins`) and the motor outputs
+# (`motors::OUTPUTS`). Nothing
 # here has been run on the board yet: stage K1 only builds the image
 # (docs/hardware-status.md, docs/bench/gemstone-o1.md).
 #
-# The R5F must own MCU_MCSPI0 alone: the `gemstone-o1-r5f` device tree
-# overlay of embassy-k3 takes it away from Linux.
+# The R5F must own MCU_MCSPI0 and UART1 alone: the `gemstone-o1-r5f`
+# device tree overlay of embassy-k3 takes them away from Linux.
 
 [board]
 name = "T3 Gemstone O1"
@@ -45,15 +46,20 @@ rotation = "cw0"       # UNVERIFIED: the IMU's, measured in stage K3
 # (its register map is not the LPS22HB's); stage K3 adds one and lists
 # it here as baro0 on spi3 at cs MCU_PAD_004.
 
-# RC: CRSF on UART1 (header pins 8 and 10, Linux `/dev/ttyS3`), stage K4.
-# Not listed yet: the board crate gives UART1 TX's pad (0x1B0, which motor
-# output 4 takes) but not its RX pad. SBUS needs an external inverter (the
-# K3 UART cannot invert RX outside IrDA mode, ADR-0059 Decision 12).
+# RC: CRSF on UART1, header pin 8 (TX) and pin 10 (RX, pulled up so an
+# unplugged receiver reads as idle). Read from stage K4. SBUS needs an
+# external inverter (the K3 UART cannot invert RX outside IrDA mode,
+# ADR-0059 Decision 12).
+[uart.uart1]
+label = "RC (pins 8/10)"
+tx = "MAIN_PAD_1B0"
+rx = "MAIN_PAD_1AC"
+default = "crsf"
 
 # The EPWM outputs on the 40-pin header, in the board crate's order:
-# header pins 29, 31, 33 and 8 (output 4 takes pin 8 from UART1 TX).
+# header pins 29, 31, 33 and 32.
 [out.motor]
-pins = ["MAIN_PAD_1B4", "MAIN_PAD_1BC", "MAIN_PAD_1C0", "MAIN_PAD_1B0"]
+pins = ["MAIN_PAD_1B4", "MAIN_PAD_1BC", "MAIN_PAD_1C0", "MAIN_PAD_1B8"]
 protocol = "oneshot125"   # ADR-0059 Decision 12: PWM and OneShot first, DShot300 in stage K5
 labels = ["M1", "M2", "M3", "M4"]
 
