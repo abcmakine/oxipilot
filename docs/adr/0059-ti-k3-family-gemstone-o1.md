@@ -159,6 +159,21 @@ The Gemstone O1 differs from our STM32 boards in these ways:
    - The `licence` gate reads the offline registry cache, so it does not
      see a git dependency. Its change is the coordinator's (the gate rows
      of `CLAUDE.md`).
+   - *Note (2026-12-09, stage K1): the sibling manifests were chosen.*
+     Measured: with `embassy-k3` as an optional git dependency of
+     `crates/platform-embassy` (feature `k3`), cargo wrote it and its
+     tree into the lock file, and `cargo tree --locked` for the STM32
+     features with a fresh `CARGO_HOME` (the registry only) and
+     `CARGO_NET_OFFLINE=true` failed: "can't checkout from
+     `https://github.com/abcmakine/embassy-k3`: you are in the offline
+     mode". So the K3 family builds from `crates/platform-embassy-k3` (the
+     library `platform_embassy` from `crates/platform-embassy/src`, feature
+     `k3`) and `crates/firmware-k3` (the binary from
+     `crates/firmware/src/main_k3.rs`, feature `mcu-am67a`), each with its
+     own lock file. With them, the STM32 lock files are unchanged and the
+     same offline check passes for `crates/firmware` and
+     `crates/platform-embassy`. When `embassy-k3` is on crates.io the two
+     manifests go and `k3` / `mcu-am67a` become features of the others.
 
 6. **The control loop.**
    - `PeriodicTimer` at the board image's `loop_hz`, VIM priority 0, with a

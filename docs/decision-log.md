@@ -508,3 +508,4 @@ marked "not used" was not used on `main` when the log was split
 | DL443 | 2026-12-07 | Coordinator | `fmt` and `lint` cover the firmware and platform crates; `size` and `hotpath` fail when nothing was measured |
 | DL444 | 2026-12-07 | Coordinator | `core-autopilot` `tests.rs` split by topic into `tests_<topic>.rs` (moves only) |
 | DL-new | 2026-12-08 | Owner | Gemstone O1 (TI AM67A) as a third MCU family: flight controller on the MAIN R5F, Linux as flight computer, MCU R5F supervisor later (ADR-0059) |
+| DL-new-k3pads | 2026-12-09 | Worker | K3 pins are pads (named in the MCU table, coded by index); EPWM modules are output timers; a table without `[dma]` places no DMA (ADR-0059 K1) |

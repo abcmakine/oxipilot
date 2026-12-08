@@ -42,11 +42,8 @@ rotation = "cw0"       # UNVERIFIED: the IMU's, measured in stage K3
 
 # ST LPS22DF on chip select 1 (`pressure@1`, at most 8 MHz, pad
 # MCU_PAD_004): not listed yet. crates/drivers has no LPS22DF driver
-# (its register map is not the LPS22HB's); stage K3 adds one, then:
-#   [sensor.baro0]
-#   type = "lps22df"
-#   bus = "spi3"
-#   cs = "MCU_PAD_004"
+# (its register map is not the LPS22HB's); stage K3 adds one and lists
+# it here as baro0 on spi3 at cs MCU_PAD_004.
 
 # RC: CRSF on UART1 (header pins 8 and 10, Linux `/dev/ttyS3`), stage K4.
 # Not listed yet: the board crate gives UART1 TX's pad (0x1B0, which motor

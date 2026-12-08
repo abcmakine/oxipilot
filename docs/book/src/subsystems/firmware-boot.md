@@ -72,6 +72,7 @@ BC7c):
 |---|---|---|---|
 | `mcu-stm32f405` (default) | `stm32f405rg` | `stm32f4` | the flying firmware |
 | `mcu-stm32h743` | `stm32h743zi` | `stm32h7` | builds and links for the Cube Orange (BC7d); nothing has run on the board yet |
+| `mcu-am67a` (in `crates/firmware-k3`) | `embassy-k3` `am67a-main-r5f` | `k3` | builds for `armv7r-none-eabihf` (ADR-0059 K1): starts and parks, the loop does not run yet |
 
 `cargo build --release` stays the F405 build. Another MCU says so on the
 command line, because Cargo resolves features before any build script
@@ -155,6 +156,70 @@ them; on the F4 the same constants keep their old values, so the F405
 binary is unchanged. The board image's place is the layout's on both
 (H743: sector 6, `0x080C0000`). Not on the H7 yet: the ROM DFU, USB,
 DShot and its capture.
+
+### The K3 family (ADR-0059)
+
+The TI AM67A's MAIN Cortex-R5F (the T3 Gemstone O1, `boards/gemstone-o1.toml`,
+`mcu/am67a.toml`) runs the flight controller beside Linux on the A53
+cores, which loads the image through remoteproc. Its HAL is `embassy-k3`,
+a git dependency pinned by revision until it is published (ADR-0059
+Decision 5).
+
+**Its own manifests.** Cargo writes every optional dependency into a lock
+file, so a `k3` feature in `crates/platform-embassy/Cargo.toml` would make
+every STM32 `--locked` build resolve the (private) `embassy-k3`
+repository; measured in stage K1, a fresh `CARGO_HOME` offline cannot
+build the F405 then. So the family is built from two sibling manifests
+over the same sources, each with its own lock file:
+
+- `crates/platform-embassy-k3/Cargo.toml`: the library `platform_embassy`
+  from `crates/platform-embassy/src/lib.rs`, feature `k3`, with
+  `embassy-k3` (no build script: the generated family constants are the
+  STM32 families'). In `crates/platform-embassy/Cargo.toml`,
+  `embassy-stm32` is optional and enabled by `stm32f4` / `stm32h7`.
+- `crates/firmware-k3/Cargo.toml`: the binary `firmware` whose crate root
+  is `crates/firmware/src/main_k3.rs`, the K3 file beside `main.rs`;
+  features `mcu-am67a` (enabling `platform-embassy/k3`) and the classes;
+  its `build.rs` links with `aarch32-rt`'s `link.x` and the `memory.x`
+  embassy-k3 writes, entry at the vector table (ATCM 0, the 1 MiB
+  alignment remoteproc needs).
+
+```
+cd crates/firmware-k3 && cargo build --release --target armv7r-none-eabihf
+```
+
+The gates do not build it yet (stage K6): `tools/fw-build.sh gemstone-o1`
+exits 3 (no `mcu-am67a` in `crates/firmware/Cargo.toml`), which `size`
+and `hotpath` report as a board not built.
+
+**Module files.** The K3 files are `src/k3/<module>.rs`, chosen by
+`#[cfg_attr(feature = "k3", path = ...)]` with the module paths kept:
+
+| File | What it does |
+|---|---|
+| `k3/gpio.rs` | `Pad` (domain and PADCONFIG offset) and `mux`: a K3 pin is a pad and a mux mode, not a port pin and an alternate function |
+| `k3/spi.rs` | `SpiBus` (an McSPI controller, blocking) and `SpiDev`, one per hardware chip select, implementing embedded-hal 1.0 `SpiDevice` for the drivers |
+| `k3/i2c.rs` | embassy-k3's blocking `I2c` (already an embedded-hal `I2c`) and its set-up |
+| `k3/uart.rs` | the adapter from embassy-k3's UART (embedded-io 0.7) to `oxi-hal`'s serial surface (embedded-io 0.6), ADR-0059 Decision 4; a rate change is `Unsupported` until embassy-k3 has one |
+| `k3/pwm.rs` | EPWM modules (two outputs on one period) with their lock-free `Trip` |
+| `k3/watchdog.rs` | the core's RTI in interrupt mode, its FIQ callback for the motor cut; implements the HAL `Watchdog` |
+
+`delay_ns` waits on the GTC. Not compiled for the K3 (no K3 meaning):
+`dfu`, `boot_request`, `bdshot`, `onewire`, `param_flash` (the parameters
+go to a Linux file, stage K4), `adc` (no ADC driver), and `dshot` until
+stage K5 (embassy-k3's EPWM bit handler). `board.rs` is shared.
+
+**What K1's image does:** `embassy_k3::init`, a boot line in the
+remoteproc trace buffer, the step linked but not called, then it parks
+answering Linux's stop request. The loop, link, sensors, RC and log come
+in stages K2..K6 (`todo(K<n>)` comments in `main_k3.rs`).
+
+**Board pins on the K3.** A table whose `[pin]` keys are not of the port
+form names pads (`MCU_PAD_034`, `MAIN_PAD_1B4`); boardlint takes any of
+its keys as a pin and the image codes a pad by its index in the table.
+An EPWM output is a timer to boardlint (`epwmN_a`, `epwmN_b`: one period
+per module), and a table with no `[dma]` request places no DMA (the
+McSPI FIFO and the EPWM bit handler need none).
 
 ## Platform layer (`crates/platform-embassy/src`)
 

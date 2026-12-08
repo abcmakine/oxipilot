@@ -12,14 +12,10 @@
 //! platform layer's K3 family and the core's step linked in, starts, writes
 //! its boot line to the remoteproc trace buffer and parks, answering
 //! Linux's stop request. Nothing else runs. What the stages add:
-//! - todo(K2): the control loop (`PeriodicTimer` at the image's `loop_hz`,
-//!   VIM priority 0, a plain `fn()` calling `Autopilot::step`), the clock
-//!   (`gtc::now_us`), the watchdog with its motor trip, the EPWM outputs,
-//!   the MAVLink link over RPMsg (`Transport::Rpmsg`) and the board image;
-//! - todo(K3): the sensors on the image's SPI (ICM-20948, AK09916,
-//!   LPS22DF) with the board rotation;
-//! - todo(K4): RC (CRSF), the parameter service, the uid, the RNG seed;
-//! - todo(K6): the log to a Linux file.
+//! - todo(K2): loop timer with `step`, clock, watchdog trip, outputs, RPMsg link, board image.
+//! - todo(K3): sensors on the image's SPI with the board rotation.
+//! - todo(K4): RC, parameter service, uid, RNG seed.
+//! - todo(K6): log to a Linux file.
 #![no_std]
 #![no_main]
 

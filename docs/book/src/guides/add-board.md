@@ -13,7 +13,10 @@ that the one firmware binary reads at boot. Background:
    STM32H743 (`mcu/stm32h743.toml` with `mcu/family/stm32h7.toml`; its
    firmware builds and links since ADR-0033 BC7d, but has not run on a
    board). The STM32H757 has a table (`mcu/stm32h757.toml`), so its boards
-   are linted and get an image, but no firmware feature yet. A new chip of
+   are linted and get an image, but no firmware feature yet. The TI AM67A
+   (`mcu/am67a.toml`, family `k3`, ADR-0059) builds from its own manifest,
+   `crates/firmware-k3`, and names its pins as pads (`MCU_PAD_034`), not
+   port pins ([The K3 family](../subsystems/firmware-boot.md#the-k3-family-adr-0059)). A new chip of
    a supported family is a table in `mcu/` and a feature; a new family is
    a port (a platform family directory, its table entries, a firmware
    feature), far more than this guide.

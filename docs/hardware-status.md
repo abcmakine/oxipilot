@@ -6,7 +6,7 @@ been seen on it (DL292). This page holds facts already written in an ADR
 note, the roadmap or the decision log, with the source next to each; it
 does not hold new measurements. The open checks per board, with ids, are
 in [`bench/`](bench/); their ids carry the board's prefix (`GP` GEPRC,
-`CO` Cube Orange, `KH` Kakute H7, `SW` SpeedyBee Wing, `ES` ESP32) so that they never read as a
+`CO` Cube Orange, `KH` Kakute H7, `SW` SpeedyBee Wing, `ES` ESP32, `GO` Gemstone O1) so that they never read as a
 roadmap step.
 
 A cell says one of: **ran** (date, what was seen), **failed** (date,
@@ -27,6 +27,7 @@ since.
 | Cube Orange | `boards/cube-orange.toml` | STM32H743 | yes, USB only; since 2026-12-07 runs the review fixes of PR 185 (`d030e983`), 65 s disarmed, 0 overruns (CO19); on 2026-12-03 the neural-network image (`claude/nn-firmware`, firmware `7e9cab2`, `NN_ENABLE` 0): the on-board runner and a USB companion seen in shadow (CO17); `RID_REQUIRED` 0 saved for the bench (the owner, 2026-12-03). PR 158 (estimator) merged after the hand-turning test (CO16, the owner). CO14 closed: the cable flex did not stall the link. Open: a compass calibration (CO18: failed 2026-12-03, set aside); once, after a parameter save and restart, USB did not come back until the cable was re-plugged (looked at again only if it recurs) | [cube-orange.md](bench/cube-orange.md) |
 | Holybro Kakute H7 (v1.5) | `boards/kakute-h7.toml` (from PX4's configuration, DL373; unverified) | STM32H743 | yes, USB only; 2026-12-01: OxiBoot's H7 port benched (ADR-0042 H7-B0..B4, PR 143, DL372) and seen from a real power-up; the firmware runs (KH1), ICM-42688-P and SPA06 found, the alternatives probe verified (PR 144, DL374); no parameter save (ADR-0050, KH11); barometer I2C errors from the compass probe, a fix on branch `i2c-mag-baro-share` not benched (KH12) | [kakute-h7.md](bench/kakute-h7.md) |
 | MicoAir H743 v2 | on branch `claude/micoair-h743-board-440b02`, not merged | STM32H743 | paused: the owner's boards do not enumerate on USB | none |
+| T3 Gemstone O1 | `boards/gemstone-o1.toml` (from embassy-k3's board crate; unverified) | TI AM67A, flight controller on the MAIN R5F (ADR-0059) | builds, not run: 2026-12-09 the K1 image builds for `armv7r-none-eabihf` from `crates/firmware-k3` (starts and parks; no loop yet); no barometer driver (LPS22DF) and no RC pad yet in the board file | [gemstone-o1.md](bench/gemstone-o1.md) |
 | Cube Orange+ | `boards/cube-orange-plus.toml` | STM32H757 | no (data kept for the dual-core work, ADR-0033 BC8) | see the Cube page |
 | SpeedyBee F4 Wing | none | STM32F405 | in hand, never connected | [speedybee-f4-wing.md](bench/speedybee-f4-wing.md) |
 | Crazyflie 2.1+ | `boards/crazyflie-2-1.toml` | STM32F405 | set aside (DL296) | none; its record is roadmap track CF |
