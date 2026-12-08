@@ -25,6 +25,8 @@ struct EndpointInfo {
     dst: u32,
 }
 
+// SAFETY: the declaration matches glibc's `ioctl` on aarch64 Linux (the
+// only target this module is built for); the call site states its own.
 #[allow(unsafe_code, reason = "the C library's ioctl, declared (ADR-0032)")]
 unsafe extern "C" {
     /// glibc's `ioctl` (`int ioctl(int, unsigned long, ...)`; the request
