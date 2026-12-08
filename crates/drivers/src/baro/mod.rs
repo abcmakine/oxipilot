@@ -12,6 +12,7 @@ pub mod dps310;
 pub mod icp101xx;
 pub mod icp201xx;
 pub mod lps;
+pub mod lps22df;
 pub mod mpl3115a2;
 pub mod ms5611;
 pub mod ms5611_spi;
