@@ -92,6 +92,21 @@ pub(crate) fn clocks(hse_mhz: Option<u8>, supply: u8) -> embassy_stm32::Config {
         6 => SupplyConfig::SMPSDisabledLDOBypass,
         _ => SupplyConfig::Default,
     };
+    // USB from PLL3 Q at 48 MHz (the source the board's own bootloader and
+    // PX4 use) instead of HSI48: PLL1's source and reference (2 MHz),
+    // VCO 384 MHz, Q /8.
+    if let Some(p1) = c.rcc.pll1 {
+        use embassy_stm32::rcc::{Pll, PllDiv, PllMul};
+        c.rcc.pll3 = Some(Pll {
+            source: p1.source,
+            prediv: p1.prediv,
+            mul: PllMul::from_bits(191),
+            divp: None,
+            divq: Some(PllDiv::from_bits(7)),
+            divr: None,
+        });
+        c.rcc.mux.usbsel = embassy_stm32::rcc::mux::Usbsel::PLL3_Q;
+    }
     c
 }
 
