@@ -538,7 +538,7 @@ fn with_shared(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String 
     let _ = write!(
         t,
         "\nSECTIONS\n{{\n  .oxi_shared {o:#010x} (NOLOAD) : ALIGN(8)\n  {{\n    \
-         KEEP(*(.oxi_shared .oxi_shared.*));\n  }} > {r}\n}}\nINSERT AFTER .bss;\n\
+         KEEP(*(.oxi_shared .oxi_shared.*));\n  }} > {r}\n}}\nINSERT BEFORE .bss;\n\
          ASSERT(ADDR(.oxi_shared) == {o:#010x}, \"the shared section moved\");\n",
         o = r.origin,
         r = r.region

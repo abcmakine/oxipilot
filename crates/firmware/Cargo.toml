@@ -100,6 +100,11 @@ plain-bench = ["core-types/plain"]
 # and adds a line to the boot bench's status text (`src/bench.rs`). Off,
 # the binary is byte for byte the one without it.
 ekf-bench = []
+# Bench build only, never a flight image (src/bench_rescue.rs): a HardFault,
+# a panic or a boot after a watchdog reset goes back to the board's
+# bootloader (the hold word), so a failing image can be replaced without
+# unplugging the board. H7 boards under a shipped bootloader.
+bench-rescue = []
 
 [profile.release]
 opt-level = "z"

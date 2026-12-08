@@ -25,6 +25,8 @@ mod adsb;
 mod battery;
 mod bdshot;
 mod bench;
+#[cfg(feature = "bench-rescue")]
+mod bench_rescue;
 #[cfg(oxi_dual_core)]
 mod dual_core;
 mod escid;
@@ -614,6 +616,10 @@ fn boot_text(code: u8) -> &'static str {
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
+    #[cfg(feature = "bench-rescue")]
+    if cfg!(feature = "bench-rescue") {
+        bench_rescue::to_bootloader();
+    }
     // Interrupts off: the control loop stops with everything else, so no
     // DShot frame goes out (an ESC without frames stops its motor) and
     // nothing feeds the watchdog. It resets the MCU within 50 ms, and a
@@ -919,6 +925,8 @@ fn TIM7() {
 
 #[embassy_executor::main]
 async fn main(_thread: Spawner) {
+    #[cfg(feature = "bench-rescue")]
+    bench_rescue::early();
     if layout::APP_START != layout::FLASH_ORIGIN {
         // Linked after a bootloader (OxiBoot, or one the board keeps): the
         // vector table is ours to point to, whatever it left in VTOR.

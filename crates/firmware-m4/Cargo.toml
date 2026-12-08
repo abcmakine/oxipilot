@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# The Cortex-M4 image of a two-core STM32H7 (ADR-0031 P8, ADR-0033 BC8):
+# the second build of the firmware, from `../firmware/src/main_m4.rs`.
+# Its own manifest because its chip feature is the `-cm4` one, which
+# cannot sit beside the M7 image's `-cm7` in crates/firmware's features
+# (the same reason as crates/firmware-k3, ADR-0059 Decision 5). Outside
+# the main workspace, like crates/firmware.
+[package]
+name = "firmware-m4"
+license = "BSD-3-Clause"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "firmware-m4"
+path = "../firmware/src/main_m4.rs"
+test = false
+bench = false
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+# No time driver: the M7 image owns TIM5 (P8a counts with the cycle delay).
+embassy-stm32 = { version = "0.6.0", features = ["stm32h757zi-cm4", "unstable-pac", "rt"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+debug = true
