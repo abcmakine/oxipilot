@@ -561,7 +561,7 @@ share = "image"
 # main.rs
 
 [[shared]]
-statics = ["main::CTRL"]
+statics = ["shared::CTRL"]
 writes = ["boot"]
 reads = ["control"]
 share = "core"
@@ -573,21 +573,21 @@ reads = ["control"]
 share = "core"
 
 [[shared]]
-statics = ["main::SKIP_NEXT"]
+statics = ["shared::SKIP_NEXT"]
 writes = ["control"]
 share = "core"
 
 [[shared]]
-statics = ["main::PREARM", "main::PREARM_MS", "main::BATTERY_LOW"]
+statics = ["shared::PREARM", "shared::PREARM_MS", "shared::BATTERY_LOW"]
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link", "osd"]
 share = "image"
 
 [[shared]]
-statics = ["main::LOOP_LAST_US", "main::LOOP_MAX_US", "main::BARO_STEP_MAX_US",
-           "main::PLAIN_STEP_MAX_US", "main::WORST", "main::LOAD_PERCENT",
-           "main::LOAD_MAX_PERCENT", "main::YAW_OSC", "main::YAW_OSC_MAX",
-           "main::OVERRUNS", "main::IMU_TEMP_DC", "main::IMU_ERRORS"]
+statics = ["shared::LOOP_LAST_US", "shared::LOOP_MAX_US", "shared::BARO_STEP_MAX_US",
+           "shared::PLAIN_STEP_MAX_US", "shared::WORST", "shared::LOAD_PERCENT",
+           "shared::LOAD_MAX_PERCENT", "shared::YAW_OSC", "shared::YAW_OSC_MAX",
+           "shared::OVERRUNS", "shared::IMU_TEMP_DC", "shared::IMU_ERRORS"]
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
@@ -605,19 +605,19 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::BARO_STATE", "main::BARO_ERRORS", "main::BARO_CHIP", "main::BARO_BUS"]
+statics = ["shared::BARO_STATE", "shared::BARO_ERRORS", "shared::BARO_CHIP", "shared::BARO_BUS"]
 writes = ["baro"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::BOOT", "main::FW_CRC", "main::BENCH", "main::NO_RID"]
+statics = ["shared::BOOT", "main::FW_CRC", "shared::BENCH", "shared::NO_RID"]
 writes = ["boot"]
 reads = ["control", "led", "mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::RESET", "main::MOTOR_COUNT", "main::VEHICLE_MAV_TYPE", "main::IMU_INIT_DETAIL", "main::LOOP_HZ"]
+statics = ["shared::RESET", "shared::MOTOR_COUNT", "shared::VEHICLE_MAV_TYPE", "shared::IMU_INIT_DETAIL", "main::LOOP_HZ"]
 writes = ["boot"]
 reads = ["control", "mavlink_usb", "radio_link"]
 share = "image"
@@ -633,15 +633,15 @@ writes = ["mavlink_usb"]
 share = "core"
 
 [[shared]]
-statics = ["main::GCS_HEARTBEATS", "main::HANG_TEST"]
+statics = ["shared::GCS_HEARTBEATS", "shared::HANG_TEST"]
 writes = ["mavlink_usb", "radio_link"]
 reads = ["control"]
 share = "core"
 work = "written by both links, read by the control interrupt: one writer per link (a heartbeat count per link), or carried by the commands topic"
 
 [[shared]]
-statics = ["main::RADIO_UP_BYTES", "main::RADIO_UP_FRAMES", "main::WANT_DFU",
-           "main::WANT_REBOOT"]
+statics = ["shared::RADIO_UP_BYTES", "shared::RADIO_UP_FRAMES", "shared::WANT_DFU",
+           "shared::WANT_REBOOT"]
 writes = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "link state written by both links: one copy per link"
