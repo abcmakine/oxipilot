@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 [package]
 name = "platform-embassy"
-description = "STM32 platform layer (F4; H7 from ADR-0033): peripherals configured from the board image at boot, Embassy for I/O."
+description = "Platform layer (STM32 F4 and H7, ADR-0033; TI K3 from its own manifest, ADR-0059): peripherals configured from the board image at boot, Embassy for I/O."
 license = "BSD-3-Clause"
 version = "0.0.1"
 edition = "2024"
@@ -20,7 +20,7 @@ oxi-board = { path = "../board", default-features = false }
 oxi-params = { path = "../params" }
 # The FRAM driver of the H7 parameter store (h7/param_flash.rs).
 oxi-drivers = { path = "../drivers", default-features = false }
-embassy-stm32 = { version = "0.6.0", features = ["unstable-pac"] }  # the chip is chosen by the firmware (mcu-* feature)
+embassy-stm32 = { version = "0.6.0", features = ["unstable-pac"], optional = true }  # the chip is chosen by the firmware (mcu-* feature)
 cortex-m = "0.7"
 
 [build-dependencies]
@@ -31,5 +31,13 @@ oxi-board = { path = "../board", features = ["std"] }
 # The MCU family; exactly one, enabled by the firmware's mcu-* feature
 # (ADR-0033 Decision 1). The family's per-IP modules are chosen by
 # `#[path]` in lib.rs; the shared ones read `family.rs` (from build.rs).
-stm32f4 = ["oxi-board/bringup"]
-stm32h7 = ["oxi-board/bringup"]
+stm32f4 = ["dep:embassy-stm32", "oxi-board/bringup"]
+stm32h7 = ["dep:embassy-stm32", "oxi-board/bringup"]
+# The K3 family (`k3`, ADR-0059) is not a feature of this manifest: it is
+# built from crates/platform-embassy-k3/Cargo.toml, which compiles these
+# sources with the `embassy-k3` git dependency, so that an STM32 build
+# never resolves that repository (ADR-0059 Decision 5, measured in K1).
+
+[lints.rust]
+# The sources' `cfg(feature = "k3")` is that manifest's feature.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("k3"))'] }
