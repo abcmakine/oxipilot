@@ -12,10 +12,11 @@
 #![no_std]
 #![no_main]
 // todo(K4): the board's ports (RC, GNSS, VTX, syslink, OSD, battery,
-// compass) are started in stage K4, as `io.rs` starts them on the STM32;
+// an external compass) are started in stage K4, as `io.rs` starts them on the STM32;
 // until then their set-up is compiled here and not called.
 #![allow(dead_code, reason = "the board's ports start in stage K4")]
 
+mod baro;
 mod battery;
 mod bdshot;
 mod bench;
@@ -28,6 +29,7 @@ mod install;
 mod link;
 mod log;
 mod mag;
+mod mag_spi;
 mod motors;
 mod notices;
 mod osd;
@@ -35,11 +37,13 @@ mod params;
 mod plans;
 mod ports;
 mod rc;
+mod sensors;
 mod shared;
 mod syslink;
 mod telemetry;
 mod version;
 mod vtx;
+use baro::*;
 use boot::*;
 use commands::*;
 use install::*;
@@ -57,7 +61,7 @@ use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
 use embassy_k3::executor::{Executor, InterruptExecutor, SOFT_IRQ};
 use oxi_board::image::BoardImage;
 use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-use oxi_drivers::{BaroDevice, Imu, ImuDevice};
+use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
 use oxi_hal::Watchdog as _;
 use oxi_log::download::{Reply, Request};
 use oxi_mavlink::{
@@ -90,9 +94,10 @@ mod board_image {
     include!(concat!(env!("OUT_DIR"), "/board_image.rs"));
 }
 
-/// The barometer of a K3 image: none until stage K3 (its driver, the
-/// LPS22DF, is new there).
-type BaroDev = BaroDevice<NoSpi, I2cBus>;
+/// The barometer of a K3 image: on SPI or I2C, as on the H7.
+type BaroDev = BaroDevice<sensors::BaroSpi, I2cBus>;
+/// What the barometer task starts from: the barometer `sensors` chose.
+type BaroStart = sensors::BaroProbe;
 
 /// The board image, linked in (the R5F has no flash slot for one): the
 /// platform layer reads it at `__oxi_board_image`, which the link points
@@ -145,28 +150,42 @@ fn main() -> ! {
     let (table, bench, rid_required) = load_params();
     let image = platform_embassy::board::load();
     bench::run();
+    // The IMU, then the barometer and the board compass, from the board
+    // image (`sensors.rs`, as on the H7), all before the loop starts.
+    if let Ok(b) = &image {
+        sensors::power_up(b);
+    }
     let mut boot = BOOT_OK;
-    match &image {
-        Ok(b) => match fits_this_firmware(b) {
-            Ok(hz) => LOOP_HZ.store(hz, Ordering::Relaxed),
-            Err(code) => boot = code,
+    let (imu, rotation) = match &image {
+        Ok(b) => match fits_this_firmware(b).and_then(|hz| {
+            LOOP_HZ.store(hz, Ordering::Relaxed);
+            sensors::setup_imu(b)
+        }) {
+            Ok((imu, r)) => (Some(imu), r),
+            Err(code) => {
+                boot = code;
+                (None, 0)
+            }
         },
-        Err(_) => boot = BOOT_NO_IMAGE,
-    }
-    // todo(K3): the IMU and barometer set-up (stage K3); until then the
-    // image runs no IMU and says so.
-    if boot == BOOT_OK {
-        boot = BOOT_IMU_DRIVER;
-    }
+        Err(_) => {
+            boot = BOOT_NO_IMAGE;
+            (None, 0)
+        }
+    };
     BOOT.store(boot, Ordering::Relaxed);
-    let (_t0_us, loop_hz) = install_ctrl(
+    let baro = match &image {
+        Ok(b) => sensors::setup_baro(b),
+        Err(_) => Err(BARO_NOT_IN_IMAGE),
+    };
+    let compass = image.as_ref().ok().and_then(mag::setup);
+    let (t0_us, loop_hz) = install_ctrl(
         image.as_ref().ok(),
         &table,
         reset,
         bench,
         rid_required,
-        None,
-        0,
+        imu,
+        rotation,
     );
     // Without the loop there is no vehicle: the boot line says the loop
     // rate is not run.
@@ -177,6 +196,16 @@ fn main() -> ! {
     let io = IO_EXECUTOR.start(SOFT_IRQ[0], IO_PRIORITY, io_irq);
     io.spawn(rpmsg_router().unwrap());
     io.spawn(rpmsg_link().unwrap());
+    match baro {
+        Ok(b) => {
+            BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);
+            io.spawn(baro_task(b, t0_us).unwrap());
+        }
+        Err(code) => BARO_STATE.store(code, Ordering::Relaxed),
+    }
+    if let Some(m) = compass {
+        io.spawn(mag::task(m, t0_us).unwrap());
+    }
 
     // Thread mode: the flight log writer, as on the STM32 (ADR-0013).
     static THREAD: StaticCell<Executor> = StaticCell::new();

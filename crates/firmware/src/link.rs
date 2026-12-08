@@ -267,10 +267,10 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     let traffic_slot = adsb::heard().then_some(slots);
                     #[cfg(oxi_traffic)]
                     let slots = slots + u32::from(traffic_slot.is_some());
-                    // The H7: the sensor bring-up lines (ADR-0033 BC7f).
-                    #[cfg(oxi_family = "stm32h7")]
-                    let h7_first = slots;
-                    #[cfg(oxi_family = "stm32h7")]
+                    // The sensor bring-up lines (ADR-0033 BC7f; not the F4).
+                    #[cfg(not(oxi_family = "stm32f4"))]
+                    let sensors_first = slots;
+                    #[cfg(not(oxi_family = "stm32f4"))]
                     let slots = slots + sensors::LINES;
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
@@ -287,9 +287,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                                 text: Text50(t.b),
                             }
                         }
-                        #[cfg(oxi_family = "stm32h7")]
-                        s if s >= h7_first && s < h7_first + sensors::LINES => {
-                            sensors::text(s - h7_first)
+                        #[cfg(not(oxi_family = "stm32f4"))]
+                        s if s >= sensors_first && s < sensors_first + sensors::LINES => {
+                            sensors::text(s - sensors_first)
                         }
                         #[cfg(oxi_traffic)]
                         s if Some(s) == traffic_slot => {

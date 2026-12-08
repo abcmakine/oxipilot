@@ -22,7 +22,7 @@ pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
 
 /// Probes the candidates every 100 ms until one answers by its chip id
 /// (the F4's probe; the bus may be SPI here).
-#[cfg(oxi_family = "stm32h7")]
+#[cfg(not(oxi_family = "stm32f4"))]
 pub(crate) async fn start_baro(p: crate::sensors::BaroProbe) -> BaroDev {
     let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
         core::array::from_fn(|i| p.candidates[i].as_str());
