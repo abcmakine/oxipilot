@@ -138,9 +138,15 @@ The Gemstone O1 differs from our STM32 boards in these ways:
      the `oxi-hal` `SerialPort` through a small adapter in the K3 family
      file.
    - The drivers depend only on embedded-hal 1.0 `SpiDevice` / `I2c`, which
-     both sides share. So the ICM-20948 (with its AK09916) and LPS22DF
-     drivers we already have are used unchanged; `embassy-k3`'s async
-     drivers in its board crate are not used.
+     both sides share. So the ICM-20948 driver (with its AK09916) we
+     already have is used unchanged; `embassy-k3`'s async drivers in its
+     board crate are not used.
+   - The LPS22DF (SPI, its own WHO_AM_I) is a new driver, stage K3:
+     `crates/drivers/src/baro/lps.rs` covers the LPS22HB, LPS33HW and
+     LPS25H over I2C only. Whether it is a variant in `lps.rs` or a file
+     of its own is decided by the driver-per-chip rule (ADR-0047).
+     *(Corrected 2026-12-09, stage K1: this point said an LPS22DF driver
+     existed.)*
    - Moving the whole tree to embassy-sync 0.9 / embedded-io 0.7 is a
      separate package, when `embassy-stm32` moves.
 
@@ -263,7 +269,7 @@ The Gemstone O1 differs from our STM32 boards in these ways:
 |---|---|---|
 | K1 | Family plumbing: the feature `k3`, `embassy-stm32` optional, `embassy-k3` pinned, `mcu/am67a.toml`, `boards/gemstone-o1.toml`, the K3 module files compiling (the loop not yet running), the dependency measurement of Decision 5 | the K3 image builds for `armv7r-none-eabihf`; the STM32 builds meet ADR-0033 Decision 2; boardlint passes |
 | K2 | Loop and link: `PeriodicTimer` loop with `step`, clock, watchdog with trip, PWM outputs, `Transport::Rpmsg`, the Linux bridge (MAVLink over UDP) | on the board: heartbeat and attitude at the ground station through the bridge, loop time and overruns read, watchdog trip seen, motors not powered |
-| K3 | Sensors: ICM-20948 with AK09916 and LPS22DF on `MCU_MCSPI0`, board rotation | on the board: the sensors answer, attitude follows the board by hand |
+| K3 | Sensors: ICM-20948 with AK09916 and LPS22DF on `MCU_MCSPI0` (the LPS22DF driver is new, Decision 4), board rotation | on the board: the sensors answer, attitude follows the board by hand |
 | K4 | RC (CRSF), parameter service, uid, RNG seed | on the board: sticks read, a parameter survives a restart of the R5F image |
 | K5 | Motors on the bench: OneShot then DShot300, motor test without propellers | on the board: each motor spins on its own confirmation (owner's rule) |
 | K6 | Log to Linux, gates complete, book pages, hardware status | gates `full` pass with the K3 board file |
