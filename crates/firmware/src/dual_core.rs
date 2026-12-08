@@ -62,14 +62,15 @@ fn read_boot_state() {
     GCR.store(pac::RCC.gcr().read().0, Ordering::Relaxed);
 }
 
-/// Status line: `cores bcm4 B bcm7 B m4 0xADDR0/0xADDR1 gcr 0xG`.
+/// Status line (at most 47 characters): `cores bcm4 B bcm7 B m4 ADDR0/ADDR1
+/// gcr G`, the addresses and `RCC_GCR` in hex.
 pub(crate) fn text() -> StatusText {
     let mut t = TextBuf { b: [0; 50], n: 0 };
     let o = OPTSR.load(Ordering::Relaxed);
     let b = BOOT4.load(Ordering::Relaxed);
     let _ = write!(
         t,
-        "cores bcm4 {} bcm7 {} m4 {:#x}/{:#x} gcr {:#x}",
+        "cores bcm4 {} bcm7 {} m4 {:08x}/{:08x} gcr {:x}",
         u8::from(o & BCM4 != 0),
         u8::from(o & BCM7 != 0),
         (b & 0xFFFF) << 16,

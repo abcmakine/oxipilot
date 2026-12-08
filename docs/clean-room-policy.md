@@ -287,3 +287,4 @@ Adding a new crate is a license decision. Acceptance criteria:
 - It must support `no_std` (for the core and driver layers).
 - It must be maintained; abandoned crates are not vendored, and are rewritten
   if needed.
+| 2026-12-09 | Claude (worker session, Cube Orange+ stage P7) | PX4 (`C:\Users\celeb\Desktop\referans\PX4-Autopilot`), BSD-3-Clause: grep of `boards/cubepilot/cubeorangeplus/` for the supply (`nuttx-config/*/defconfig`: `CONFIG_STM32H7_PWR_DIRECT_SMPS_SUPPLY`; `src/board_config.h` 48-53, the SMPS check) and for USB (`nuttx-config/include/board.h` 193, `USBSEL_PLL3`; `nsh/defconfig`: `OTGFS`, `USBDEV`; `src/board_config.h` 116-150, VBUS on PA9); the same grep of `boards/cubepilot/cubeorange/` for comparison | `boards/cube-orange-plus.toml`, `crates/firmware/src/setup.rs`, DL-new-h757usb | Facts only: the Orange+ core supply is direct SMPS; both Cubes take USB from OTG FS on PA11/PA12 with VBUS on PA9 and clock it from PLL3. No code copied |

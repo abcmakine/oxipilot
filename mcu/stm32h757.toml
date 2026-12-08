@@ -26,6 +26,10 @@ source = "stm32-metapac 21.0.0 chip metadata (STM32H757ZI, from ST's STM32CubeMX
 extends = "family/stm32h7"
 # The M7 image (P7); the M4 image of P8 is the same chip with `-cm4`.
 embassy_chip = "stm32h757zi-cm7"
+# DBGMCU_IDCODE: the H74x/H75x die, the same as the H743 (read on the
+# owner's Cube Orange+ through its bootloader, 2026-12-09: 0x20036450).
+dev_id = 0x450
+dev_id_register = 0x5C001000
 
 # --- Cores and the default task placement (ADR-0031) ---
 #

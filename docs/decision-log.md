@@ -507,3 +507,5 @@ marked "not used" was not used on `main` when the log was split
 | DL442 | 2026-12-07 | Coordinator | F4 SPI flag waits bounded (20 000 polls), `SpiTimeout` as on the H7 |
 | DL443 | 2026-12-07 | Coordinator | `fmt` and `lint` cover the firmware and platform crates; `size` and `hotpath` fail when nothing was measured |
 | DL444 | 2026-12-07 | Coordinator | `core-autopilot` `tests.rs` split by topic into `tests_<topic>.rs` (moves only) |
+| DL-new-h757usb | 2026-12-09 | Worker | H757: USB kernel clock from PLL3 Q (48 MHz), not HSI48 (D+ never came up with HSI48 on the Cube Orange+) |
+| DL-new-h757p7 | 2026-12-09 | Worker | Cube Orange+ stage P7: the H757's M7 image (`init_primary`, direct SMPS from the board image, option-byte line), loaded through the shipped bootloader (board id 1063) |

@@ -1186,6 +1186,35 @@ then). The start's retries are bounded: up to three `USER_CTRL` writes
 per start, one start a second after a failure. Every status text of the
 board compass fits 50 bytes (the longest failure line is 49).
 
+## P7 on the Cube Orange+ notes (2026-12-09)
+
+Decision rows DL-new-h757p7 and DL-new-h757usb. The owner put a Cube
+Orange+ (STM32H757) on the bench for the dual-core work; ADR-0031 stage
+P7 (everything on the M7) runs on it.
+
+Read from the unit before anything was written (CP1): ArduPilot 4.7.3,
+bootloader revision 5, board id 1063, 1966080 bytes of application flash
+from 0x08020000 over both banks, IDCODE 0x20036450 (the H743's die id;
+the chip cannot be told from the H743 by it). From our firmware's status
+line (CP2): BCM4 0, BCM7 1, the M4's boot addresses 0x08100000 and
+0x10000000. So the M4 does not start at reset: it waits until the M7
+releases it (`RCC_GCR.BOOT_C2`), which is what P8 needs, and its boot
+address is the start of bank 2, inside the shipped bootloader's
+application area (the park stub of BC7d is not needed while BCM4 is 0).
+
+What differs from the H743 build: the `-cm7` chip feature (no
+`embassy_stm32::init`: `init_primary` with embassy's `SharedData`, in
+`.bss` until P8 puts it in SRAM4), the supply from the board image
+(`direct_smps`), and the USB kernel clock. With HSI48 (the H743's
+choice) the OTG FS core was set up completely and still never pulled D+
+up; with PLL3 Q at 48 MHz the board enumerates in about 1 s. Found with a
+bench recorder (the method of the BC7g notes, written again small on the
+branch `diag/cube-plus-rec`, never merged): a dump of 40 words written to
+bank 2, read out one word per boot through GET_CRC.
+
+Open: the IMUs do not answer (CP3); the hotpath baseline of the H757
+image; P8 (the M4 image).
+
 ## Family clean-up plan (FC1..FC6, 2026-12-01)
 
 An audit with no code change (DL364). Decision 1 put the family split
