@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Boot set-up of the STM32 families: the clock tree, the IMU and baro
-//! set-up, the baro task, and the loop timer. The
+//! set-up, and the loop timer (the baro task is `baro.rs`'s). The
 //! board image check and the control state's installation are
 //! `install.rs`'s.
 
@@ -96,9 +96,9 @@ pub(crate) fn setup_imu(b: &BoardImage) -> Result<(ImuDev, u8), u8> {
 /// chips by batch, ADR-0047 DM2).
 #[cfg(oxi_family = "stm32f4")]
 pub(crate) struct BaroProbe {
-    bus: I2cBus,
-    addr: u8,
-    candidates: [oxi_board::image::Name; 1 + oxi_board::image::MAX_ALTERNATIVES],
+    pub(crate) bus: I2cBus,
+    pub(crate) addr: u8,
+    pub(crate) candidates: [oxi_board::image::Name; 1 + oxi_board::image::MAX_ALTERNATIVES],
 }
 
 /// The image's barometer bus and candidates (probed by the I/O task: the
@@ -140,66 +140,6 @@ pub(crate) fn setup_baro(b: &BoardImage) -> Result<BaroProbe, u8> {
         addr: s.addr,
         candidates,
     })
-}
-
-/// Probes the candidates every 100 ms until one answers by its chip id.
-#[cfg(oxi_family = "stm32f4")]
-pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
-    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
-        core::array::from_fn(|i| p.candidates[i].as_str());
-    let mut bus = BusHandle::I2c(p.bus, p.addr);
-    loop {
-        match oxi_drivers::baro::probe(bus, &names, SensorId(0)) {
-            Ok(d) => return d,
-            Err(b) => bus = b,
-        }
-        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
-        BARO_STATE.store(BARO_PROBING, Ordering::Relaxed);
-        embassy_time::Timer::after_millis(100).await;
-    }
-}
-
-/// Probes the candidates every 100 ms until one answers by its chip id
-/// (the F4's probe; the bus may be SPI here).
-#[cfg(oxi_family = "stm32h7")]
-pub(crate) async fn start_baro(p: crate::sensors_h7::BaroProbe) -> BaroDev {
-    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
-        core::array::from_fn(|i| p.candidates[i].as_str());
-    let mut bus = p.bus;
-    loop {
-        match oxi_drivers::baro::probe(bus, &names, core_types::SensorId(0)) {
-            Ok(d) => return d,
-            Err(b) => bus = b,
-        }
-        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
-        embassy_time::Timer::after_millis(100).await;
-    }
-}
-
-/// Barometer I/O (ADR-0002: I/O is async, the control loop is not): find
-/// the chip, then a sample every 31 ms (32 Hz chip rate) to the control
-/// loop. A bus error is counted and the read retried.
-#[embassy_executor::task]
-pub(crate) async fn baro_task(start: BaroStart, t0_us: u64) -> ! {
-    let mut dev = start_baro(start).await;
-    let chip = BaroDev::IDS
-        .iter()
-        .position(|&i| i == dev.id())
-        .map_or(0, |i| i + 1);
-    BARO_CHIP.store(u8::try_from(chip).unwrap_or(0), Ordering::Relaxed);
-    BARO_STATE.store(BARO_RUNNING, Ordering::Relaxed);
-    loop {
-        embassy_time::Timer::after_millis(31).await;
-        let now = embassy_time::Instant::now().as_micros();
-        let t = Timestamp::from_micros(now.saturating_sub(t0_us));
-        match dev.read(t) {
-            Ok(s) => BARO.publish(s),
-            Err(oxi_drivers::DriverError::DataNotReady) => {}
-            Err(_) => {
-                let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
-            }
-        }
-    }
 }
 
 /// TIM6 update interrupt at `loop_hz` ([`LOOP_HZ`]; APB1 timer clock

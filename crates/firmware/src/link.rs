@@ -271,7 +271,7 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     #[cfg(oxi_family = "stm32h7")]
                     let h7_first = slots;
                     #[cfg(oxi_family = "stm32h7")]
-                    let slots = slots + sensors_h7::LINES;
+                    let slots = slots + sensors::LINES;
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
                     let slots = slots + plainbench::LINES;
@@ -288,8 +288,8 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                             }
                         }
                         #[cfg(oxi_family = "stm32h7")]
-                        s if s >= h7_first && s < h7_first + sensors_h7::LINES => {
-                            sensors_h7::text(s - h7_first)
+                        s if s >= h7_first && s < h7_first + sensors::LINES => {
+                            sensors::text(s - h7_first)
                         }
                         #[cfg(oxi_traffic)]
                         s if Some(s) == traffic_slot => {

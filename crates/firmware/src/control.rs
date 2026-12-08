@@ -37,7 +37,7 @@ pub(crate) fn control_tick() {
                     #[allow(clippy::cast_possible_truncation, reason = "plausible range")]
                     IMU_TEMP_DC.store((s.temp_c * 10.0) as i32, Ordering::Relaxed);
                     #[cfg(oxi_family = "stm32h7")]
-                    sensors_h7::count_sample();
+                    sensors::count_sample();
                     s.gyro_rps = platform_embassy::board::mount(&c.mount, s.gyro_rps);
                     s.accel_mps2 = platform_embassy::board::mount(&c.mount, s.accel_mps2);
                     sample = Some(s);

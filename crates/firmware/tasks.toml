@@ -593,13 +593,13 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["sensors_h7::IMU_SAMPLES"]  # H7 family only (ADR-0033 BC7f)
+statics = ["sensors::IMU_SAMPLES"]  # H7 family only (ADR-0033 BC7f)
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["sensors_h7::IMU_PROBE", "sensors_h7::IMU_CHOSEN", "sensors_h7::BARO_SENSOR"]  # H7 family only (BC7f)
+statics = ["sensors::IMU_PROBE", "sensors::IMU_CHOSEN", "sensors::BARO_SENSOR"]  # H7 family only (BC7f)
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"

@@ -45,7 +45,7 @@ mod plans;
 mod ports;
 mod rc;
 #[cfg(oxi_family = "stm32h7")]
-mod sensors_h7;
+mod sensors;
 #[cfg(oxi_family = "stm32h7")]
 mod store_h7;
 mod syslink;
@@ -109,16 +109,16 @@ bind_interrupts!(struct Irqs {
 type BaroDev = BaroDevice<NoSpi, I2cBus>;
 /// The H7: a barometer on SPI too (ADR-0033 BC7f).
 #[cfg(oxi_family = "stm32h7")]
-type BaroDev = BaroDevice<sensors_h7::BaroSpi, I2cBus>;
+type BaroDev = BaroDevice<sensors::BaroSpi, I2cBus>;
 /// What the barometer task starts from: on the F4 the bus and the board
 /// file's candidate chips, probed by chip id (ADR-0047 DM2); on the H7 the
-/// same for the barometer `sensors_h7` chose, on I2C or SPI.
+/// same for the barometer `sensors` chose, on I2C or SPI.
 #[cfg(oxi_family = "stm32f4")]
 type BaroStart = BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
-type BaroStart = sensors_h7::BaroProbe;
+type BaroStart = sensors::BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
-use sensors_h7::{setup_baro, setup_imu};
+use sensors::{setup_baro, setup_imu};
 
 /// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
 #[used]
@@ -142,6 +142,7 @@ mod metadata {
 include!(concat!(env!("OUT_DIR"), "/placement.rs"));
 // The topic modules of this file, declared after `placement.rs` so its
 // start-list macros are in scope there.
+mod baro;
 mod boot;
 mod commands;
 mod control;
@@ -152,6 +153,7 @@ mod setup;
 mod shared;
 mod telemetry;
 mod usb_io;
+use baro::*;
 use boot::*;
 use commands::*;
 use install::*;
@@ -319,7 +321,7 @@ async fn main(_thread: Spawner) {
     // bus is probed.
     #[cfg(oxi_family = "stm32h7")]
     if let Ok(b) = &image {
-        sensors_h7::power_up(b);
+        sensors::power_up(b);
     }
     // The H7's store is the board's FRAM (DL306): the parameters load once
     // its bus has its clocks and the rails are on, still before the

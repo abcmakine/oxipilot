@@ -115,7 +115,7 @@ pub fn setup(b: &BoardImage) -> Option<Internal> {
         STATE.store(NOT_IN_IMAGE, Ordering::Relaxed);
         return None;
     };
-    if crate::sensors_h7::chosen_imu(b).is_some_and(|m| m.bus == s.bus && m.cs == s.cs) {
+    if crate::sensors::chosen_imu(b).is_some_and(|m| m.bus == s.bus && m.cs == s.cs) {
         STATE.store(IS_IMU, Ordering::Relaxed);
         return None;
     }
@@ -234,7 +234,7 @@ pub fn text(t: &mut impl core::fmt::Write) -> bool {
 }
 
 /// The board compass's own status line, whatever its state (one of the
-/// H7 sensor lines, `sensors_h7::text`): [`text`]'s line, or `mag spi:
+/// H7 sensor lines, `sensors::text`): [`text`]'s line, or `mag spi:
 /// not in board image (N sensors, M mag)` (the image flashed has no
 /// `mag` sensor on SPI: an image built before `[sensor.mag1]`), or `mag
 /// spi: not started (no board image)`.
