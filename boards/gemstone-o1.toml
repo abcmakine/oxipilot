@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# T3 Gemstone O1 (TI AM67A), the flight controller on the MAIN R5F
+# (ADR-0059). Linux on the A53 cores is the flight computer; it starts the
+# R5F image through remoteproc and carries the MAVLink link over RPMsg (no
+# USB, no radio UART on this board: the link is the family's, not a field
+# here).
+#
+# SOURCE: embassy-k3's board crate `boards/gemstone-o1` (rev 20db920): the
+# sensor SPI (`configure_sensor_pins`, the chip selects and clocks) and the
+# motor outputs (`motors::OUTPUTS`, from the vendor PWM overlays). Nothing
+# here has been run on the board yet: stage K1 only builds the image
+# (docs/hardware-status.md, docs/bench/gemstone-o1.md).
+#
+# The R5F must own MCU_MCSPI0 alone: the `gemstone-o1-r5f` device tree
+# overlay of embassy-k3 takes it away from Linux.
+
+[board]
+name = "T3 Gemstone O1"
+mcu = "am67a"
+uid = "gemstone-o1"
+
+# MCU_MCSPI0 (Linux `spi0`): the on-board IMU and barometer.
+[bus.spi3]
+sck = "MCU_PAD_008"
+miso = "MCU_PAD_010"   # D1 (`ti,pindir-d0-out-d1-in`)
+mosi = "MCU_PAD_00C"   # D0
+
+# TDK ICM-20948 on chip select 3 (`imu@3`, at most 7 MHz).
+[sensor.imu0]
+type = "icm20948"
+bus = "spi3"
+cs = "MCU_PAD_034"
+rotation = "cw0"       # UNVERIFIED: the board's axes are measured in stage K3
+
+# The AK09916 inside the ICM-20948, through its I2C master.
+[sensor.mag0]
+type = "ak09916"
+bus = "spi3"
+cs = "MCU_PAD_034"
+rotation = "cw0"       # UNVERIFIED: the IMU's, measured in stage K3
+
+# ST LPS22DF on chip select 1 (`pressure@1`, at most 8 MHz, pad
+# MCU_PAD_004): not listed yet. crates/drivers has no LPS22DF driver
+# (its register map is not the LPS22HB's); stage K3 adds one, then:
+#   [sensor.baro0]
+#   type = "lps22df"
+#   bus = "spi3"
+#   cs = "MCU_PAD_004"
+
+# RC: CRSF on UART1 (header pins 8 and 10, Linux `/dev/ttyS3`), stage K4.
+# Not listed yet: the board crate gives UART1 TX's pad (0x1B0, which motor
+# output 4 takes) but not its RX pad. SBUS needs an external inverter (the
+# K3 UART cannot invert RX outside IrDA mode, ADR-0059 Decision 12).
+
+# The EPWM outputs on the 40-pin header, in the board crate's order:
+# header pins 29, 31, 33 and 8 (output 4 takes pin 8 from UART1 TX).
+[out.motor]
+pins = ["MAIN_PAD_1B4", "MAIN_PAD_1BC", "MAIN_PAD_1C0", "MAIN_PAD_1B0"]
+protocol = "oneshot125"   # ADR-0059 Decision 12: PWM and OneShot first, DShot300 in stage K5
+labels = ["M1", "M2", "M3", "M4"]
+
+[nn]
+backend = "none"
