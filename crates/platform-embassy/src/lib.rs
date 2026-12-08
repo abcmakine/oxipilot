@@ -22,9 +22,11 @@
 //! `crates/platform-embassy-k3/Cargo.toml`, which compiles these sources
 //! with the feature `k3` and the `embassy-k3` git dependency (ADR-0059
 //! Decision 5: an STM32 build never resolves that repository). Its files
-//! are `src/k3/<module>.rs`; a module with no K3 meaning (DFU, the boot
-//! request, BDShot, the one-wire ESC link, the flash parameter store, the
-//! ADC) is not compiled for it.
+//! are `src/k3/<module>.rs`. A module the firmware reaches whose hardware
+//! the family lacks (the ADC, the one-wire ESC link) or has not yet (the
+//! parameter store until stage K4, DShot and its capture until K5) has a
+//! short K3 file that states the absence on the STM32 surface; DFU and the
+//! boot request are not compiled for it.
 #![no_std]
 
 #[cfg(not(any(feature = "stm32f4", feature = "stm32h7", feature = "k3")))]
@@ -38,16 +40,15 @@ compile_error!(
 compile_error!("platform-embassy: two MCU families; enable exactly one");
 
 /// The family's addresses for the shared modules (from the MCU tables).
-#[cfg(not(feature = "k3"))]
 #[allow(dead_code, reason = "a family uses the constants it needs")]
 mod family {
     include!(concat!(env!("OUT_DIR"), "/family.rs"));
 }
 
-#[cfg(not(feature = "k3"))]
 #[cfg_attr(feature = "stm32h7", path = "h7/adc.rs")]
+#[cfg_attr(feature = "k3", path = "k3/adc.rs")]
 pub mod adc;
-#[cfg(not(feature = "k3"))]
+#[cfg_attr(feature = "k3", path = "k3/bdshot.rs")]
 pub mod bdshot;
 pub mod board;
 #[cfg(not(feature = "k3"))]
@@ -63,7 +64,7 @@ pub mod dfu;
 #[path = "h7/dma.rs"]
 mod dma;
 // DShot on the K3 is embassy-k3's EPWM bit handler: stage K5.
-#[cfg(not(feature = "k3"))]
+#[cfg_attr(feature = "k3", path = "k3/dshot.rs")]
 pub mod dshot;
 #[cfg_attr(feature = "k3", path = "k3/gpio.rs")]
 pub mod gpio;
@@ -73,16 +74,19 @@ pub mod i2c;
 #[cfg(feature = "stm32h7")]
 #[path = "h7/memory.rs"]
 pub mod memory;
-#[cfg(not(feature = "k3"))]
+#[cfg_attr(feature = "k3", path = "k3/onewire.rs")]
 pub mod onewire;
 // The K3 keeps its parameters in a Linux file (ADR-0059 Decision 8, K4).
-#[cfg(not(feature = "k3"))]
 #[cfg_attr(feature = "stm32h7", path = "h7/param_flash.rs")]
+#[cfg_attr(feature = "k3", path = "k3/param_flash.rs")]
 pub mod param_flash;
 #[cfg(feature = "stm32h7")]
 mod periph;
 #[cfg_attr(feature = "k3", path = "k3/pwm.rs")]
 pub mod pwm;
+#[cfg(feature = "k3")]
+#[path = "k3/slot.rs"]
+mod slot;
 #[cfg_attr(feature = "stm32h7", path = "h7/spi.rs")]
 #[cfg_attr(feature = "k3", path = "k3/spi.rs")]
 pub mod spi;

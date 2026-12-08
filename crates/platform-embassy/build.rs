@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use oxi_board::mcu::{ClockDef, McuDef, Periph};
 
 /// The families this crate knows, by feature name.
-const FAMILIES: [&str; 2] = ["stm32f4", "stm32h7"];
+const FAMILIES: [&str; 3] = ["stm32f4", "stm32h7", "k3"];
 
 /// Instance arrays: the `[periph.<prefix>N]` entries, indexed by `N`.
 const KINDS: [(&str, &[&str], usize); 4] = [
@@ -72,10 +72,17 @@ fn main() {
     );
 
     let (first, def) = &tables[0];
-    let body = constants(first, def);
+    let of = |name: &str, d: &McuDef| {
+        if family == "k3" {
+            k3_constants(name, d)
+        } else {
+            constants(name, d)
+        }
+    };
+    let body = of(first, def);
     for (other, d) in &tables[1..] {
         assert!(
-            constants(other, d) == body,
+            of(other, d) == body,
             "mcu/{first}.toml and mcu/{other}.toml give different family constants: \
              one platform layer serves the whole family"
         );
@@ -89,6 +96,62 @@ fn main() {
         ),
     )
     .expect("write family.rs");
+}
+
+/// The K3 family's constants (ADR-0059): the table's pads in key order,
+/// so a board image's pin code (the pad's index, `McuDef::pin_code`)
+/// indexes `PADS`. A pad is named `<DOMAIN>_PAD_<offset in hex>`.
+fn k3_constants(name: &str, def: &McuDef) -> String {
+    let mut s = String::from(
+        "/// The MCU table's pads in key order: a board image's pin code is the index.
+",
+    );
+    let _ = writeln!(s, "pub const PADS: [crate::gpio::Pad; {}] = [", def.pin.len());
+    for key in def.pin.keys() {
+        let (domain, offset) = key
+            .split_once("_PAD_")
+            .unwrap_or_else(|| panic!("mcu/{name}.toml: [pin.{key}] is not <DOMAIN>_PAD_<hex>"));
+        let ctor = match domain {
+            "MAIN" => "main",
+            "MCU" => "mcu",
+            _ => panic!("mcu/{name}.toml: [pin.{key}]: domain {domain} is not MAIN or MCU"),
+        };
+        let off = u32::from_str_radix(offset, 16)
+            .unwrap_or_else(|e| panic!("mcu/{name}.toml: [pin.{key}]: {e}"));
+        let _ = writeln!(s, "    crate::gpio::Pad::{ctor}({off:#05x}),");
+    }
+    s.push_str("];
+");
+    // An McSPI chip select is a pad signal (`spi3_cs1`), not a GPIO: a
+    // device's `cs` pin code names its controller line through this.
+    s.push_str(
+        "
+/// Per pad (as [`PADS`]): the McSPI chip select it carries, as
+/// (controller, line, mux mode), if any.
+",
+    );
+    let _ = writeln!(
+        s,
+        "pub const SPI_CS: [Option<(u8, u8, u8)>; {}] = [",
+        def.pin.len()
+    );
+    for (key, caps) in &def.pin {
+        let cs = caps.af.iter().find_map(|(sig, &mode)| {
+            let (bus, line) = sig.strip_prefix("spi")?.split_once("_cs")?;
+            Some((bus.parse::<u8>().ok()?, line.parse::<u8>().ok()?, mode))
+        });
+        match cs {
+            Some((bus, line, mode)) => {
+                let _ = writeln!(s, "    Some(({bus}, {line}, {mode})), // {key}");
+            }
+            None => {
+                let _ = writeln!(s, "    None, // {key}");
+            }
+        }
+    }
+    s.push_str("];
+");
+    s
 }
 
 /// The constants of one table, as Rust source.

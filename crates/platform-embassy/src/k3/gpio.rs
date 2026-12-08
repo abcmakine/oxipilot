@@ -6,10 +6,11 @@
 //! domain) and the mux mode of a signal on it. The MCU table names the pads
 //! (`MCU_PAD_034`: domain and offset) and gives the modes (`af`).
 //!
-//! Stage K1 has the pad type and the mux write. Turning a board image's pin
-//! code (the pad's index in the MCU table) into a [`Pad`] needs the table's
-//! pads as constants, as the STM32 families get theirs from `family.rs`:
-//! todo(K3), with the sensors.
+//! A board image's pin code is the pad's index in the MCU table's pad list
+//! (`McuDef::pin_code`); `build.rs` writes that list as `family::PADS`, so
+//! [`Pin::from_code`] is a table lookup. Driving a pad as a GPIO line is
+//! not in the table yet: the image's pins are muxed to a peripheral signal
+//! (`af`), which is all stage K2 uses.
 
 use embassy_k3::pinmux;
 
@@ -40,6 +41,8 @@ pub enum Dir {
     OutputReadBack,
     /// An input.
     Input,
+    /// An input pulled up (a UART receive line reads idle when unplugged).
+    InputPullUp,
 }
 
 impl Pad {
@@ -67,10 +70,48 @@ impl Pad {
             Dir::Output => pinmux::PIN_OUTPUT,
             Dir::OutputReadBack => pinmux::PIN_OUTPUT | pinmux::INPUT_EN,
             Dir::Input => pinmux::PIN_INPUT,
+            Dir::InputPullUp => pinmux::PIN_INPUT_PULLUP,
         };
         match self.domain {
             Domain::Main => pinmux::set_main(self.offset, mode, config),
             Domain::Mcu => pinmux::set_mcu(self.offset, mode, config),
         }
+    }
+}
+
+/// One pin of a board image: a pad of the MCU table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pin {
+    code: u8,
+}
+
+impl Pin {
+    /// From a board-image pin code; `None` for "no pin" or a code past the
+    /// table's pads.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Option<Self> {
+        if (code as usize) < crate::family::PADS.len() {
+            Some(Self { code })
+        } else {
+            None
+        }
+    }
+
+    /// The pin's code (its index in the MCU table's pads).
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        self.code
+    }
+
+    /// The pad.
+    #[must_use]
+    pub const fn pad(self) -> Pad {
+        crate::family::PADS[self.code as usize]
+    }
+
+    /// Selects mux mode `af` (the image's alternate function byte) on the
+    /// pad.
+    pub fn alternate(self, af: u8, dir: Dir) {
+        self.pad().mux(af, dir);
     }
 }
