@@ -515,3 +515,4 @@ marked "not used" was not used on `main` when the log was split
 | DL450 | 2026-12-09 | Worker | K3 sensors through the H7's bring-up, now shared; the compass beside the IMU (ADR-0059 K3) |
 | DL451 | 2026-12-09 | Worker | LPS22DF SPI driver from ST's datasheet (ADR-0059 K3) |
 | DL452 | 2026-12-09 | Worker | Log destination `host`: the log over its own RPMsg endpoint into Linux files (ADR-0059 K6) |
+| DL-new | 2026-12-09 | Coordinator | `k3-bridge` sends a first non-MAVLink message up so a listening ground station gets frames |

@@ -80,11 +80,12 @@ fn run(a: &Args) -> std::io::Result<()> {
     use std::net::UdpSocket;
     use std::sync::Arc;
 
-    use k3_bridge::forward::{Peer, down_once, up_once};
+    use k3_bridge::forward::{Peer, announce, down_once, up_once};
     use k3_bridge::rpmsg::Endpoint;
 
     let mut rx = Endpoint::open(std::path::Path::new(&a.ctrl), "k3-bridge", a.addr)?;
     let mut tx = rx.try_clone()?;
+    announce(&mut tx)?;
     let udp = UdpSocket::bind(a.bind)?;
     // A timeout on the up direction's wait, so a failed down direction
     // (the core stopped) ends the bridge within a second.
