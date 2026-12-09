@@ -32,14 +32,14 @@ mosi = "MCU_PAD_00C"   # D0
 type = "icm20948"
 bus = "spi3"
 cs = "MCU_PAD_034"
-rotation = "cw0"       # UNVERIFIED: the board's axes are measured in stage K3
+rotation = "cw180_flip" # measured on the desk 2026-12-09 (GO12): the chip faces down; forward is the edge opposite the Ethernet and USB connectors
 
 # The AK09916 inside the ICM-20948, through its I2C master.
 [sensor.mag0]
 type = "ak09916"
 bus = "spi3"
 cs = "MCU_PAD_034"
-rotation = "cw0"       # UNVERIFIED: the IMU's, measured in stage K3
+rotation = "cw180_flip" # the IMU's (GO12); the driver turns the AK09916 axes into the IMU's
 
 # ST LPS22DF on chip select 1 (`pressure@1`, at most 8 MHz).
 [sensor.baro0]
