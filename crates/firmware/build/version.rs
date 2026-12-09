@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 /// git commit the build was made from, `git rev-parse --short=8 HEAD`,
 /// with "-dirty" when tracked files differ from it. Without git (or
 /// outside a checkout) the hash is "unknown" and the build goes on.
-pub fn write_version(dir: &Path, out: &Path) {
+/// `src`: the firmware's sources, relative to the package (an edit there
+/// makes the tree dirty).
+pub fn write_version(dir: &Path, out: &Path, src: &str) {
     let num = |k: &str| -> u8 {
         env::var(k)
             .ok()
@@ -60,8 +62,8 @@ pub fn write_version(dir: &Path, out: &Path) {
     for w in watch.iter().filter(|w| w.exists()) {
         println!("cargo:rerun-if-changed={}", w.display());
     }
-    // An edit to this crate's sources makes the tree dirty.
-    println!("cargo:rerun-if-changed=src");
+    // An edit to the firmware's sources makes the tree dirty.
+    println!("cargo:rerun-if-changed={src}");
     println!("cargo:rerun-if-changed=Cargo.toml");
     let mut custom = [0u8; 8];
     for (d, s) in custom.iter_mut().zip(hash.bytes()) {

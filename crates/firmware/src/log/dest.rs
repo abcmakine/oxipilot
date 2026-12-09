@@ -30,15 +30,15 @@ pub fn stream_selected_by(c: &logdest::Choice) -> bool {
     c.mode != 0 && c.dest.is_some_and(|d| d.kind == logdest::USB)
 }
 
-/// The host's file (`logdest::HOST`) is this boot's log destination and
-/// the log is on.
-pub fn host_selected() -> bool {
-    DEST.load(Ordering::Relaxed) == logdest::HOST && mode() != Mode::Off
+/// `kind` (`oxi_board::logdest`) is this boot's log destination and the
+/// log is on.
+pub fn selected(kind: u8) -> bool {
+    DEST.load(Ordering::Relaxed) == kind && mode() != Mode::Off
 }
 
 /// The USB stream is this boot's log destination and the log is on.
 pub fn stream_selected() -> bool {
-    DEST.load(Ordering::Relaxed) == logdest::USB && mode() != Mode::Off
+    selected(logdest::USB)
 }
 
 /// The warnings of this boot's choice, as a STATUSTEXT line each (`k`: 0

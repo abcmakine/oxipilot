@@ -639,7 +639,10 @@ pub(crate) async fn send_stream(
         let n = encode(&m, *seq, VEHICLE, &mut b);
         *seq = seq.wrapping_add(1);
         let t0 = embassy_time::Instant::now();
-        write(class, &b[..n]).await?;
+        if let Err(e) = write(class, &b[..n]).await {
+            log::stream_lost();
+            return Err(e);
+        }
         tx.sent(
             &m,
             u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX),

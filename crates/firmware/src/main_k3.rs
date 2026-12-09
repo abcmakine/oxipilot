@@ -214,7 +214,7 @@ fn main() -> ! {
     if let Some(m) = compass {
         io.spawn(mag::task(m, t0_us).unwrap());
     }
-    if log::host_selected() {
+    if log::selected(oxi_board::logdest::HOST) {
         io.spawn(log_host_k3::log_host().unwrap());
     }
 

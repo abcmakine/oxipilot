@@ -133,7 +133,7 @@ fn main() {
     };
     write_placement(&dir, &out, def.as_ref(), &board, &mcu);
     write_metadata(&dir, &out, &board);
-    version::write_version(&dir, &out);
+    version::write_version(&dir, &out, "src");
     // The ADS-B receiver's code (`src/adsb.rs`) only for a board whose
     // file gives a port the traffic role (DL321): a board without a
     // receiver carries none of it.
