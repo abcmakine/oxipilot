@@ -15,22 +15,31 @@ Before the first run: the `gemstone-o1-r5f` device tree overlay of
 embassy-k3 is installed (the R5F owns MCU_MCSPI0; `install-r5f-overlay.sh`)
 and `r5f-run` is set up (`install-r5f-run.sh`).
 
+## Passed
+
+Run by the coordinator on 2026-12-09 over SSH, images built from
+`claude/k3-k2` (44d126a7 for K2, b84c5555 for K3 and K6), board on a desk,
+no motors or ESCs connected.
+
+| Id | Check | Result |
+|---|---|---|
+| GO2 | The control loop at 1 kHz (`PeriodicTimer`, VIM priority 0) | Without the IMU: step 32..37 us, max 141 us, overruns 0, load 3 %. With the IMU (b84c5555): step 201..254 us, max 342 us, overruns 0, load 21 % (see GO13) |
+| GO3 | The link over RPMsg through `tools/k3-bridge` (MAVLink over UDP) | Heartbeat 1 Hz, attitude 26 Hz and status text at the ground station; rpmsg endpoint 14, 0 drops. The bridge is cross-built on the host (`aarch64-unknown-linux-musl`, linker `rust-lld`), no Rust on the board |
+| GO10 | The log to a Linux file over its own endpoint | `k3-bridge --log DIR` wrote one `.oxl` per boot (24.7 KB in 30 s disarmed, 609 B/s, drop 0+0); `logdec` on the host decodes it: imu 392 rows, baro 39, outputs 39 |
+
 ## Open
 
-Nothing below has been run on the board yet (stages K2, K3 and K6 built, not benched).
+Not run, or run only in part (the note in the row says which part).
 
 | Id | Check | Stage | Source |
 |---|---|---|---|
 | GO1 | The K1 image starts under remoteproc: the boot line `Oxipilot 0.1.0 (K3, stage K1)` in `/sys/kernel/debug/remoteproc/*/trace0`, and `stop` ends it cleanly | K1 image | ADR-0059 K1 |
-| GO2 | The control loop at the image's `loop_hz` (`PeriodicTimer`, VIM priority 0): loop time and the overrun counter (`PeriodicTimer::overruns`) read over the link | K2 | Decision 6 |
-| GO3 | The link over RPMsg: heartbeat and attitude at the ground station through the Linux bridge (`tools/k3-bridge`, MAVLink over UDP) | K2 | Decision 7 |
-| GO4 | The watchdog trip: a step held past the RTI timeout cuts every EPWM output (FIQ callback, `Trip::trip`), Linux keeps running; `clear_trip` only on the arming path | K2 | Decision 10 |
+| GO4 | The watchdog trip: a step held past the RTI timeout cuts every EPWM output (FIQ callback, `Trip::trip`), Linux keeps running; `clear_trip` only on the arming path. Run on 2026-12-09 in part: a step held on purpose (command 246, p1 99) silenced the link within 1 s, Linux kept running, the R5F restarted with `r5f-run`; the output level after the trip not measured (no scope) | K2 | Decision 10 |
 | GO5 | The EPWM outputs on header pins 29, 31, 33, 32 with a scope or logic analyser, motors not powered: OneShot125 pulses, all low after a trip | K2 | Decision 12 |
-| GO6 | The sensors answer on MCU_MCSPI0 (at 5 MHz): ICM-20948 (CS3), its AK09916 started beside it, LPS22DF (CS1, new driver); the board's rotation measured by hand (the board file's `rotation` is `cw0`, unverified); arming with healthy sensors releases a watchdog trip | K3 | Decision 4 |
+| GO6 | The sensors answer on MCU_MCSPI0 (at 5 MHz): ICM-20948 (CS3), its AK09916 started beside it, LPS22DF (CS1, new driver); the board's rotation measured by hand (the board file's `rotation` is `cw0`, unverified); arming with healthy sensors releases a watchdog trip. Run on 2026-12-09 in part: all three answer with 0 errors (baro 100267 Pa, mag about 1460 mG, steady on a still board); orientation is GO12, the mag magnitude needs the board turned by hand, arming not tried | K3 | Decision 4 |
 | GO7 | CRSF on UART1 (header pins 8 TX, 10 RX): sticks read. Needs the Linux overlay that reserves UART1 (`serial@2810000`) for the R5F; the owner installs it, not yet confirmed | K4 | Decision 12 |
 | GO8 | A parameter written, the R5F image restarted, the parameter read back from the Linux file service; the uid (eFuse MAC) and the RNG seed from Linux | K4 | Decisions 8, 11 |
 | GO9 | Motor test without propellers, one motor at a time on its own confirmation: OneShot125, then DShot300 | K5 | Decision 12 |
-| GO10 | The log to a Linux file over its own endpoint: `k3-bridge --log DIR` writes one `.oxl` per boot, `logdec --summary` reads it | K6 | Decision 9 |
 | GO12 | The IMU's orientation on the board. Bench of 5dc391b3 (2026-12-09), board still on a desk: roll -160 deg, pitch -0.06 rad, so prearm says "not level" with `rotation = "cw0"`. No source at hand documents the chip's side or axes (the overlay has no mount matrix). The owner checks the physical orientation; if the ICM-20948 faces down, imu0 and mag0 both take roll 180 | K3 | coordinator, 2026-12-09 |
 | GO13 | Step time with the IMU: loop 221..254 us, max 342 us, load 21 % (IMU read 84 us, core 208 us) against 32 us without the IMU. The FPU is used (VFPv3-D16, no soft-float calls); the baro and compass are read on the I/O executor, not in the step. Open: the step's code and data run from the DDR carve-out through the 32 KiB caches (about 180 KB of code reach the step); the IMU clock is the platform's 5 MHz (the chip allows 7) | K3 | coordinator, 2026-12-09 |
 | GO14 | Stack depth by a paint check: the SYS stack (32 KiB, shared by thread mode, the I/O executor and the step, which nest on it) and the FIQ stack (4 KiB) filled with a pattern at start, the untouched depth read after a minute armed and a minute disarmed with the log running. The step's own depth is not known from the build (no stack-size section) | K3 | coordinator, 2026-12-09 |
