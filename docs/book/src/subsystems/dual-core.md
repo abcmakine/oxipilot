@@ -12,16 +12,22 @@ images are built, started and connected. The plan behind it is ADR-0031
 
 | Core | Image | Runs |
 |---|---|---|
-| M7 | `crates/firmware` (feature `mcu-stm32h757`, built by `tools/fw-build.sh`) | the control loop and every task not placed elsewhere: IMU, barometers, compass, RC, outputs, MAVLink over USB, the log |
-| M4 | `crates/firmware-m4` (its own manifest, `OXI_BOARD` names the board) | the tasks the board's `[placement]` gives it: today `gnss` |
+| M7 | `crates/firmware` (feature `mcu-stm32h757`, built by `tools/fw-build.sh`) | the control loop and every task not placed elsewhere: IMU, barometers, the compass's frame (`mag_frame`: `MAG_ROT`, the board's mounting), RC, outputs, MAVLink over USB, the log |
+| M4 | `crates/firmware-m4` (its own manifest, `OXI_BOARD` names the board) | the tasks the board's `[placement]` gives it: today `gnss` (P8b) and `mag`, the I2C compass on I2C4 (P8c) |
 
 The control loop stays on the M7 (`control = "m7"`). The M4 takes slow
 I/O whose readers can wait milliseconds. The GNSS task came first: it
 needs one UART and no interrupt, and it publishes three small topics
-(DL459).
+(DL459). The compass came second: I2C4 carries nothing else, and the
+control step reads its topic the way it reads the GNSS fix. The M4
+publishes the compass's readings in the chip's frame; the M7 turns them
+into the body frame, because the parameters live on the M7
+(board-image page, "GNSS and compass on the M4").
 
 The barometers stay on the M7. `baro0` shares SPI4 with the IMUs, and one
-bus cannot be driven from both cores without a lock between them.
+bus cannot be driven from both cores without a lock between them. The
+placement lint refuses such a placement ("a bus is driven from one
+core").
 
 ## Memory map
 
@@ -62,7 +68,7 @@ board's status text says whether the M4 was released and is alive
 
 Only the M7 has the control step's clock. Each step, the M7 writes its
 step time into the HAL's kilobyte. The M4 stamps its samples with that
-time, so a GNSS fix carries the same time base as the IMU sample the
+time, so a GNSS fix or a compass sample carries the same time base as the IMU sample the
 step reads.
 
 ## Building and loading on the bench
@@ -86,8 +92,9 @@ cannot be unplugged can still be loaded again.
 - The HSEM doorbell: readers poll the topics today.
 - The M4's own data in SRAM1-3 (it is in SRAM4 today).
 - A release packer that carries both images.
-- P8c, the compass on the M4.
-- The link and the log on the M4 (later, after P8c).
+- The link and the log on the M4.
+- The compass's readings reach the step through the M7's 5 ms poll of
+  `mag_raw` (the doorbell would end it).
 - A "live" flag that goes stale when the M4 stops (today it stays set).
 
-Bench records: `docs/bench/cube-orange.md`, ids `CP1` to `CP7`.
+Bench records: `docs/bench/cube-orange.md`, ids `CP1` to `CP8`.

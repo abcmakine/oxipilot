@@ -4,8 +4,9 @@
 //! (`oxi_drivers::mag::icm20948_ak09916`: the AK09916 in an ICM-20948).
 //!
 //! [`setup`] takes the image's `mag` sensor on an SPI bus at boot, before
-//! the control loop starts. The compass task ([`crate::mag::task`]) calls
-//! [`Internal::tick`] every 20 ms: the driver's start steps with their
+//! the control loop starts. The compass task ([`crate::mag::task`]; on
+//! the control image of a board whose I2C compass runs on another image,
+//! `mag::frame_task`, ADR-0031 P8c) calls [`Internal::tick`] every 20 ms: the driver's start steps with their
 //! waits counted in ticks (no step blocks the I/O executor), then one read
 //! per tick. The compass task publishes these samples only while no
 //! external compass answers: an external compass comes first, as PX4 gives

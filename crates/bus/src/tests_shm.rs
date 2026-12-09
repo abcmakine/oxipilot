@@ -322,3 +322,27 @@ fn a_gnss_fix_crosses_the_region_whole() {
     m4.publish(f);
     assert_eq!(m7.latest(), Some(f));
 }
+
+/// A compass sample crosses whole (ADR-0031 P8c): the firmware's
+/// `mag::Raw` holds one `MagSample` (6 words) and the image's rotation
+/// code (7 words with it, `tasks.toml` `[topic.mag_raw] words`); the
+/// field's signs and the time stamp come back as published.
+#[test]
+fn a_compass_sample_crosses_the_region_whole() {
+    use core_types::{MagSample, SensorId, Timestamp, Vec3};
+    assert_eq!(shm::image_words::<MagSample>(), 6);
+    const WORDS: usize = HEADER_WORDS + shm::topic_words(6, 2);
+    let layout = Layout::new(0x9c, &[shm::schema::<MagSample>()], WORDS);
+    let buf = region(WORDS);
+    let r7 = Region::format(buf, layout).unwrap();
+    let r4 = Region::attach(buf, layout).unwrap();
+    let m4 = Topic::<MagSample, 2, Shm>::attach(&r4, HEADER_WORDS).unwrap();
+    let m7 = Topic::<MagSample, 2, Shm>::attach(&r7, HEADER_WORDS).unwrap();
+    let s = MagSample {
+        t: Timestamp::from_micros(7_000_020),
+        id: SensorId(0),
+        field_gauss: Vec3::new(0.21, -0.03, -0.42),
+    };
+    m4.publish(s);
+    assert_eq!(m7.latest(), Some(s));
+}

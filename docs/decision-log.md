@@ -523,3 +523,4 @@ marked "not used" was not used on `main` when the log was split
 | DL458 | 2026-12-09 | Worker | The `ak09916` driver also takes the AK09918 (`WIA2` 0x0C); the Cube Orange+'s internal compass is `mag0` on I2C4 |
 | DL459 | 2026-12-09 | Worker | P8b: the Cube Orange+'s GNSS task on the M4, its four topics over the `Shm` lane; `gnss_health` replaces four statics on every board; the M7 formats the region, publishes its core time, says when its pins are set up |
 | DL-new-p8cmag | 2026-12-09 | Worker | P8c: the Cube Orange+'s compass on the M4, the barometers stay on the M7 (`baro0` shares SPI4 with the IMUs); P8 lands in benched parts |
+| DL-new-p8csplit | 2026-12-09 | Worker | P8c as built: the compass is `mag` (I2C driver, may move; `mag_raw`, `mag_health`) and `mag_frame` (parameters, body frame, SPI compass; control core); the placement lint keeps a bus's sensors on one core |

@@ -12,19 +12,25 @@
 //! - the alive count (`hal_words`), about once a millisecond, which the
 //!   M7 shows in a status line;
 //! - stage P8b, the GNSS task when the board's `[placement]` puts it here
-//!   (`cfg(oxi_m4_gnss)`): attach to the region the M7 formatted (a
+//!   (`cfg(oxi_m4_gnss)`), and stage P8c, the compass task
+//!   (`cfg(oxi_m4_mag)`): attach to the region the M7 formatted (a
 //!   bounded wait; a region never formatted or holding another layout
-//!   leaves the task unstarted and says so in the M4's state word), wait
-//!   for the M7 to finish its own set-up (the GPIO ports are shared), take
-//!   the GPS port of the board image, and run `gnss.rs` (the same file as
-//!   the M7's) publishing on the `Shm` topics, stamped with the M7's core
-//!   time.
+//!   leaves the tasks unstarted and says so in the M4's state word), wait
+//!   for the M7 to finish its own set-up (the GPIO ports and the clock
+//!   enables are shared), take the board image's GPS port and compass bus,
+//!   and run `gnss.rs` and `mag.rs` (the same files as the M7's) publishing
+//!   on the `Shm` topics, stamped with the M7's core time.
 //!
 //! The GPS port is the board file's default (the port whose function has
 //! the GPS role): this image has no parameters, so a `SERn_FUNC` that
-//! moves the GPS elsewhere is not followed here. What later stages add:
-//! the HSEM doorbell (P8), the link and the log here (P8c), compass and
-//! barometer (P8d, ADR-0033 BC8).
+//! moves the GPS elsewhere is not followed here. Nor does the compass read
+//! any: it publishes its readings in the chip's frame, and the M7's
+//! `mag_frame` applies `MAG_ROT` and the board's mounting. Its I2C bus is
+//! polled (no interrupt, no DMA) and this image's guard against the
+//! control interrupt is empty (`share_with_interrupt` is the M7's boot's,
+//! for an I2C IMU's bus, which the placement lint keeps off this core).
+//! What later stages add: the HSEM doorbell (P8), the link and the log
+//! here, the barometer if its bus allows (ADR-0033 BC8).
 #![no_std]
 #![no_main]
 
@@ -41,6 +47,10 @@ mod gnss;
 #[allow(dead_code, reason = "the M7's side of the words is compiled here too")]
 #[path = "hal_words.rs"]
 mod hal_words;
+#[cfg(oxi_m4_mag)]
+#[allow(dead_code, reason = "the M7's readers are compiled here too")]
+#[path = "mag.rs"]
+mod mag;
 #[path = "remote.rs"]
 mod remote;
 
@@ -65,12 +75,29 @@ unsafe extern "C" {
     static OXI_SHARED_DATA: MaybeUninit<SharedData>;
 }
 
+/// Placeholder SPI type for the drivers on I2C (as the M7's `shared.rs`).
+#[cfg(oxi_m4_mag)]
+pub(crate) enum NoSpi {}
+#[cfg(oxi_m4_mag)]
+impl oxi_hal::spi::ErrorType for NoSpi {
+    type Error = core::convert::Infallible;
+}
+#[cfg(oxi_m4_mag)]
+impl oxi_hal::spi::SpiDevice for NoSpi {
+    fn transaction(
+        &mut self,
+        _: &mut [oxi_hal::spi::Operation<'_, u8>],
+    ) -> Result<(), Self::Error> {
+        match *self {}
+    }
+}
+
 /// The thread-mode executor (the only one of this image).
 static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
 /// How long the M4 waits for the M7 to format the region, ms (the M7
 /// formats before it releases this core, so the first try succeeds).
-#[cfg(oxi_m4_gnss)]
+#[cfg(any(oxi_m4_gnss, oxi_m4_mag))]
 const REGION_WAIT_MS: u64 = 2000;
 
 #[entry]
@@ -99,22 +126,22 @@ async fn alive() -> ! {
 /// Starts the tasks the placement puts here.
 #[embassy_executor::task]
 async fn start(spawner: Spawner) {
-    #[cfg(oxi_m4_gnss)]
+    #[cfg(any(oxi_m4_gnss, oxi_m4_mag))]
     {
-        let state = start_gnss(spawner).await;
+        let state = start_placed(spawner).await;
         hal_words::set_m4_state(state);
     }
-    #[cfg(not(oxi_m4_gnss))]
+    #[cfg(not(any(oxi_m4_gnss, oxi_m4_mag)))]
     {
         let _ = spawner;
         hal_words::set_m4_state(M4State::Running);
     }
 }
 
-/// Attaches the region, waits for the M7, starts the GNSS task.
-#[cfg(oxi_m4_gnss)]
-async fn start_gnss(spawner: Spawner) -> M4State {
-    use oxi_board::ports::{Role, UartFunction, check};
+/// Attaches the region, waits for the M7, starts the GNSS and compass
+/// tasks the placement puts here.
+#[cfg(any(oxi_m4_gnss, oxi_m4_mag))]
+async fn start_placed(spawner: Spawner) -> M4State {
     use oxi_bus::shm::{Region, ShmError};
 
     hal_words::set_m4_state(M4State::Waiting);
@@ -134,7 +161,12 @@ async fn start_gnss(spawner: Spawner) -> M4State {
             Err(_) => return M4State::WrongLayout,
         }
     };
+    #[cfg(oxi_m4_gnss)]
     if gnss::attach(&region).is_err() {
+        return M4State::WrongLayout;
+    }
+    #[cfg(oxi_m4_mag)]
+    if mag::attach(&region).is_err() {
         return M4State::WrongLayout;
     }
     hal_words::set_m4_state(M4State::WaitingM7);
@@ -144,15 +176,25 @@ async fn start_gnss(spawner: Spawner) -> M4State {
     let Ok(image) = platform_embassy::board::load() else {
         return M4State::NoPort;
     };
-    let gps = image.uarts.iter().flatten().find(|u| {
-        UartFunction::from_name(u.function.as_str()).map(UartFunction::role) == Some(Role::Gps)
-            && check(UartFunction::Ubx, u.caps()).is_ok()
-    });
-    let Some(port) = gps.and_then(gnss::setup) else {
-        return M4State::NoPort;
-    };
+    // The compass first: its status line says itself why there is none
+    // (no compass in the image, a bad bus), so it never decides the state.
     // The time stamps come from the M7's core time (`oxi_core_time_shared`).
-    spawner.spawn(gnss::task(port, 0).unwrap());
+    #[cfg(oxi_m4_mag)]
+    if let Some(m) = mag::setup(&image) {
+        spawner.spawn(mag::task(m, 0).unwrap());
+    }
+    #[cfg(oxi_m4_gnss)]
+    {
+        use oxi_board::ports::{Role, UartFunction, check};
+        let gps = image.uarts.iter().flatten().find(|u| {
+            UartFunction::from_name(u.function.as_str()).map(UartFunction::role) == Some(Role::Gps)
+                && check(UartFunction::Ubx, u.caps()).is_ok()
+        });
+        let Some(port) = gps.and_then(gnss::setup) else {
+            return M4State::NoPort;
+        };
+        spawner.spawn(gnss::task(port, 0).unwrap());
+    }
     M4State::Running
 }
 
