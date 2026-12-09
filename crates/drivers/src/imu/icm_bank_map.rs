@@ -71,6 +71,11 @@ const RAW_DATA_0_RDY: u8 = 0x01;
 const DLPF_0: u8 = 0x01;
 /// 100 ms: the datasheets' maximum start-up time for register access.
 pub const RESET_DELAY_NS: u32 = 100_000_000;
+/// After the wake, before any other register is written: writes made at
+/// once were lost on the Gemstone O1's ICM-20948 (2026-12-09: the bank-2
+/// ranges read back at their reset value 0x01). The compass start on the
+/// same chip waits as long (`mag::icm20948_ak09916`), as PX4 does.
+pub const WAKE_DELAY_NS: u32 = 20_000_000;
 
 /// 16.4 LSB per °/s at ±2000 °/s (both datasheets).
 const GYRO_RPS_PER_LSB: f32 = core::f32::consts::PI / 180.0 / 16.4;
@@ -167,6 +172,9 @@ impl<B: SpiDevice> Core<B> {
             });
         }
         self.write_reg(PWR_MGMT_1, WAKE_AUTO_CLOCK)?;
+        self.bus
+            .transaction(&mut [Operation::DelayNs(WAKE_DELAY_NS)])
+            .map_err(DriverError::spi)?;
         self.write_reg(USER_CTRL, I2C_IF_DIS)?;
         self.write_reg(PWR_MGMT_2, ALL_AXES_ON)?;
         self.write_reg(INT_ENABLE_1, RAW_DATA_0_RDY)?;
