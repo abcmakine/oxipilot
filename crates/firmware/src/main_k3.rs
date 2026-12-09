@@ -201,6 +201,9 @@ fn main() -> ! {
     let io = IO_EXECUTOR.start(SOFT_IRQ[0], IO_PRIORITY, io_irq);
     io.spawn(rpmsg_router().unwrap());
     io.spawn(rpmsg_link().unwrap());
+    // Normal log mode: the step's records encoded into blocks, below the
+    // loop and above the writer (the STM32's `log_encoder`).
+    io.spawn(log::encoder().unwrap());
     match baro {
         Ok(b) => {
             BARO_STATE.store(BARO_STARTING, Ordering::Relaxed);

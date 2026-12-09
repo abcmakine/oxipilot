@@ -54,12 +54,17 @@ pub(crate) async fn log_host() -> ! {
         while let Some(m) = tx.next() {
             let n = encode(&m, seq, VEHICLE, &mut frame);
             seq = seq.wrapping_add(1);
+            let start = embassy_time::Instant::now();
             let sent = embassy_time::with_timeout(
                 embassy_time::Duration::from_millis(SEND_WAIT_MS),
                 link.send(&frame[..n]),
             )
             .await;
-            if !matches!(sent, Ok(Ok(()))) {
+            if matches!(sent, Ok(Ok(()))) {
+                // The status line's rate and longest write.
+                let us = start.elapsed().as_micros();
+                tx.sent(&m, u32::try_from(us).unwrap_or(u32::MAX));
+            } else {
                 crate::log::stream_lost();
             }
         }

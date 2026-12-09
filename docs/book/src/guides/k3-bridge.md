@@ -51,7 +51,10 @@ its log stream from the header), and writes the records into
 file per boot of the flight controller and per start of the bridge. Each
 message is one LOGGING_DATA frame, packed as the USB stream packs it; a
 lost message (the board gave a send up) drops the record it cut and
-nothing else. The file is what `logdec` reads:
+nothing else. Until the bridge's first message the stream is off: the
+writer discards its frames without counting them (as the USB stream with
+no host reading), and the file begins at the header sent on connection.
+The file is what `logdec` reads:
 
 ```
 cargo run --release -p logdec -- /var/log/oxipilot/1765300000-1.oxl --summary
