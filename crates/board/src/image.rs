@@ -1901,7 +1901,8 @@ mod tests {
         let b = BoardImage::decode(&img).unwrap();
         let s = BoardSetup::decode(&img).unwrap();
         assert_eq!(s.supply, 1, "direct_smps");
-        assert_eq!(b.sensors().count(), 4);
+        let imus = b.sensors().filter(|x| x.family.as_str() == "imu").count();
+        assert_eq!(imus, 2, "both IMU selects carry the alternative");
         for (i, sensor) in b.sensors().enumerate() {
             let alt = s.alternatives_of(u8::try_from(i).unwrap());
             if sensor.family.as_str() == "imu" {

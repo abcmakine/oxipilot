@@ -90,6 +90,9 @@ pub mod pwm;
 #[cfg(feature = "k3")]
 #[path = "k3/rpmsg.rs"]
 pub mod rpmsg;
+#[cfg(feature = "stm32h7")]
+#[path = "h7/shared.rs"]
+pub mod shared;
 #[cfg(feature = "k3")]
 #[path = "k3/slot.rs"]
 mod slot;

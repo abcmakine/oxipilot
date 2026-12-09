@@ -289,3 +289,36 @@ fn the_generated_alias_is_the_shm_lane() {
     let t: Topic<Fix, 2, Shm> = image1::Fix::new();
     assert_eq!(t.capacity(), 2);
 }
+
+/// The firmware's GNSS solution crosses the Cube Orange+'s two images
+/// (ADR-0031 P8b): 15 words (`tasks.toml` `[topic.gnss_fix] words`), and
+/// every field comes back as it was published, the UTC time's two words
+/// and a negative latitude included.
+#[test]
+fn a_gnss_fix_crosses_the_region_whole() {
+    use core_types::{GnssFix, GnssFixType, SensorId, Timestamp, Vec3};
+    assert_eq!(shm::image_words::<GnssFix>(), 15);
+    const WORDS: usize = HEADER_WORDS + shm::topic_words(15, 2);
+    let layout = Layout::new(0x9b, &[shm::schema::<GnssFix>()], WORDS);
+    let buf = region(WORDS);
+    let r7 = Region::format(buf, layout).unwrap();
+    let r4 = Region::attach(buf, layout).unwrap();
+    let m4 = Topic::<GnssFix, 2, Shm>::attach(&r4, HEADER_WORDS).unwrap();
+    let m7 = Topic::<GnssFix, 2, Shm>::attach(&r7, HEADER_WORDS).unwrap();
+    let f = GnssFix {
+        t: Timestamp::from_micros(5_000_123),
+        id: SensorId(0),
+        fix_type: GnssFixType::Fix3d,
+        lat_1e7: -338_712_345,
+        lon_1e7: 1_512_098_765,
+        alt_mm: 41_250,
+        vel_ned_mps: Vec3::new(1.5, -0.25, 0.125),
+        h_acc_m: 0.8,
+        v_acc_m: 1.2,
+        s_acc_mps: 0.15,
+        satellites: 17,
+        utc_us: 1_796_000_000_123_456,
+    };
+    m4.publish(f);
+    assert_eq!(m7.latest(), Some(f));
+}

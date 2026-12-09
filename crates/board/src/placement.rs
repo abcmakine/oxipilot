@@ -287,8 +287,10 @@ pub fn shm_topic_words(msg_words: u32, depth: u16) -> usize {
     SHM_COUNT_WORDS + usize::from(depth) * (1 + msg_words as usize)
 }
 
-/// The shared region's bus layout (ADR-0031 P6): the header, then every
-/// topic that crosses images, in name order, back to back.
+/// The shared region's bus layout (ADR-0031 P6): after the HAL's record
+/// (`hal_bytes` of `[shared]`), the header, then every topic that crosses
+/// images, in name order, back to back. Offsets count words from the bus's
+/// first byte, `origin + hal_bytes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShmPlan {
     /// The MCU's `[shared]` region.
@@ -310,7 +312,7 @@ pub struct ShmTopic {
     pub name: String,
     /// The message type.
     pub kind: String,
-    /// Its first word in the region.
+    /// Its first word in the bus's part of the region.
     pub offset: usize,
     /// Words of one message image (manifest `words`).
     pub msg_words: u32,
@@ -351,9 +353,10 @@ impl ShmPlan {
         }
     }
 
-    /// The region's length in words.
+    /// The bus's part of the region in words (the region less the HAL's
+    /// record, `hal_bytes`).
     pub fn region_words(&self) -> usize {
-        self.region.length as usize / 4
+        self.region.bus_length() as usize / 4
     }
 }
 
@@ -1246,7 +1249,7 @@ pub fn lint(
                 let plan = ShmPlan::new(region.clone(), &crossing);
                 if plan.words > plan.region_words() {
                     r.placement(format!(
-                        "{origin}: the cross-image topics ({}) need {} words ({} bytes) with the header, but mcu/{}.toml [shared] {} has {} bytes",
+                        "{origin}: the cross-image topics ({}) need {} words ({} bytes) with the header, but mcu/{}.toml [shared] {} has {} bytes{}",
                         plan.topics
                             .iter()
                             .map(|t| format!("{} {} words", t.name, t.words()))
@@ -1256,7 +1259,12 @@ pub fn lint(
                         plan.words * 4,
                         mcu.mcu.name,
                         region.region,
-                        region.length
+                        region.bus_length(),
+                        if region.hal_bytes == 0 {
+                            String::new()
+                        } else {
+                            format!(" after its hal_bytes = {:#x}", region.hal_bytes)
+                        }
                     ));
                 }
                 shm = Some(plan);
@@ -1395,7 +1403,8 @@ pub fn lint(
 }
 
 /// `[shared]` of the MCU file, on its own: a linker region name, a word
-/// aligned origin, a whole number of words that holds at least the header,
+/// aligned origin, a whole number of words that holds at least the header
+/// after the HAL's record (`hal_bytes`: whole words, below the length),
 /// inside the 32-bit address space, not cacheable.
 fn check_shared_region(mcu: &McuDef, r: &mut Report) {
     let Some(s) = &mcu.shared else { return };
@@ -1417,6 +1426,23 @@ fn check_shared_region(mcu: &McuDef, r: &mut Report) {
         r.placement(format!(
             "{at}: length {:#x} is not a whole number of words of at least the {SHM_HEADER_WORDS}-word header",
             s.length
+        ));
+    }
+    if s.hal_bytes % 4 != 0 {
+        r.placement(format!(
+            "{at}: hal_bytes {:#x} is not a whole number of words",
+            s.hal_bytes
+        ));
+    }
+    if s.hal_bytes >= s.length {
+        r.placement(format!(
+            "{at}: hal_bytes {:#x} leaves the bus nothing of length {:#x}; it must be below length",
+            s.hal_bytes, s.length
+        ));
+    } else if (s.bus_length() as usize / 4) < SHM_HEADER_WORDS {
+        r.placement(format!(
+            "{at}: length {:#x} less hal_bytes {:#x} does not hold the {SHM_HEADER_WORDS}-word header",
+            s.length, s.hal_bytes
         ));
     }
     if u64::from(s.origin) + u64::from(s.length) > 1 << 32 {
@@ -1468,6 +1494,22 @@ pub fn shared_memory_x(mcu: &McuDef) -> Option<String> {
 /// `words` (all of which [`lint`] already rejects; checked again so that
 /// the generator never writes a lane the lint did not allow).
 pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
+    topics_rs_with(plan, image, None)
+}
+
+/// [`topics_rs`], with each `Shm` topic's alias naming `holder` when given:
+/// `pub(crate) type <Name> = <holder><<type>, <depth>>;` instead of the
+/// bare `oxi_bus::Topic<<type>, <depth>, oxi_bus::Shm>`. An `Shm` topic is
+/// a view made at init from the checked region (`Topic::attach`), so a
+/// firmware that keeps its topics in `static`s names a type that holds the
+/// attached view once it exists and a detached one until then (the
+/// firmware's `remote::Remote`, ADR-0031 P8b). The subscriber alias is the
+/// bus's own either way.
+///
+/// # Errors
+///
+/// As [`topics_rs`].
+pub fn topics_rs_with(plan: &Resolved, image: u8, holder: Option<&str>) -> Result<String, String> {
     let mut s = String::new();
     for t in &plan.topics {
         if !(t.images.is_empty() || t.images.contains(&image)) {
@@ -1491,9 +1533,13 @@ pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
         } else {
             format!("ends on {}", t.cores.join(", "))
         };
+        let topic = match holder {
+            Some(h) if t.lane == TopicLane::Shm => format!("{h}<{kind}, {depth}>"),
+            _ => format!("::oxi_bus::Topic<{kind}, {depth}, ::oxi_bus::{lane}>"),
+        };
         s.push_str(&format!(
             "\n/// Topic `{}` (tasks.toml): `{kind}`, depth {depth}, lane `{lane}` ({ends}).\n\
-             pub(crate) type {alias} = ::oxi_bus::Topic<{kind}, {depth}, ::oxi_bus::{lane}>;\n\
+             pub(crate) type {alias} = {topic};\n\
              /// A subscriber of [`{alias}`].\n\
              pub(crate) type {alias}Rx<'a> = ::oxi_bus::Subscriber<'a, {kind}, {depth}, ::oxi_bus::{lane}>;\n",
             t.name
@@ -1507,8 +1553,8 @@ pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
 
 /// The module `shm` of `topics.rs`: the layout (`LAYOUT`, an
 /// `oxi_bus::shm::Layout`: the manifest hash folded with every
-/// cross-image message type's shape fingerprint), the region's origin and
-/// length, whether this image formats the region (`FORMATS`: the control
+/// cross-image message type's shape fingerprint), the origin and length of
+/// the bus's part of the region (after `hal_bytes`), whether this image formats the region (`FORMATS`: the control
 /// core's image) and every cross-image topic's first word, plus
 /// compile-time checks that the bus's protocol constants and each type's
 /// word count are the ones the layout was computed with.
@@ -1543,7 +1589,7 @@ fn shm_rs(plan: &Resolved, image: u8) -> Result<String, String> {
         .map(|t| format!("::oxi_bus::shm::schema::<{}>()", t.kind))
         .collect();
     let mut s = format!(
-        "\n/// The bus's layout of the shared region (ADR-0031 P6): `[shared]` {region} at {origin}, {length} bytes;\n\
+        "\n/// The bus's layout of the shared region (ADR-0031 P6): `[shared]` {region} at {origin}, {length} bytes{hal};\n\
          /// header and topics use {words} words. The same in every image of this placement but `FORMATS`.\n\
          pub(crate) mod shm {{\n\
          /// The layout and its hash, checked against the region's header.\n\
@@ -1556,8 +1602,17 @@ fn shm_rs(plan: &Resolved, image: u8) -> Result<String, String> {
          pub(crate) const FORMATS: bool = {formats};\n\
          const _: () = assert!(\n    ::oxi_bus::shm::PROTOCOL == {SHM_PROTOCOL}\n        && ::oxi_bus::shm::HEADER_WORDS == {SHM_HEADER_WORDS}\n        && ::oxi_bus::shm::COUNT_WORDS == {SHM_COUNT_WORDS},\n    \"oxi-bus's shared region protocol is not the one oxi-board laid out\"\n);\n",
         region = shm.region.region,
-        origin = hex(u64::from(shm.region.origin)),
-        length = hex(u64::from(shm.region.length)),
+        origin = hex(u64::from(shm.region.bus_origin())),
+        length = hex(u64::from(shm.region.bus_length())),
+        hal = if shm.region.hal_bytes == 0 {
+            String::new()
+        } else {
+            format!(
+                " (after the HAL's record: {} bytes from {})",
+                hex(u64::from(shm.region.hal_bytes)),
+                hex(u64::from(shm.region.origin))
+            )
+        },
         words = shm.words,
         hash = hex(shm.hash),
         schemas = schemas.join(", "),

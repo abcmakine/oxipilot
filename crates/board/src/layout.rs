@@ -456,7 +456,9 @@ mod tests {
 
     #[test]
     fn a_table_without_a_layout_has_none() {
-        assert_eq!(resolve(&table("stm32h757")), Ok(None));
+        let mut t = table("stm32h757");
+        t.boot_layout = None;
+        assert_eq!(resolve(&t), Ok(None));
     }
 
     #[test]
@@ -609,7 +611,9 @@ mod tests {
     fn a_board_with_its_own_bootloader_offset_is_not_on_the_layout() {
         let t = table("stm32f405");
         assert_eq!(firmware_link(&t, Some(&board("crazyflie-2-1"))), Ok(None));
-        assert_eq!(firmware_link(&table("stm32h757"), None), Ok(None));
+        let mut h7 = table("stm32h757");
+        h7.boot_layout = None;
+        assert_eq!(firmware_link(&h7, None), Ok(None));
     }
 
     #[test]

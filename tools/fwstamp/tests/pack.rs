@@ -105,7 +105,7 @@ fn a_packed_f405_firmware_carries_the_chip_and_layout_l1() {
     assert!(run(&[fw.to_str().unwrap()]).0);
     let (ok, text) = run(&["show", fw.to_str().unwrap()]);
     assert!(ok && text.contains("stamped firmware (format 1)"), "{text}");
-    // A chip without a layout cannot be packed for.
+    // A firmware linked for one chip's layout is not packed for another's.
     let (ok, text) = run(&[
         "pack",
         "--mcu",
@@ -113,7 +113,7 @@ fn a_packed_f405_firmware_carries_the_chip_and_layout_l1() {
         fw.to_str().unwrap(),
         out.to_str().unwrap(),
     ]);
-    assert!(!ok && text.contains("no [boot_layout]"), "{text}");
+    assert!(!ok && text.contains("is not in slot A"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

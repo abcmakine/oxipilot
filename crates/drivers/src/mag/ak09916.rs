@@ -13,7 +13,12 @@
 //! bypass is on. Reaching it through the ICM-20948's own I2C master over
 //! SPI is not done.
 //!
-//! Identity: `WIA2` (0x01) reads 0x09; `WIA1` (company id) is not in the
+//! The AK09918 (the Cube Orange+'s internal compass) has the same
+//! register map, modes and scale and reads 0x0C in `WIA2`; this driver
+//! takes it as well (its id from AKM's AK09918C datasheet; PX4's Cube
+//! Orange+ start script starts its `ak09916` driver for that chip).
+//!
+//! Identity: `WIA2` (0x01) reads 0x09 (0x0C: AK09918); `WIA1` (company id) is not in the
 //! fetched document and is not checked. Configuration: continuous
 //! measurement mode 4 (`CNTL2` = 0x08), read back. The mode's rate,
 //! 100 Hz, is from AKM's mode numbering, not from the fetched document.
@@ -37,6 +42,8 @@ pub const ADDRESS: u8 = 0x0C;
 pub const WIA2: u8 = 0x01;
 /// Expected `WIA2`.
 pub const WIA2_VALUE: u8 = 0x09;
+/// `WIA2` of the AK09918, which this driver also reads.
+pub const WIA2_AK09918: u8 = 0x0C;
 /// `ST1`: `DOR` bit 1, `DRDY` bit 0; the data and `ST2` follow.
 pub const ST1: u8 = 0x10;
 /// `CNTL2`: `MODE` [4:0].
@@ -91,7 +98,7 @@ impl<B: I2c> Mag for Driver<B> {
         self.ready = false;
         let mut id = [0u8];
         self.read_regs(WIA2, &mut id)?;
-        if id[0] != WIA2_VALUE {
+        if id[0] != WIA2_VALUE && id[0] != WIA2_AK09918 {
             return Err(DriverError::WhoAmI {
                 expected: WIA2_VALUE,
                 got: id[0],
@@ -176,6 +183,18 @@ mod tests {
         d.init().unwrap();
         assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
         assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn an_ak09918_is_taken_too() {
+        let mut d = driver(
+            "> R 0x01 -> 0x0C
+> W 0x31 0x08
+> R 0x31 -> 0x08
+",
+        );
+        assert_eq!(d.init(), Ok(()));
         assert_eq!(d.release().finish(), Ok(()));
     }
 

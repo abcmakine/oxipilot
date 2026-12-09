@@ -46,6 +46,7 @@ core-math = { version = "0.0.1", path = "../core-math" }
 core-nn = { version = "0.0.1", path = "../core-nn", optional = true }  # the reference runner, NN-capable images only
 libm = "0.2"
 critical-section = "1.2.0"
+oxi-plain = { path = "../plain", optional = true }  # the plain message types of a two-image MCU (feature shm)
 
 [build-dependencies]
 # build.rs reads and lints the board file named by OXI_BOARD (its
@@ -63,7 +64,16 @@ default = ["mcu-stm32f405", "class-multirotor", "nn"]
 mcu-stm32f405 = ["embassy-stm32/stm32f405rg", "platform-embassy/stm32f4"]
 # STM32H743 (Cube Orange). Which drivers it carries is its board file's
 # (ADR-0047 DM2), as for every MCU.
-mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7"]
+mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7", "platform-embassy/pll-fracn"]
+# STM32H757, the M7 image (Cube Orange+; ADR-0031 P7, ADR-0033 BC8). The
+# `-cm7` chip has no `embassy_stm32::init`: the firmware calls
+# `init_primary` (build.rs emits `oxi_dual_core` from the table's cores).
+mcu-stm32h757 = ["embassy-stm32/stm32h757zi-cm7", "platform-embassy/stm32h7", "shm"]
+# Topics that cross images (ADR-0031 P8b): their message types are
+# `oxi_plain::Plain`. On for an MCU with a second image; build.rs refuses a
+# placement with a crossing topic in a build without it. Off, nothing
+# changes: the derives are not compiled.
+shm = ["dep:oxi-plain", "core-types/plain", "oxi-drivers/plain", "oxi-mavlink/plain"]
 # The vehicle classes (DL71, ADR-0052 section 2): one feature per class
 # a board file may list in `[board] classes`; tools/fw-build.sh passes the
 # board's (absent: multirotor). build.rs refuses a build without a class
@@ -96,6 +106,11 @@ plain-bench = ["core-types/plain"]
 # and adds a line to the boot bench's status text (`src/bench.rs`). Off,
 # the binary is byte for byte the one without it.
 ekf-bench = []
+# Bench build only, never a flight image (src/bench_rescue.rs): a HardFault,
+# a panic or a boot after a watchdog reset goes back to the board's
+# bootloader (the hold word), so a failing image can be replaced without
+# unplugging the board. H7 boards under a shipped bootloader.
+bench-rescue = []
 
 [profile.release]
 opt-level = "z"

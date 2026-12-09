@@ -92,6 +92,7 @@ pub fn config(hse_mhz: Option<u8>) -> embassy_stm32::Config {
         source,
         prediv: PllPreDiv::from_bits(prediv),
         mul: PllMul::from_bits(mul),
+        #[cfg(feature = "pll-fracn")]
         fracn: None,
         divp: Some(PllDiv::from_bits(1)), // /2
         divq: Some(PllDiv::from_bits(q)),

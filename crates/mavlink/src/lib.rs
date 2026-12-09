@@ -551,6 +551,11 @@ impl R<'_> {
 }
 
 macro_rules! msg {
+    // `@plain`: the message is also `oxi_plain::Plain` with the feature
+    // `plain` (a topic that may cross images, ADR-0031 P6).
+    (@plain $($rest:tt)*) => {
+        msg!(#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))] $($rest)*);
+    };
     (
         $(#[$doc:meta])* $name:ident, id = $id:literal, crc = $crc:literal, len = $len:literal,
         { $( $(#[$fdoc:meta])* $f:ident : $t:ty ),* $(,)? }
@@ -781,6 +786,7 @@ msg!(
 );
 
 msg!(
+    @plain
     /// GPS_RAW_INT (#24): the GNSS receiver's own solution (not the
     /// estimate), with the accuracy extensions.
     GpsRawInt, id = 24, crc = 24, len = 52, {

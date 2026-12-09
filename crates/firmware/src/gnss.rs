@@ -5,12 +5,15 @@
 //! of `oxi_drivers::gnss::ubx::Setup` (baud rate, UBX on, `NAV-PVT` at
 //! 10 Hz with fallbacks), parses the DMA stream and publishes every
 //! solution on [`FIX`], which the control interrupt hands to the core
-//! (`Inputs::gnss`). For the ground station it keeps a `GPS_RAW_INT`
-//! ([`raw_message`]) and a status line ([`text`]). Transmission never
-//! blocks the I/O executor: at most two bytes are queued per pass (at 9600
-//! baud a configuration frame takes tens of milliseconds).
-
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+//! (`Inputs::gnss`). For the ground station it publishes a `GPS_RAW_INT`
+//! ([`raw_message`]), the set-up status and [`Health`] (the port, the
+//! frame counters, whether a solution came within 2 s), from which the
+//! links write a status line ([`text`]). Everything the readers need is on
+//! these four topics, so the task can run on another image than its
+//! readers (ADR-0031 P8b: the Cube Orange+'s M4, whose image compiles this
+//! file too, `main_m4.rs`). Transmission never blocks the I/O executor: at
+//! most two bytes are queued per pass (at 9600 baud a configuration frame
+//! takes tens of milliseconds).
 
 use core_types::{GnssFix, GnssFixType, SensorId, Timestamp};
 use oxi_drivers::gnss::ubx::{self, Message, Phase, Setup};
@@ -26,20 +29,63 @@ pub static FIX: crate::topic::GnssFix = crate::topic::GnssFix::new();
 /// The last solution as `GPS_RAW_INT`.
 static RAW: crate::topic::GnssRaw = crate::topic::GnssRaw::new();
 static STATUS: crate::topic::GnssStatus = crate::topic::GnssStatus::new();
-static BAD: AtomicU32 = AtomicU32::new(0);
-static NMEA: AtomicU32 = AtomicU32::new(0);
-/// When the last solution arrived, ms since boot (0: never).
-static LAST_MS: AtomicU32 = AtomicU32::new(0);
-/// USART instance in use (0: no GPS port).
-pub static INSTANCE: AtomicUsize = AtomicUsize::new(0);
+static HEALTH: crate::topic::GnssHealth = crate::topic::GnssHealth::new();
+
+/// What the readers need of the receiver beyond the solution, published
+/// on every pass of [`task`] (topic `gnss_health`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "shm", derive(oxi_plain::Plain))]
+pub struct Health {
+    /// Frames with a bad checksum or an impossible length.
+    pub bad: u32,
+    /// Valid NMEA sentences (a receiver still at its factory output).
+    pub nmea: u32,
+    /// The UART instance (`usart6`: 6).
+    pub instance: u8,
+    /// A solution came within the last 2 s.
+    pub live: bool,
+}
+
+/// The GPS port, set up by [`setup`] for [`task`].
+pub struct Port {
+    uart: Uart,
+    rx: DmaRx,
+    instance: u8,
+}
 
 /// The UART from the image at the first rate the search tries, receiving
 /// by DMA.
-pub fn setup(u: &oxi_board::image::Uart) -> Option<(Uart, DmaRx)> {
+#[cfg_attr(
+    oxi_shm_topic = "gnss_fix",
+    allow(dead_code, reason = "an image that only reads the GNSS topics")
+)]
+pub fn setup(u: &oxi_board::image::Uart) -> Option<Port> {
     let uart = Uart::init(u, ubx::BAUDS[0]).ok()?;
     let rx = uart.start_rx_dma(RX_BUF.init([0; 1024]))?;
-    INSTANCE.store(usize::from(u.instance), Ordering::Relaxed);
-    Some((uart, rx))
+    Some(Port {
+        uart,
+        rx,
+        instance: u.instance,
+    })
+}
+
+/// Attaches this image's ends of the GNSS topics that cross images to the
+/// checked shared region (ADR-0031 P8b), before any task runs.
+///
+/// # Errors
+/// A topic's words lie outside the region's layout.
+#[cfg(oxi_shm)]
+pub fn attach(region: &oxi_bus::shm::Region<'static>) -> Result<(), oxi_bus::shm::ShmError> {
+    let _ = region;
+    #[cfg(oxi_shm_topic = "gnss_fix")]
+    FIX.attach(region, crate::topic::shm::GNSS_FIX)?;
+    #[cfg(oxi_shm_topic = "gnss_raw")]
+    RAW.attach(region, crate::topic::shm::GNSS_RAW)?;
+    #[cfg(oxi_shm_topic = "gnss_status")]
+    STATUS.attach(region, crate::topic::shm::GNSS_STATUS)?;
+    #[cfg(oxi_shm_topic = "gnss_health")]
+    HEALTH.attach(region, crate::topic::shm::GNSS_HEALTH)?;
+    Ok(())
 }
 
 fn now_ms() -> u32 {
@@ -51,17 +97,46 @@ fn now_ms() -> u32 {
     ms
 }
 
+/// Microseconds since boot (for `GPS_RAW_INT` without UTC) and the
+/// control loop's time stamp of a solution received now.
+#[cfg(not(oxi_core_time_shared))]
+fn clock(t0_us: u64) -> (u64, Timestamp) {
+    let us = embassy_time::Instant::now().as_micros();
+    (us, Timestamp::from_micros(us.saturating_sub(t0_us)))
+}
+
+/// As above, on an image without the control loop: its clock is the core
+/// time the control core publishes in the shared region (`hal_words`).
+#[cfg(oxi_core_time_shared)]
+fn clock(_t0_us: u64) -> (u64, Timestamp) {
+    let us = crate::hal_words::core_time_us();
+    (us, Timestamp::from_micros(us))
+}
+
+/// A solution within this long keeps the receiver live, ms.
+const LIVE_MS: u32 = 2000;
+
 /// Receiver search, configuration and parsing; never returns.
+#[cfg_attr(
+    oxi_shm_topic = "gnss_fix",
+    allow(dead_code, reason = "an image that only reads the GNSS topics")
+)]
 #[embassy_executor::task]
-pub async fn task(uart: Uart, mut rx: DmaRx, t0_us: u64) -> ! {
+pub async fn task(port: Port, t0_us: u64) -> ! {
+    let Port {
+        uart,
+        mut rx,
+        instance,
+    } = port;
     let mut driver = ubx::Driver::new(SensorId(0));
     let mut setup = Setup::new();
     let mut out = [0u8; 128];
     let (mut sent, mut queued) = (0usize, 0usize);
+    // When the last solution arrived, ms (0: never).
+    let mut last_ms = 0u32;
     loop {
         let now = now_ms();
-        let us = embassy_time::Instant::now().as_micros();
-        let t = Timestamp::from_micros(us.saturating_sub(t0_us));
+        let (us, t) = clock(t0_us);
         while let Some(b) = rx.pop() {
             let Some(m) = driver.push_message(b, t) else {
                 continue;
@@ -70,7 +145,7 @@ pub async fn task(uart: Uart, mut rx: DmaRx, t0_us: u64) -> ! {
             if let Message::Fix(f) = m {
                 FIX.publish(f);
                 RAW.publish(raw(&f, driver.extras(), us));
-                LAST_MS.store(now.max(1), Ordering::Relaxed);
+                last_ms = now.max(1);
             }
         }
         if sent < queued {
@@ -86,11 +161,12 @@ pub async fn task(uart: Uart, mut rx: DmaRx, t0_us: u64) -> ! {
             sent = uart.try_write(&out[..queued]);
         }
         let c = driver.counters();
-        BAD.store(
-            c.bad_checksums.saturating_add(c.oversize),
-            Ordering::Relaxed,
-        );
-        NMEA.store(c.nmea, Ordering::Relaxed);
+        HEALTH.publish(Health {
+            bad: c.bad_checksums.saturating_add(c.oversize),
+            nmea: c.nmea,
+            instance,
+            live: last_ms != 0 && now.wrapping_sub(last_ms) <= LIVE_MS,
+        });
         STATUS.publish(setup.status());
         embassy_time::Timer::after_millis(if sent < queued { 1 } else { 5 }).await;
     }
@@ -149,16 +225,18 @@ fn raw(f: &GnssFix, x: ubx::PvtExtras, boot_us: u64) -> GpsRawInt {
     }
 }
 
+/// The UART instance of the running GPS port (`None`: no port with the
+/// GPS role, or its task has not reported yet).
+pub fn port() -> Option<u8> {
+    HEALTH.latest().map(|h| h.instance)
+}
+
 /// `GPS_RAW_INT` for the ground station while a GPS port runs: the last
 /// solution within 2 s, else "no fix"; `None` without a GPS port.
 pub fn raw_message() -> Option<GpsRawInt> {
-    if INSTANCE.load(Ordering::Relaxed) == 0 {
-        return None;
-    }
-    let last = LAST_MS.load(Ordering::Relaxed);
-    let live = last != 0 && now_ms().wrapping_sub(last) <= 2000;
+    let h = HEALTH.latest()?;
     Some(match RAW.latest() {
-        Some(r) if live => r,
+        Some(r) if h.live => r,
         _ => GpsRawInt {
             fix_type: 1,
             eph: u16::MAX,
@@ -174,15 +252,12 @@ pub fn raw_message() -> Option<GpsRawInt> {
 /// The GPS for `SYS_STATUS` (B7a): `None` without a port with the GPS
 /// role; healthy while a 3D (or better) solution came within 2 s.
 pub fn health() -> Option<bool> {
-    if INSTANCE.load(Ordering::Relaxed) == 0 {
-        return None;
-    }
-    let last = LAST_MS.load(Ordering::Relaxed);
-    let live = last != 0 && now_ms().wrapping_sub(last) <= 2000;
+    let h = HEALTH.latest()?;
     Some(
-        live && FIX
-            .latest()
-            .is_some_and(|f| !matches!(f.fix_type, GnssFixType::NoFix | GnssFixType::Fix2d)),
+        h.live
+            && FIX
+                .latest()
+                .is_some_and(|f| !matches!(f.fix_type, GnssFixType::NoFix | GnssFixType::Fix2d)),
     )
 }
 
@@ -190,23 +265,25 @@ pub fn health() -> Option<bool> {
 /// generation, rate, fix, satellites, horizontal accuracy in metres, bad
 /// frames), or what the search is doing.
 pub fn text(t: &mut impl core::fmt::Write) {
-    let inst = INSTANCE.load(Ordering::Relaxed);
-    if inst == 0 {
+    let Some(h) = HEALTH.latest() else {
+        #[cfg(not(oxi_shm_topic = "gnss_health"))]
         let _ = write!(t, "gps: no port with the GPS role");
+        #[cfg(oxi_shm_topic = "gnss_health")]
+        let _ = write!(t, "gps: no port, or no report from the other core");
         return;
-    }
+    };
+    let inst = h.instance;
     let Some(s) = STATUS.latest() else {
         let _ = write!(t, "gps usart{inst}: starting");
         return;
     };
-    let bad = BAD.load(Ordering::Relaxed);
+    let bad = h.bad;
     match s.phase {
         Phase::Detecting => {
             let _ = write!(
                 t,
                 "gps usart{inst}: searching, {} baud, nmea {} bad {bad}",
-                s.baud,
-                NMEA.load(Ordering::Relaxed)
+                s.baud, h.nmea
             );
         }
         Phase::Switching | Phase::Configuring => {

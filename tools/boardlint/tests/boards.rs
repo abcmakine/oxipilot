@@ -305,7 +305,7 @@ fn a_two_core_placement_needs_plain_topics_to_cross() {
     );
     assert_eq!(code, 1, "{output}");
     assert!(
-        output.contains("topic \"gnss_fix\" crosses cores (m4, m7)"),
+        output.contains("topic \"mag\" crosses cores (m4, m7)"),
         "{output}"
     );
 }
@@ -332,6 +332,13 @@ fn plain_tasks(with_shared: bool) -> PathBuf {
 
 fn write_plain_tasks(with_shared: bool) -> PathBuf {
     let real = std::fs::read_to_string(repo_root().join("crates/firmware/tasks.toml")).unwrap();
+    // Every topic plain with 16 words, the ones already plain (the GNSS
+    // topics, ADR-0031 P8b) included: their own lines go first.
+    let real: String = real
+        .lines()
+        .filter(|l| !(l.starts_with("plain = ") || l.starts_with("words = ")))
+        .flat_map(|l| [l, "\n"])
+        .collect();
     let mut plain = real.replace("\ndepth = ", "\nplain = true\nwords = 16\ndepth = ");
     if !with_shared {
         let cut = plain
@@ -396,7 +403,6 @@ fn statics_outside_the_bus_keep_the_two_image_example_from_passing() {
     let (code, output) = run_with_tasks(&dual_mcu(), &tasks, &placement_board("dual_good"));
     assert_eq!(code, 1, "{output}");
     for want in [
-        "static gnss::BAD, gnss::NMEA, gnss::LAST_MS is touched by tasks of more than one image, on m7 (image 0: mavlink_usb, radio_link) and m4 (image 1: gnss)",
         "static shared::PREARM, shared::PREARM_MS, shared::BATTERY_LOW is touched by tasks of more than one image",
         "static platform_embassy::i2c::LOOP_BUSES, platform_embassy::i2c::LOOP_IRQ, platform_embassy::h7::i2c::LOOP_BUSES, platform_embassy::h7::i2c::LOOP_IRQ is touched by tasks of more than one image",
         "each image has its own copy, so it must become a topic first (ADR-0031 P5)",

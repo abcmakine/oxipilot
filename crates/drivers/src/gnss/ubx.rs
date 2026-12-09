@@ -125,6 +125,7 @@ pub fn encode(class: u8, id: u8, payload: &[u8], out: &mut [u8]) -> usize {
 
 /// Receiver generation, from `MON-VER`'s hardware version.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum Generation {
     /// Not known (no answer yet, or a version this driver does not list).
     #[default]

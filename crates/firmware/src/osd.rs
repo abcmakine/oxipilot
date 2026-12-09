@@ -274,7 +274,7 @@ fn snapshot(o: Option<&core_types::Outputs>, flown_s: u32) -> Snapshot<'static> 
         Some("low battery")
     } else if let Some(r) = crate::prearm_refusal() {
         Some(crate::notices::reason(r))
-    } else if crate::gnss::INSTANCE.load(Ordering::Relaxed) != 0
+    } else if crate::gnss::port().is_some()
         && o.is_some_and(|o| !o.state.flags.supports_position_control())
     {
         // A GNSS receiver is fitted but there is no position (ADR-0035
@@ -299,7 +299,7 @@ fn snapshot(o: Option<&core_types::Outputs>, flown_s: u32) -> Snapshot<'static> 
     } else {
         None
     };
-    let gnss = (crate::gnss::INSTANCE.load(Ordering::Relaxed) != 0).then(|| {
+    let gnss = crate::gnss::port().is_some().then(|| {
         crate::gnss::FIX.latest().map_or(
             Gnss {
                 satellites: 0,

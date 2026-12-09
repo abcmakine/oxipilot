@@ -30,6 +30,10 @@ pub(crate) fn control_tick() {
             return;
         };
         let t = Timestamp::from_micros(now_us.saturating_sub(c.t0_us));
+        // The other image's clock (ADR-0031 P8b): its samples carry this
+        // step's time base.
+        #[cfg(oxi_shm)]
+        hal_words::write_core_time(t.as_micros());
         let mut sample: Option<ImuSample> = None;
         if let Some(imu) = c.imu.as_mut() {
             match imu.read(t) {

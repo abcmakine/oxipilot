@@ -21,5 +21,9 @@ nn = []
 # HIL_SENSOR, HIL_GPS and HIL_ACTUATOR_CONTROLS. The types are always
 # compiled; the vehicle takes HIL frames only with `SYS_HITL` 1.
 hil = []
+# Every message is `oxi_plain::Plain`, so a message can be a topic that
+# crosses images (ADR-0031 P6; the GNSS raw solution on a two-core MCU).
+plain = ["dep:oxi-plain"]
 
 [dependencies]
+oxi-plain = { workspace = true, optional = true }

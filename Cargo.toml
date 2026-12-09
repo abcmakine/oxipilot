@@ -48,7 +48,7 @@ members = [
 ]
 # firmware, platform-embassy and oxiboot build for a separate target (thumbv7em); they
 # are kept outside so they do not break the host tests, and set up their own workspaces.
-exclude = ["crates/firmware", "crates/platform-embassy", "crates/oxiboot"]
+exclude = ["crates/firmware", "crates/firmware-m4", "crates/platform-embassy", "crates/oxiboot"]
 
 [workspace.package]
 version = "0.0.1"

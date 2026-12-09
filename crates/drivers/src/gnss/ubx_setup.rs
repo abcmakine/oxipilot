@@ -56,6 +56,7 @@ const TRIES: u8 = 2;
 
 /// Where the setup is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum Phase {
     /// Looking for the receiver's baud rate.
     Detecting,
@@ -78,6 +79,7 @@ pub struct Step {
 
 /// For the status line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct SetupStatus {
     /// Phase.
     pub phase: Phase,

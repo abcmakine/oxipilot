@@ -226,6 +226,11 @@ thread = ["log_writer"]
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();
+        // A board with a placement of its own is on a two-core MCU (the
+        // Cube Orange+): `the_cube_orange_plus_runs_its_gnss_on_the_m4`.
+        if crate::board::parse(&text).unwrap().placement.is_some() {
+            continue;
+        }
         for t in [text.clone(), format!("{text}\n{explicit}")] {
             let b = crate::board::parse(&t).unwrap();
             let (resolved, msgs) = run(REAL_MCU, REAL_TASKS, Some(&b));
@@ -235,6 +240,53 @@ thread = ["log_writer"]
         n += 1;
     }
     assert!(n >= 3);
+}
+
+#[test]
+fn the_cube_orange_plus_runs_its_gnss_on_the_m4() {
+    // ADR-0031 P8b: the board file's placement with the real MCU table and
+    // the firmware's manifest.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mcu = crate::mcu::load(&root.join("mcu/stm32h757.toml")).unwrap();
+    let text = std::fs::read_to_string(root.join("boards/cube-orange-plus.toml")).unwrap();
+    let b = crate::board::parse(&text).unwrap();
+    let tasks = TaskManifest::parse(REAL_TASKS).unwrap();
+    let mut rep = Report::default();
+    let r = lint(Some(&b), &mcu, &tasks, &mut rep);
+    let msgs: Vec<String> = rep.diagnostics.iter().map(ToString::to_string).collect();
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = r.unwrap();
+    let (m7, m4) = (&r.cores[0], &r.cores[1]);
+    assert_eq!((m7.id.as_str(), m7.image), ("m7", 0));
+    assert_eq!((m4.id.as_str(), m4.image), ("m4", 1));
+    assert_eq!(m4.io.spawns, names(&["gnss"]));
+    assert!(m4.io.root.is_none() && m4.thread.is_empty() && m4.nn.is_empty());
+    assert!(!m7.io.spawns.contains(&"gnss".to_string()));
+    assert_eq!(m7.io.root.as_deref(), Some("mavlink_usb"));
+    // Exactly the GNSS topics cross; the M7 formats the region.
+    let shm: Vec<&str> = r
+        .topics
+        .iter()
+        .filter(|t| t.lane == TopicLane::Shm)
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(shm, ["gnss_fix", "gnss_health", "gnss_raw", "gnss_status"]);
+    assert!(
+        r.topics
+            .iter()
+            .all(|t| t.lane == TopicLane::Shm || t.lane == TopicLane::Local)
+    );
+    assert_eq!(r.control_image, 0);
+    let plan = r.shm.as_ref().unwrap();
+    assert!(plan.words <= plan.region_words());
+    // The M4 image gets the four topics only, and does not format.
+    let m4_src = topics_rs_with(&r, 1, Some("crate::remote::Remote")).unwrap();
+    assert_eq!(m4_src.matches("pub(crate) type ").count(), 8, "{m4_src}");
+    assert!(m4_src.contains("FORMATS: bool = false"), "{m4_src}");
+    assert!(
+        m4_src.contains("pub(crate) type GnssFix = crate::remote::Remote<core_types::GnssFix, 2>;"),
+        "{m4_src}"
+    );
 }
 
 #[test]
@@ -548,8 +600,8 @@ fn every_f405_topic_is_generated_local_with_its_manifest_type_and_depth() {
     assert!(msgs.is_empty(), "{msgs:#?}");
     let src = topics_rs(&resolved.unwrap(), 0).unwrap();
     // The F405's default is NN-capable: its three NN topics are in.
-    assert_eq!(src.matches("pub(crate) type ").count(), 40, "{src}");
-    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 40, "{src}");
+    assert_eq!(src.matches("pub(crate) type ").count(), 42, "{src}");
+    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 42, "{src}");
     assert!(!src.contains("Smp"), "{src}");
     assert!(src.contains(
         "pub(crate) type GnssFix = ::oxi_bus::Topic<core_types::GnssFix, 2, ::oxi_bus::Local>;"
@@ -774,6 +826,70 @@ fn the_cross_image_topics_must_fit_the_shared_region() {
 }
 
 #[test]
+fn the_bus_layout_starts_after_the_hal_record() {
+    let mcu = shm_mcu(&SHARED.replace("length = 0x10000", "length = 0x4000\nhal_bytes = 0x400"));
+    let (r, msgs) = shm_plan(&mcu, &shm_tasks());
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = r.unwrap();
+    let shm = r.shm.as_ref().unwrap();
+    assert_eq!(
+        (shm.region.bus_origin(), shm.region.bus_length()),
+        (0x3800_0400, 0x3C00)
+    );
+    assert_eq!(shm.region_words(), 0x3C00 / 4);
+    // Offsets count from the bus's first byte: the same as without the record.
+    let good = good_shm();
+    let plain = good.shm.as_ref().unwrap();
+    assert_eq!(
+        (&shm.topics, shm.words, shm.hash),
+        (&plain.topics, plain.words, plain.hash)
+    );
+    let src = topics_rs(&r, 0).unwrap();
+    assert!(
+        src.contains("pub(crate) const ORIGIN: usize = 0x3800_0400;"),
+        "{src}"
+    );
+    assert!(
+        src.contains("pub(crate) const LENGTH: usize = 0x3c00;"),
+        "{src}"
+    );
+}
+
+#[test]
+fn the_hal_record_counts_against_the_fit() {
+    // 34 words = 136 bytes: 0x100 + 136 holds them, 0x100 + 128 does not.
+    let fits = SHARED.replace("length = 0x10000", "length = 392\nhal_bytes = 0x100");
+    let (r, msgs) = shm_plan(&shm_mcu(&fits), &shm_tasks());
+    assert!(r.is_some(), "{msgs:#?}");
+    let short = SHARED.replace("length = 0x10000", "length = 384\nhal_bytes = 0x100");
+    let (r, msgs) = shm_plan(&shm_mcu(&short), &shm_tasks());
+    assert!(r.is_none());
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("[shared] SRAM4 has 128 bytes after its hal_bytes = 0x100")),
+        "{msgs:#?}"
+    );
+}
+
+#[test]
+fn no_hal_record_gives_the_bus_the_whole_region() {
+    let mcu = shm_mcu(&SHARED.replace("length = 0x10000", "length = 0x10000\nhal_bytes = 0"));
+    let (r, msgs) = shm_plan(&mcu, &shm_tasks());
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = r.unwrap();
+    assert_eq!(r.shm, good_shm().shm);
+    let shm = r.shm.as_ref().unwrap();
+    assert_eq!(
+        (shm.region.bus_origin(), shm.region.bus_length()),
+        (0x3800_0000, 0x10000)
+    );
+    assert_eq!(
+        topics_rs(&r, 0).unwrap(),
+        topics_rs(&good_shm(), 0).unwrap()
+    );
+}
+
+#[test]
 fn a_bad_shared_region_is_rejected() {
     for (bad, want) in [
         ("region = \"SRAM4\"", "region = \"sram-4\""),
@@ -782,6 +898,10 @@ fn a_bad_shared_region_is_rejected() {
         ("length = 0x10000", "length = 16"),
         ("origin = 0x38000000", "origin = 0xFFFFFF00"),
         ("length = 0x10000", "length = 0x10000\ncacheable = true"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0x402"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0x10000"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0x20000"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0xFFFC"),
     ] {
         let mcu = shm_mcu(&SHARED.replace(bad, want));
         let (_, msgs) = shm_plan(&mcu, &shm_tasks());
@@ -854,6 +974,26 @@ fn every_image_gets_the_same_layout_but_only_one_formats() {
         assert!(src.contains("pub(crate) const OUT: usize = 19;"), "{src}");
     }
     assert!(m7.contains("type Cmd =") && !m4.contains("type Cmd ="));
+}
+
+#[test]
+fn a_holder_wraps_only_the_topics_that_cross_images() {
+    let r = good_shm();
+    let m7 = topics_rs_with(&r, 0, Some("crate::remote::Remote")).unwrap();
+    assert!(
+        m7.contains("pub(crate) type Fix = crate::remote::Remote<crate::tests_shm::Fix, 2>;"),
+        "{m7}"
+    );
+    // The subscriber is the bus's own; a topic on one image keeps its lane.
+    assert!(
+        m7.contains(
+            "pub(crate) type FixRx<'a> = ::oxi_bus::Subscriber<'a, crate::tests_shm::Fix, 2, ::oxi_bus::Shm>;"
+        ),
+        "{m7}"
+    );
+    assert!(m7.contains("type Cmd = ::oxi_bus::Topic<"), "{m7}");
+    // Without a holder the source is the plain generator's.
+    assert_eq!(topics_rs_with(&r, 1, None), topics_rs(&r, 1));
 }
 
 #[test]
