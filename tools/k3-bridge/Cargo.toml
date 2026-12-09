@@ -12,6 +12,16 @@ authors.workspace = true
 [lints]
 workspace = true
 
-# No dependencies: the RPMsg endpoint is opened with one ioctl, declared
-# in src/rpmsg.rs (Linux only).
+# The RPMsg endpoint is opened with one ioctl, declared in src/rpmsg.rs
+# (Linux only). The log's records and LOGGING_DATA unpacking are the
+# workspace's own crates.
 [dependencies]
+oxi-log.workspace = true
+oxi-mavlink.workspace = true
+
+[dev-dependencies]
+logdec = { path = "../logdec" }
+oxi-log = { workspace = true, features = ["alloc"] }
+core-autopilot.workspace = true
+core-types.workspace = true
+core-vehicle.workspace = true

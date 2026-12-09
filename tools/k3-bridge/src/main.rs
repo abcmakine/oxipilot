@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! `k3-bridge [--ctrl DEV] [--addr N] [--bind ADDR] [--to ADDR]`: forwards
-//! MAVLink between the K3 flight controller's RPMsg endpoint and UDP.
+//! `k3-bridge [--ctrl DEV] [--addr N] [--bind ADDR] [--to ADDR] [--log DIR]`:
+//! forwards MAVLink between the K3 flight controller's RPMsg endpoint and
+//! UDP, and writes its flight log into DIR.
 //!
 //! - `--ctrl`: the `rpmsg_ctrl` device of the R5F's virtio channel
 //!   (default `/dev/rpmsg_ctrl0`).
@@ -11,6 +12,10 @@
 //!   answered.
 //! - `--to`: a ground station to send to before it has sent anything (for
 //!   one that only listens).
+//! - `--log`: a directory for the flight log (the board's log destination
+//!   `host`): the log endpoint (address 15, `log_host_k3.rs`) is opened
+//!   and each boot's log written to `<unix seconds>-<n>.oxl` there
+//!   (`k3_bridge::log_file`). Without it the log endpoint is not opened.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -21,7 +26,12 @@ struct Args {
     addr: u32,
     bind: SocketAddr,
     to: Option<SocketAddr>,
+    log: Option<std::path::PathBuf>,
 }
+
+/// The flight controller's log endpoint (`log_host_k3.rs`).
+#[cfg(target_os = "linux")]
+const LOG_ADDR: u32 = 15;
 
 fn parse() -> Result<Args, String> {
     let mut a = Args {
@@ -29,6 +39,7 @@ fn parse() -> Result<Args, String> {
         addr: 14,
         bind: SocketAddr::from(([0, 0, 0, 0], 14550)),
         to: None,
+        log: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -38,6 +49,7 @@ fn parse() -> Result<Args, String> {
             "--addr" => a.addr = v.parse().map_err(|e| format!("--addr {v}: {e}"))?,
             "--bind" => a.bind = v.parse().map_err(|e| format!("--bind {v}: {e}"))?,
             "--to" => a.to = Some(v.parse().map_err(|e| format!("--to {v}: {e}"))?),
+            "--log" => a.log = Some(v.into()),
             _ => return Err(format!("unknown option {k}")),
         }
     }
@@ -49,7 +61,7 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!(
-                "k3-bridge: {e}\nusage: k3-bridge [--ctrl DEV] [--addr N] [--bind ADDR] [--to ADDR]"
+                "k3-bridge: {e}\nusage: k3-bridge [--ctrl DEV] [--addr N] [--bind ADDR] [--to ADDR] [--log DIR]"
             );
             return ExitCode::from(2);
         }
@@ -84,6 +96,17 @@ fn run(a: &Args) -> std::io::Result<()> {
         "k3-bridge: {} address {} <-> udp {}",
         a.ctrl, a.addr, a.bind
     );
+    if let Some(dir) = a.log.clone() {
+        let mut ep = Endpoint::open(std::path::Path::new(&a.ctrl), "k3-bridge-log", LOG_ADDR)?;
+        eprintln!("k3-bridge: log address {LOG_ADDR} -> {}", dir.display());
+        // A log that stops does not stop the link: the error is printed.
+        std::thread::spawn(move || {
+            let mut files = k3_bridge::log_file::LogFiles::new(&dir);
+            if let Err(e) = files.serve(&mut ep) {
+                eprintln!("k3-bridge: log stopped: {e}");
+            }
+        });
+    }
     let down = std::thread::spawn(move || -> std::io::Result<()> {
         loop {
             down_once(&mut rx, &down_udp, &down_peer)?;
