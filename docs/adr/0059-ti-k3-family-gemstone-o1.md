@@ -204,7 +204,7 @@ The Gemstone O1 differs from our STM32 boards in these ways:
      new MAVLink logic. The transports are a family file
      (`link/transport.rs`, `link/transport_k3.rs`) and the USB receive
      counts the loop read directly became `Transport` methods
-     (DL-new-transport).
+     (DL449).
 
 8. **Parameters over a second endpoint.**
    - A `Storage` implementation sends read, write and erase requests to a
