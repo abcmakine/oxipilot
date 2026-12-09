@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Starts the flight controller on the MAIN R5F and the MAVLink bridge at
+# boot, as a systemd user unit of the board's login user (no root unit:
+# the image is loaded through the passwordless `sudo -n r5f-run`).
+# Install: docs/book/src/guides/k3-bridge.md, "Start at boot".
+[Unit]
+Description=Oxipilot on the MAIN R5F and its MAVLink bridge (k3-bridge)
+After=default.target
+
+[Service]
+Type=simple
+# K3_FIRMWARE, K3_BRIDGE_ARGS; the defaults below hold without the file.
+Environment=K3_FIRMWARE=%h/oxi/firmware
+Environment="K3_BRIDGE_ARGS=--log %h/oxi/logs"
+EnvironmentFile=-%h/.config/oxipilot/k3.env
+ExecStartPre=/usr/bin/sudo -n /usr/local/sbin/r5f-run ${K3_FIRMWARE}
+# The RPMsg control device appears once the image has started.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 50); do [ -e /dev/rpmsg_ctrl0 ] && exit 0; sleep 0.1; done; exit 1'
+ExecStart=%h/oxi/k3-bridge $K3_BRIDGE_ARGS
+ExecStopPost=/usr/bin/sudo -n /usr/local/sbin/r5f-run --stop
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

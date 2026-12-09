@@ -32,6 +32,21 @@ pub trait FcTx {
     fn send(&mut self, msg: &[u8]) -> io::Result<()>;
 }
 
+/// The first message up, sent once at start. The flight controller's
+/// endpoint learns the bridge's address only from a message it receives;
+/// without this a ground station that only listens (waits for a
+/// heartbeat before it sends) would see nothing. It is not a MAVLink frame
+/// (no 0xFD or 0xFE start byte): the firmware's parser skips it.
+pub const HELLO: &[u8] = b"k3-bridge";
+
+/// Sends [`HELLO`] up, so frames start coming down before any datagram.
+///
+/// # Errors
+/// The endpoint failed.
+pub fn announce(fc: &mut impl FcTx) -> io::Result<()> {
+    fc.send(HELLO)
+}
+
 /// Where frames from the flight controller go: the address given at the
 /// start (`--to`), then whoever sent the latest datagram.
 #[derive(Debug, Default)]
@@ -140,6 +155,14 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
         (bridge, gcs)
+    }
+
+    #[test]
+    fn the_first_message_up_is_one_that_no_mavlink_parser_takes_as_a_frame() {
+        let mut fc = Fake::default();
+        announce(&mut fc).unwrap();
+        assert_eq!(fc.got, vec![HELLO.to_vec()]);
+        assert!(!HELLO.iter().any(|b| matches!(b, 0xFD | 0xFE)));
     }
 
     #[test]

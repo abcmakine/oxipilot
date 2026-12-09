@@ -27,6 +27,7 @@ no motors or ESCs connected.
 | GO3 | The link over RPMsg through `tools/k3-bridge` (MAVLink over UDP) | Heartbeat 1 Hz, attitude 26 Hz and status text at the ground station; rpmsg endpoint 14, 0 drops. The bridge is cross-built on the host (`aarch64-unknown-linux-musl`, linker `rust-lld`), no Rust on the board |
 | GO10 | The log to a Linux file over its own endpoint | `k3-bridge --log DIR` wrote one `.oxl` per boot (24.7 KB in 30 s disarmed, 609 B/s, drop 0+0); `logdec` on the host decodes it: imu 392 rows, baro 39, outputs 39 |
 | GO12 | The IMU's orientation on the board | The ICM-20948 faces down. With `cw0`, a flat board read roll 180 deg, and lifting the Ethernet/USB edge gave pitch -29 deg, so that edge is the chip's -x. Set to `cw180_flip` for imu0 and mag0 (forward is the edge opposite the Ethernet and USB connectors): a flat board reads roll 1, pitch 1 deg and the prearm "not level" is gone (2026-12-09) |
+| GO15 | The link with no hand step: OxiDeck listening on UDP 14550 gets frames without a datagram first, and after a board reboot everything starts by itself | 2026-12-09, PR 189: with the bridge's first message, OxiDeck connected with no hand-sent heartbeat. With the `oxipilot-k3` user unit enabled, `sudo -n reboot` brought the R5F image and the bridge up by themselves, and OxiDeck showed Connected about 20 s after the reboot |
 
 ## Open
 

@@ -14,9 +14,15 @@ On the board (Debian on the A53 cores, with a Rust toolchain):
 cargo build --release -p k3-bridge
 ```
 
-From another machine it needs the `aarch64-unknown-linux-gnu` target and
-an aarch64 linker (`aarch64-linux-gnu-gcc`, set as the target's linker in
-`.cargo/config.toml` of that machine). The tool has no dependencies.
+From another machine (a Windows or Linux host, no Rust on the board) it
+builds as a static binary with the musl target and Rust's own linker, so
+no aarch64 C toolchain is needed. The tool has no dependencies:
+
+```
+rustup target add aarch64-unknown-linux-musl
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld   cargo build --release -p k3-bridge --target aarch64-unknown-linux-musl
+scp target/aarch64-unknown-linux-musl/release/k3-bridge gemstone:   # then chmod +x on the board
+```
 
 ## Run
 
@@ -31,7 +37,11 @@ k3-bridge --log /var/log/oxipilot          # also write the flight log there
 ```
 
 It creates an endpoint to the flight controller's address through
-`rpmsg_ctrl` (`RPMSG_CREATE_EPT_IOCTL`), then:
+`rpmsg_ctrl` (`RPMSG_CREATE_EPT_IOCTL`) and sends one first message up
+(`k3-bridge`, not a MAVLink frame; the firmware's parser skips it): the
+flight controller's endpoint learns the bridge's address only from a
+message it receives, so without it a ground station that only listens
+would see nothing. Then:
 
 - **down:** each RPMsg message (one MAVLink frame) goes as one datagram to
   the peer: the `--to` address until a datagram arrives, then the sender
@@ -59,6 +69,28 @@ The file is what `logdec` reads:
 ```
 cargo run --release -p logdec -- /var/log/oxipilot/1765300000-1.oxl --summary
 ```
+
+## Start at boot
+
+`tools/k3-bridge/systemd/oxipilot-k3.service` is a systemd user unit of the
+board's login user. It loads the image on the MAIN R5F through the
+passwordless `sudo -n r5f-run`, waits for `/dev/rpmsg_ctrl0`, runs the
+bridge, and stops the R5F when it stops. No root unit and no sudoers change
+are needed. Install it once, as that user:
+
+```
+loginctl enable-linger                  # user units start at boot, without a login
+mkdir -p ~/.config/systemd/user ~/.config/oxipilot
+cp oxipilot-k3.service ~/.config/systemd/user/
+echo 'K3_BRIDGE_ARGS=--to 192.168.137.1:14550 --log /home/gemstone/oxi/logs' > ~/.config/oxipilot/k3.env
+systemctl --user daemon-reload && systemctl --user enable --now oxipilot-k3
+```
+
+`k3.env` is optional. It holds `K3_FIRMWARE` (default `~/oxi/firmware`) and
+`K3_BRIDGE_ARGS` (default `--log ~/oxi/logs`), for example the ground
+station's address. `systemctl --user stop oxipilot-k3` frees the R5F for
+another image, and `journalctl --user -u oxipilot-k3` shows the bridge's
+lines.
 
 ## Code
 
