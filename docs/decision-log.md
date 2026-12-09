@@ -512,3 +512,6 @@ marked "not used" was not used on `main` when the log was split
 | DL-new-absence | 2026-12-09 | Worker | K3 absence files on the STM32 surface (ADR-0059 K2) |
 | DL-new-boardimage | 2026-12-09 | Worker | The K3 board image is linked into the firmware (ADR-0059 K2) |
 | DL-new-transport | 2026-12-09 | Coordinator | MAVLink transports in family files; K3 refuses reboot commands (ADR-0059 K2) |
+| DL-new-k3sensors | 2026-12-09 | Worker | K3 sensors through the H7's bring-up, now shared; the compass beside the IMU (ADR-0059 K3) |
+| DL-new-lps22df | 2026-12-09 | Worker | LPS22DF SPI driver from ST's datasheet (ADR-0059 K3) |
+| DL-new-loghost | 2026-12-09 | Worker | Log destination `host`: the log over its own RPMsg endpoint into Linux files (ADR-0059 K6) |

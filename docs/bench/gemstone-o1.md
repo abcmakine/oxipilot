@@ -17,7 +17,7 @@ and `r5f-run` is set up (`install-r5f-run.sh`).
 
 ## Open
 
-Nothing below has been run on the board yet (stage K2 built, not benched).
+Nothing below has been run on the board yet (stages K2, K3 and K6 built, not benched).
 
 | Id | Check | Stage | Source |
 |---|---|---|---|
@@ -26,11 +26,11 @@ Nothing below has been run on the board yet (stage K2 built, not benched).
 | GO3 | The link over RPMsg: heartbeat and attitude at the ground station through the Linux bridge (`tools/k3-bridge`, MAVLink over UDP) | K2 | Decision 7 |
 | GO4 | The watchdog trip: a step held past the RTI timeout cuts every EPWM output (FIQ callback, `Trip::trip`), Linux keeps running; `clear_trip` only on the arming path | K2 | Decision 10 |
 | GO5 | The EPWM outputs on header pins 29, 31, 33, 32 with a scope or logic analyser, motors not powered: OneShot125 pulses, all low after a trip | K2 | Decision 12 |
-| GO6 | The sensors answer on MCU_MCSPI0: ICM-20948 (CS3, 7 MHz), its AK09916, LPS22DF (CS1, 8 MHz, needs a driver first); the board's rotation measured by hand (the board file's `rotation` is `cw0`, unverified) | K3 | Decision 4 |
+| GO6 | The sensors answer on MCU_MCSPI0 (at 5 MHz): ICM-20948 (CS3), its AK09916 started beside it, LPS22DF (CS1, new driver); the board's rotation measured by hand (the board file's `rotation` is `cw0`, unverified); arming with healthy sensors releases a watchdog trip | K3 | Decision 4 |
 | GO7 | CRSF on UART1 (header pins 8 TX, 10 RX): sticks read. Needs the Linux overlay that reserves UART1 (`serial@2810000`) for the R5F; the owner installs it, not yet confirmed | K4 | Decision 12 |
 | GO8 | A parameter written, the R5F image restarted, the parameter read back from the Linux file service; the uid (eFuse MAC) and the RNG seed from Linux | K4 | Decisions 8, 11 |
 | GO9 | Motor test without propellers, one motor at a time on its own confirmation: OneShot125, then DShot300 | K5 | Decision 12 |
-| GO10 | The log to a Linux file over its own endpoint | K6 | Decision 9 |
+| GO10 | The log to a Linux file over its own endpoint: `k3-bridge --log DIR` writes one `.oxl` per boot, `logdec --summary` reads it | K6 | Decision 9 |
 | GO11 | Watch, every K2+ run: any spontaneous reboot of the board (the whole SoC, Linux included) is noted and reported to the embassy-k3 session through the coordinator. On 2026-12-08 the board rebooted once by itself at the start of embassy-k3's `uart_loopback` test (rev 20db920); it did not recur in a second full run or alone, cause unknown. A SoC reset also resets the flight controller (ADR-0059 section 5) | K2+ | coordinator, 2026-12-08 |
 
 ## Stage K2 on the bench (GO2..GO5)
@@ -65,3 +65,30 @@ Motors not powered: no ESC on the header, a scope or logic analyser only.
    restarts the core. The trip's release on arming cannot be seen in K2
    (arming is refused without the IMU): it is checked in K3.
 8. Every run: a spontaneous SoC reboot is noted (GO11).
+
+## Stages K3 and K6 on the bench (GO6, GO10)
+
+Motors not powered, as in K2. Build and start as in K2 (steps 1 to 3).
+
+1. `k3-bridge --to <ground station>:14550 --log <dir>` (the directory
+   must exist).
+2. Boot line: no IMU fault. The sensor lines in the status-text rotation:
+   `imu icm20948 spi3 rot 0 n <growing> probe ok`, `baro lps22df spi3
+   (imu bus, held) err 0` with a plausible pressure on the `baro` line,
+   `mag icm20948/ak09916 spi3 rot 0 <field> mG err 0/0` (GO6). The
+   attitude at the ground station follows the board by hand: roll right,
+   pitch up, yaw right; a wrong sign or axis is the board file's
+   `rotation` (imu0 and mag0 together).
+3. Arming (the trip's release, GO4 and GO6): set `RC_NEED` 0 and
+   `RID_REQUIRED` 0 (in RAM: again after every start, there is no store
+   until K4), keep the ground station's heartbeat, board level, then arm
+   from the ground station. A refusal's text says why. Armed, the outputs
+   leave the stop pulse; disarm. Then the hang test (K2 step 7) trips the
+   outputs, `r5f-run` restarts the core, arm again: the outputs follow
+   the arming (the trip released on the arming edge).
+4. Log (GO10): after a minute, the newest file in `<dir>`;
+   `logdec <file> --summary` shows one header, the IMU at the log rate
+   and no corrupt bytes. The `log host ... drop a+b` status line gives the
+   ring's drops (`a`) and the stream's (`b`, sends given up included).
+5. Every run: a spontaneous SoC reboot is noted (GO11).
+

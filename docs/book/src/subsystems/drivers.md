@@ -38,6 +38,7 @@ carries the chips its board file names and the driver sets it picks
 | Barometer | BMP280 (`bmp280`) | I2C | host tests only | yes | GEPRC F405: the board file's alternative to the DPS310 (the maker ships either by batch), probed by chip id at boot |
 | Barometer | BMP388 / BMP390 (`bmp388`) | I2C | host tests only | no | Crazyflie, by the same `setup_baro` (build only) |
 | Barometer | MS5611 (`ms5611`) | I2C; SPI (`baro::ms5611_spi`) | host tests only | no | selectable from the board image; Cube Orange (H7): the one on SPI1, off the IMU's bus (BC7f) |
+| Barometer | LPS22DF (`lps22df`, from ST's DS13316 Rev 3; not the LPS22HB's map: id 0xB4) | SPI | host tests only | no | Gemstone O1 (K3): `baro0` on MCU_MCSPI0, chip select 1; 50 Hz, 32 averaged, block data update with `PRESS_OUT_H` read last |
 | Barometer | BMP581 / BMP585 (`bmp581`), ICP-101xx (`icp101xx`), ICP-20100 (`icp201xx`), LPS22HB (`lps22hb`), LPS33HW (`lps33hw`), LPS25H (`lps25h`), MS5837-30BA (`ms5837`), SPL06-001 (`spl06`), SPA06-003 (`spa06`), MPC2520 (`mpc2520`), TCBP001TA (`tcbp001ta`), MPL3115A2 (`mpl3115a2`) | I2C | host tests only | no | in `baro-common` (all but the MS5837, which a board file names), so the Cube images; none on our boards |
 | Compass | QMC5883L (`qmc5883l`), IST8310 (`ist8310`), QMC5883P (`qmc5883p`), HMC5883L (`hmc5883l`): the set `mag-small` | I2C | host tests only | yes | task on the image's `mag0` bus (I2C1, PB8/PB9 on the GEPRC F405): probe, 50 Hz, `MAG_ROT`; not yet tried on the board |
 | Compass | LIS3MDL (`lis3mdl`), AK09916 (`ak09916`), RM3100 (`rm3100`), AK8963 (`ak8963`), AK09940A (`ak09940a`), IST8308 (`ist8308`), IIS2MDC (`iis2mdc`), LSM303AGR magnetometer (`lsm303agr`), MMC5983MA (`mmc5983ma`), BMM150 (`bmm150`) | I2C | host tests only | no | in `mag-common`: the probe of the Cube images and of host builds |
@@ -158,7 +159,7 @@ booting fails a round too); the status line says
 `baro i2c2: no barometer answers, probe N` and the vehicle runs without a
 barometer, as it did when its one chip did not answer. The running line
 names the chip: `baro dps310 101325 Pa 24.5 C imu 31.0 C err 0`. The
-H7 chooses among the board's SPI and I2C barometers itself (`sensors_h7`),
+H7 and the K3 choose among the board's SPI and I2C barometers themselves (`sensors`),
 then probes the chosen one's candidates the same way, on either bus; while
 it probes, its line lists them (`baro spa06/bmp280 i2c1 err N`), then names
 the chip found. On the H7 an IMU's `alternatives` are tried too: each IMU's
@@ -286,7 +287,12 @@ converted to the expected value, and a bus error.
   their waits (`init_step`), so the firmware waits between them without
   blocking; `Mag::init` runs the same steps with SPI delays. The field is
   reported in the ICM-20948 accelerometer's axes, `(x, -y, -z)` of the
-  AK09916's, so the board file gives `mag1` the IMU's rotation. The
+  AK09916's, so the board file gives `mag1` the IMU's rotation. When the
+  same chip is the vehicle's IMU (the Gemstone O1), `Driver::beside_imu`
+  starts at the wake instead of the reset, so the IMU driver's
+  configuration stays; the firmware runs that start once, before the
+  loop, and never again (its bank-3 writes would cut into the step's
+  reads), and the reads after it stay in bank 0. The
   manifest entry stays `ak09916`, with `spi_module` (as `ms5611`) and `spi_via = "icm20948"`: boardlint then accepts the
   compass at the IMU's chip select, and refuses it when no `icm20948` is
   listed there. On the Cube Orange (2026-11-27, no GNSS module) it reads

@@ -27,6 +27,7 @@ and the `rpmsg_ctrl` module loaded.
 k3-bridge                                  # /dev/rpmsg_ctrl0, address 14, UDP 0.0.0.0:14550
 k3-bridge --to 192.168.1.20:14550          # also send to a ground station that only listens
 k3-bridge --ctrl /dev/rpmsg_ctrl1 --addr 14 --bind 0.0.0.0:14551
+k3-bridge --log /var/log/oxipilot          # also write the flight log there
 ```
 
 It creates an endpoint to the flight controller's address through
@@ -42,9 +43,25 @@ It creates an endpoint to the flight controller's address through
 The bridge does not check frames: the ends do. It ends with an error when
 the endpoint fails (the core was stopped); restart it after `r5f-run`.
 
+**The log (`--log DIR`).** With the board's log destination `host` (the
+Gemstone O1's default), the bridge also opens the log endpoint (address
+15, `oxi-log`), sends it one message (the flight controller then starts
+its log stream from the header), and writes the records into
+`DIR/<unix seconds>-<n>.oxl`: a header record starts a new file, so one
+file per boot of the flight controller and per start of the bridge. Each
+message is one LOGGING_DATA frame, packed as the USB stream packs it; a
+lost message (the board gave a send up) drops the record it cut and
+nothing else. The file is what `logdec` reads:
+
+```
+cargo run --release -p logdec -- /var/log/oxipilot/1765300000-1.oxl --summary
+```
+
 ## Code
 
-`src/frames.rs` (frame boundaries) and `src/forward.rs` (both directions,
-behind the `FcRx` / `FcTx` traits) are tested on any host
+`src/frames.rs` (frame boundaries), `src/forward.rs` (both directions,
+behind the `FcRx` / `FcTx` traits) and `src/log_file.rs` (the log files;
+`tests/log_file.rs` decodes what it writes with `logdec`) are tested on
+any host
 (`cargo test -p k3-bridge`); only `src/rpmsg.rs` (the endpoint device and
 its one ioctl) is Linux's.
