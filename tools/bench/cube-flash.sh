@@ -14,6 +14,8 @@
 #   --board B      the board file (default cube-orange; cube-orange-plus for
 #                  the Orange+, whose port is not COM7: give --port)
 #   --oxideck EXE  reopen OxiDeck on --port with MCP commands after the load
+#   --features F   extra firmware features (bench images on the Orange+:
+#                  `bench-rescue`, a fault goes back to the bootloader)
 #   --dry-run      load step only asks the bootloader who it is: nothing is
 #                  erased or written
 #
@@ -23,6 +25,13 @@
 # bootloader, waits for the bootloader's new port, checks the board id and
 # the CRC the bootloader computes, and starts the firmware. The bootloader
 # itself is never written.
+#
+# A two-core MCU (two `[[core]]` in its table, the Orange+'s H757) also
+# gets the second core's image (`crates/firmware-m4`), spliced into the
+# same upload at its boot address by tools/bench/dual-pack.py (ADR-0031
+# P8). To reload without closing OxiDeck, load the packed image with
+# tools/bench/bl-load.ps1 after a reboot-to-bootloader command (see
+# docs/bench/cube-orange.md, CP4).
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -33,6 +42,7 @@ PORT=COM7
 OXIDECK=""
 LOAD=1
 DRY=""
+FEATURES=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
     --pack-only) LOAD=0 ;;
@@ -40,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     --port) PORT="$2"; shift ;;
     --oxideck) OXIDECK="$2"; shift ;;
     --board) BOARD="$2"; shift ;;
+    --features) FEATURES=(--features "$2"); shift ;;
     *) echo "cube-flash: unknown argument $1" >&2; exit 2 ;;
     esac
     shift
@@ -75,7 +86,7 @@ cargo run -q --release -p boardlint -- --mcu-dir mcu --image-dir target/boards "
 echo "== firmware ($MCU)"
 # The one build path (ADR-0049 G1): feature, target and target directory
 # come from the board file and its MCU table.
-if ! bash tools/fw-build.sh "$BOARD" >"$OUT/build.paths" 2>"$OUT/build.log"; then
+if ! bash tools/fw-build.sh "$BOARD" "${FEATURES[@]}" >"$OUT/build.paths" 2>"$OUT/build.log"; then
     grep -E "^(error|warning)|^fw-build" "$OUT/build.log" | head -20 >&2
     echo "cube-flash: the firmware did not build (log: $OUT/build.log)" >&2
     exit 1
@@ -89,6 +100,15 @@ echo "== pack"
 cargo run -q --release -p fwstamp -- apj --board "boards/$BOARD.toml" --mcu "mcu/$MCU.toml" \
     --image "target/boards/$BOARD.oxb" --version "$FW_VERSION" "$NAME.bin" "$NAME.apj" | tail -1
 perl tools/bench/cube-pack.pl "$NAME.apj" "$NAME.image.bin"
+if (( $(grep -c '^\[\[core\]\]' "mcu/$MCU.toml") > 1 )); then
+    echo "== second core"
+    (cd crates/firmware-m4 && OXI_BOARD="$ROOT/boards/$BOARD.toml" cargo build -q --release) || {
+        echo "cube-flash: the second core's image did not build" >&2
+        exit 1
+    }
+    "$OBJCOPY" -O binary crates/firmware-m4/target/thumbv7em-none-eabihf/release/firmware-m4 "$OUT/second-core.bin"
+    python tools/bench/dual-pack.py "$NAME.image.bin" "$OUT/second-core.bin"
+fi
 cp "$ELF" "$NAME.elf"
 # The ground station's metadata the image names by CRC (ADR-0048 AO1).
 mkdir -p "$OUT/metadata"

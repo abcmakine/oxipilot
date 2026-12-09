@@ -1229,6 +1229,21 @@ Next: P8b, the `Shm` topics and the HSEM doorbell in the shared region,
 the M4's data in SRAM1-3, the packer carrying both images (the bench
 splices them by hand); P8c, the link and the log on the M4.
 
+Sensors and P8b, the same night (DL-new-icm45686, DL-new-ak09918,
+DL-new-h757hal, DL-new-p8bgnss; CP3, CP5, CP6). The unit's IMUs are
+ICM-45686s (open question 8: the newer chip), now with a driver of
+their own. The internal compass is an AK09918 on I2C4, read by the
+`ak09916` driver. The `[shared]` region gives its first 1 KB to the
+HAL (`hal_bytes`); the bus starts after it. The GNSS task runs on the
+M4: its topics cross through the region, the M7 formats the region and
+writes its core time there each step, and the M4 stamps its fixes with
+that time. Still to do:
+- the HSEM doorbell (readers poll the topics today);
+- the M4's data in SRAM1-3 (it is in SRAM4 today);
+- a packer that carries both images (the bench uses
+  `tools/bench/dual-pack.py`, called by `cube-flash.sh`);
+- P8c, the link and the log on the M4.
+
 ## Family clean-up plan (FC1..FC6, 2026-12-01)
 
 An audit with no code change (DL364). Decision 1 put the family split
