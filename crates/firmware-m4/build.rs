@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The M4 image's build (ADR-0031 P8a, P8b).
+//! The M4 image's build (ADR-0031 P8a, P8b, P8c).
 //!
 //! The link layout: code at the M4's boot address (bank 2, 0x08100000,
 //! slot B's sectors 8..13), data in SRAM4 above the shared part, the shared
@@ -104,16 +104,26 @@ fn main() {
     for t in &crossing {
         println!("cargo::rustc-cfg=oxi_shm_topic=\"{}\"", t.name);
     }
-    // The tasks this image starts: GNSS only so far (`src/main_m4.rs`).
+    // The tasks this image starts: GNSS (P8b) and the compass (P8c) so far
+    // (`src/main_m4.rs`), each under its cfg.
     let placed: Vec<&String> = core.io.spawns.iter().chain(core.io.root.iter()).collect();
     assert!(
-        placed.iter().all(|t| t.as_str() == "gnss") && core.nn.spawns.is_empty(),
-        "core {core_id}: the M4 image starts only the gnss task so far; the placement puts {placed:?} there"
+        placed.iter().all(|t| matches!(t.as_str(), "gnss" | "mag"))
+            && core.nn.spawns.is_empty()
+            && core.thread.is_empty(),
+        "core {core_id}: the M4 image starts only the gnss and mag tasks so far; the placement puts {placed:?} there"
     );
-    if !placed.is_empty() {
-        println!("cargo::rustc-cfg=oxi_m4_gnss");
-    }
     println!("cargo::rustc-check-cfg=cfg(oxi_m4_gnss)");
+    println!("cargo::rustc-check-cfg=cfg(oxi_m4_mag)");
+    for (task, cfg) in [("gnss", "oxi_m4_gnss"), ("mag", "oxi_m4_mag")] {
+        if placed.iter().any(|t| t.as_str() == task) {
+            println!("cargo::rustc-cfg={cfg}");
+        }
+    }
+    // The family the shared sources branch on (`src/mag.rs`): this image
+    // runs on an H7.
+    println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\", \"k3\"))");
+    println!("cargo::rustc-cfg=oxi_family=\"stm32h7\"");
     let body = placement::topics_rs_with(&plan, image, Some("crate::remote::Remote"))
         .unwrap_or_else(|e| panic!("topic types: {e}"));
     fs::write(

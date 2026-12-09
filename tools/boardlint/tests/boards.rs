@@ -305,7 +305,7 @@ fn a_two_core_placement_needs_plain_topics_to_cross() {
     );
     assert_eq!(code, 1, "{output}");
     assert!(
-        output.contains("topic \"mag\" crosses cores (m4, m7)"),
+        output.contains("topic \"baro\" crosses cores (m4, m7)"),
         "{output}"
     );
 }

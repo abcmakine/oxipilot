@@ -105,11 +105,24 @@ name = "adsb"           # ADS-B traffic receiver (MAVLink in); its code only wit
 publishes = ["traffic"]
 needs = ["uart"]
 
+# The compass in two parts (ADR-0031 P8c): `mag` drives the I2C compass and
+# may run on another core; `mag_frame` stays on the control core with the
+# parameters (`MAG_ROT`, the board's mounting), turns the chip-frame
+# readings into the body frame and publishes `mag`, and reads the board's
+# compass on SPI (the H7's `mag_spi`). On one image the `mag` task does
+# both parts itself and `mag_frame` starts nothing: its ends are then on
+# the same core, so the lanes are the same either way.
 [[task]]
 name = "mag"
+publishes = ["mag_raw", "mag_health"]
+needs = ["i2c"]
+
+[[task]]
+name = "mag_frame"
 publishes = ["mag"]
-reads = ["params_table"]
-needs = ["i2c", "spi"]   # spi: the board's compass on the H7 (mag_spi)
+reads = ["mag_raw", "mag_health", "params_table"]
+needs = ["spi"]          # the board's compass on the H7 (mag_spi)
+movable = false
 
 [[task]]
 name = "baro"
@@ -212,9 +225,24 @@ depth = 1
 plain = true
 words = 3
 
-[topic.mag]             # mag::SAMPLE
+[topic.mag]             # mag::SAMPLE: body frame, for the control step
 type = "core_types::MagSample"
 depth = 2
+
+# The I2C compass's topics are plain with their word counts: the compass
+# task may run on the second core (ADR-0031 P8c, the Cube Orange+'s M4).
+
+[topic.mag_raw]         # mag::RAW: the I2C compass's readings, chip frame
+type = "crate::mag::Raw"
+depth = 2
+plain = true
+words = 7
+
+[topic.mag_health]      # mag::HEALTH: state, chip, address, bus, probes, errors
+type = "crate::mag::Health"
+depth = 1
+plain = true
+words = 3
 
 [topic.baro]            # BARO (main.rs)
 type = "core_types::BaroSample"
@@ -542,16 +570,11 @@ work = "link state written by both links: one copy per link"
 
 # mag.rs
 
+# Written where the frame is applied: `mag_frame`'s part, which the `mag`
+# task runs itself on one image (see the tasks above).
 [[shared]]
-statics = ["mag::STATE", "mag::BUS"]
-writes = ["boot", "mag"]
-reads = ["mavlink_usb", "radio_link"]
-share = "image"
-
-[[shared]]
-statics = ["mag::ERRORS", "mag::PROBES", "mag::CHIP", "mag::ADDR", "mag::ROT",
-           "mag::FIELD_MG"]
-writes = ["mag"]
+statics = ["mag::ROT", "mag::FIELD_MG"]
+writes = ["mag_frame"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
@@ -559,7 +582,7 @@ share = "image"
 statics = ["mag_spi::STATE", "mag_spi::FAULT", "mag_spi::STARTS", "mag_spi::ERRORS",
            "mag_spi::FIELD_MG", "mag_spi::REGS", "mag_spi::OVERFLOWS",
            "mag_spi::WROTE"]  # H7 family only (ADR-0033 BC7i)
-writes = ["boot", "mag"]
+writes = ["boot", "mag_frame"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
@@ -941,6 +964,12 @@ share = "const"
 [[shared]]
 # The H7 I2C file (`h7/i2c.rs`, ADR-0033 BC7d) keeps the same pair; one
 # family is built at a time, so the two pairs never exist together.
+# The compass task (`mag`) loads them too, in every I2C transaction, but is
+# not listed (ADR-0031 P8c): an image's copy marks only the bus of its own
+# control loop's I2C IMU, and the placement lint keeps the sensors of a bus
+# on one core ("a bus is driven from one core"), so a compass on another
+# core or image never meets a marked bus. The barometer stays listed until
+# a placement moves it (it stays on the control core so far).
 statics = [
     "platform_embassy::i2c::LOOP_BUSES",
     "platform_embassy::i2c::LOOP_IRQ",
@@ -948,7 +977,7 @@ statics = [
     "platform_embassy::h7::i2c::LOOP_IRQ",
 ]
 writes = ["boot"]
-reads = ["baro", "mag"]
+reads = ["baro"]
 share = "core"
 work = "an I2C bus shared with the control interrupt is guarded by masking that interrupt in the NVIC, which excludes nothing on another core: such a bus's tasks stay on the control core, or the bus gets a cross-core lock"
 

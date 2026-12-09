@@ -87,6 +87,7 @@ impl ImuSample {
 /// Magnetometer sample.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct MagSample {
     /// The moment the sample was taken.
     pub t: Timestamp,

@@ -543,6 +543,68 @@ impl TaskManifest {
     }
 }
 
+/// The end that drives a sensor of the board file: the IMU the control
+/// interrupt, a barometer the `baro` task, a compass on I2C the `mag`
+/// task and one on SPI `mag_frame` (the board's compass, ADR-0031 P8c);
+/// `None` for a family no task drives.
+fn sensor_end(key: &str, bus: &str) -> Option<&'static str> {
+    let family = key.trim_end_matches(|c: char| c.is_ascii_digit());
+    match family {
+        "imu" => Some("control"),
+        "baro" => Some("baro"),
+        "mag" if bus.starts_with("spi") => Some("mag_frame"),
+        "mag" => Some("mag"),
+        _ => None,
+    }
+}
+
+/// A bus is driven from one core (ADR-0031 P8c): its peripheral, its pins
+/// and the guard against the control interrupt (`share_with_interrupt`,
+/// which masks an interrupt of its own core only) are one core's. So the
+/// ends that drive the sensors of one bus are placed on one core.
+fn check_buses(
+    b: &BoardDef,
+    at: &BTreeMap<&str, (&str, &str)>,
+    control: &str,
+    origin: &str,
+    r: &mut Report,
+) {
+    let mut by_bus: BTreeMap<&str, BTreeMap<&str, BTreeSet<&str>>> = BTreeMap::new();
+    for (key, s) in &b.sensor {
+        let Some(end) = sensor_end(key, &s.bus) else {
+            continue;
+        };
+        let core = if CONTROL_CORE_ENDS.contains(&end) {
+            control
+        } else if let Some(&(core, _)) = at.get(end) {
+            core
+        } else {
+            continue;
+        };
+        by_bus
+            .entry(s.bus.as_str())
+            .or_default()
+            .entry(core)
+            .or_default()
+            .insert(end);
+    }
+    for (bus, on) in by_bus.iter().filter(|(_, on)| on.len() > 1) {
+        let where_ = on
+            .iter()
+            .map(|(core, ends)| {
+                format!(
+                    "{core} ({})",
+                    ends.iter().copied().collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" and ");
+        r.placement(format!(
+            "{origin}: bus {bus} carries sensors driven from more than one core, {where_}: a bus is driven from one core"
+        ));
+    }
+}
+
 /// `[[shared]]` checks of the manifest alone (names, declarations).
 fn check_shared(m: &TaskManifest, r: &mut Report) {
     let mut seen = BTreeSet::new();
@@ -1310,6 +1372,11 @@ pub fn lint(
                 s.work.as_deref().unwrap_or("its tasks must share a core")
             ));
         }
+    }
+
+    // One bus, one core (ADR-0031 P8c).
+    if let Some(b) = board {
+        check_buses(b, &at, control, &origin, r);
     }
 
     // Executors against the software interrupts.

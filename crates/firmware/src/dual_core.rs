@@ -87,8 +87,9 @@ fn format_region() {
     // (`.oxi_shared` ends below `hal_bytes`; the M4 image's RAM starts past
     // the region). Called once, here.
     let words = unsafe { platform_embassy::shared::words(shm::ORIGIN, shm::LENGTH) };
-    let ok = oxi_bus::shm::Region::format(words, shm::LAYOUT)
-        .is_ok_and(|region| crate::gnss::attach(&region).is_ok());
+    let ok = oxi_bus::shm::Region::format(words, shm::LAYOUT).is_ok_and(|region| {
+        crate::gnss::attach(&region).is_ok() && crate::mag::attach(&region).is_ok()
+    });
     SHM.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
 }
 

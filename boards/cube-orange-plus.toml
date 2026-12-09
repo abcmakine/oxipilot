@@ -201,11 +201,15 @@ current = "PA3"
 
 [log.dest.usb]
 
-# Task placement (ADR-0031 P8b): the GNSS task on the M4, the rest on the
-# M7. Its topics (gnss_fix, gnss_raw, gnss_status, gnss_health) cross the
-# two images in the shared region (`[shared]` of mcu/stm32h757.toml, lane
-# Shm); the M4 image is crates/firmware-m4.
+# Task placement (ADR-0031 P8b, P8c): the GNSS task and the compass task
+# (the AK0991x on I2C4, which nothing else uses) on the M4, the rest on
+# the M7, the barometers too (baro0 shares SPI4 with both IMUs). Their
+# topics (gnss_fix, gnss_raw, gnss_status, gnss_health; mag_raw,
+# mag_health) cross the two images in the shared region (`[shared]` of
+# mcu/stm32h757.toml, lane Shm); the M7's `mag_frame` turns the compass
+# readings into the body frame with the parameters. The M4 image is
+# crates/firmware-m4.
 [placement]
 control = "m7"
 m7 = { io = "*", thread = ["log_writer"] }
-m4 = { io = ["gnss"] }
+m4 = { io = ["gnss", "mag"] }

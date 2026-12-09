@@ -167,6 +167,7 @@ fn todays_f405(r: &Resolved) {
             "gnss",
             "adsb",
             "mag",
+            "mag_frame",
             "baro",
             "syslink",
         ])
@@ -214,7 +215,7 @@ control = "m4"
 
 [placement.m4]
 io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
-      "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "baro", "syslink"]
+      "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "mag_frame", "baro", "syslink"]
 nn = ["nn"]
 thread = ["log_writer"]
 "#;
@@ -227,7 +228,7 @@ thread = ["log_writer"]
         }
         let text = std::fs::read_to_string(&path).unwrap();
         // A board with a placement of its own is on a two-core MCU (the
-        // Cube Orange+): `the_cube_orange_plus_runs_its_gnss_on_the_m4`.
+        // Cube Orange+): `the_cube_orange_plus_runs_its_gnss_and_compass_on_the_m4`.
         if crate::board::parse(&text).unwrap().placement.is_some() {
             continue;
         }
@@ -242,35 +243,61 @@ thread = ["log_writer"]
     assert!(n >= 3);
 }
 
-#[test]
-fn the_cube_orange_plus_runs_its_gnss_on_the_m4() {
-    // ADR-0031 P8b: the board file's placement with the real MCU table and
-    // the firmware's manifest.
+/// The Cube Orange+'s board file, MCU table and the firmware's manifest,
+/// with the board's `[placement]` replaced when `placement` is given.
+fn cube_orange_plus(placement: Option<&str>) -> (Option<Resolved>, Vec<String>) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mcu = crate::mcu::load(&root.join("mcu/stm32h757.toml")).unwrap();
-    let text = std::fs::read_to_string(root.join("boards/cube-orange-plus.toml")).unwrap();
+    let mut text = std::fs::read_to_string(root.join("boards/cube-orange-plus.toml")).unwrap();
+    if let Some(p) = placement {
+        let cut = text.find("\n[placement]").unwrap();
+        text.truncate(cut);
+        text.push_str(p);
+    }
     let b = crate::board::parse(&text).unwrap();
     let tasks = TaskManifest::parse(REAL_TASKS).unwrap();
     let mut rep = Report::default();
     let r = lint(Some(&b), &mcu, &tasks, &mut rep);
-    let msgs: Vec<String> = rep.diagnostics.iter().map(ToString::to_string).collect();
+    (r, rep.diagnostics.iter().map(ToString::to_string).collect())
+}
+
+#[test]
+fn the_cube_orange_plus_runs_its_gnss_and_compass_on_the_m4() {
+    // ADR-0031 P8b, P8c: the board file's placement with the real MCU
+    // table and the firmware's manifest.
+    let (r, msgs) = cube_orange_plus(None);
     assert!(msgs.is_empty(), "{msgs:#?}");
     let r = r.unwrap();
     let (m7, m4) = (&r.cores[0], &r.cores[1]);
     assert_eq!((m7.id.as_str(), m7.image), ("m7", 0));
     assert_eq!((m4.id.as_str(), m4.image), ("m4", 1));
-    assert_eq!(m4.io.spawns, names(&["gnss"]));
+    assert_eq!(m4.io.spawns, names(&["gnss", "mag"]));
     assert!(m4.io.root.is_none() && m4.thread.is_empty() && m4.nn.is_empty());
     assert!(!m7.io.spawns.contains(&"gnss".to_string()));
+    assert!(!m7.io.spawns.contains(&"mag".to_string()));
+    // The compass's frame (the parameters) and the barometers stay here.
+    assert!(m7.io.spawns.contains(&"mag_frame".to_string()));
+    assert!(m7.io.spawns.contains(&"baro".to_string()));
     assert_eq!(m7.io.root.as_deref(), Some("mavlink_usb"));
-    // Exactly the GNSS topics cross; the M7 formats the region.
+    // Exactly the GNSS and compass driver topics cross; the body-frame
+    // compass topic stays on the M7; the M7 formats the region.
     let shm: Vec<&str> = r
         .topics
         .iter()
         .filter(|t| t.lane == TopicLane::Shm)
         .map(|t| t.name.as_str())
         .collect();
-    assert_eq!(shm, ["gnss_fix", "gnss_health", "gnss_raw", "gnss_status"]);
+    assert_eq!(
+        shm,
+        [
+            "gnss_fix",
+            "gnss_health",
+            "gnss_raw",
+            "gnss_status",
+            "mag_health",
+            "mag_raw"
+        ]
+    );
     assert!(
         r.topics
             .iter()
@@ -279,13 +306,40 @@ fn the_cube_orange_plus_runs_its_gnss_on_the_m4() {
     assert_eq!(r.control_image, 0);
     let plan = r.shm.as_ref().unwrap();
     assert!(plan.words <= plan.region_words());
-    // The M4 image gets the four topics only, and does not format.
+    // The M4 image gets the six topics only, and does not format.
     let m4_src = topics_rs_with(&r, 1, Some("crate::remote::Remote")).unwrap();
-    assert_eq!(m4_src.matches("pub(crate) type ").count(), 8, "{m4_src}");
+    assert_eq!(m4_src.matches("pub(crate) type ").count(), 12, "{m4_src}");
     assert!(m4_src.contains("FORMATS: bool = false"), "{m4_src}");
     assert!(
         m4_src.contains("pub(crate) type GnssFix = crate::remote::Remote<core_types::GnssFix, 2>;"),
         "{m4_src}"
+    );
+    assert!(
+        m4_src.contains("pub(crate) type MagRaw = crate::remote::Remote<crate::mag::Raw, 2>;"),
+        "{m4_src}"
+    );
+}
+
+#[test]
+fn a_bus_is_driven_from_one_core() {
+    // ADR-0031 P8c: the Cube Orange+'s baro0 shares SPI4 with both IMUs,
+    // which the control interrupt reads; the barometer task on the M4
+    // would drive that bus from the second core.
+    let (r, msgs) = cube_orange_plus(Some(
+        "\n[placement]\ncontrol = \"m7\"\nm7 = { io = \"*\", thread = [\"log_writer\"] }\nm4 = { io = [\"gnss\", \"mag\", \"baro\"] }\n",
+    ));
+    assert!(r.is_none() || !msgs.is_empty());
+    assert!(
+        msgs.iter().any(|m| m.contains(
+            "bus spi4 carries sensors driven from more than one core, m4 (baro) and m7 (control): a bus is driven from one core"
+        )),
+        "{msgs:#?}"
+    );
+    // The board's own placement keeps every bus on one core.
+    let (_, msgs) = cube_orange_plus(None);
+    assert!(
+        !msgs.iter().any(|m| m.contains("carries sensors")),
+        "{msgs:#?}"
     );
 }
 
@@ -600,8 +654,8 @@ fn every_f405_topic_is_generated_local_with_its_manifest_type_and_depth() {
     assert!(msgs.is_empty(), "{msgs:#?}");
     let src = topics_rs(&resolved.unwrap(), 0).unwrap();
     // The F405's default is NN-capable: its three NN topics are in.
-    assert_eq!(src.matches("pub(crate) type ").count(), 42, "{src}");
-    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 42, "{src}");
+    assert_eq!(src.matches("pub(crate) type ").count(), 46, "{src}");
+    assert_eq!(src.matches("::oxi_bus::Local>;").count(), 46, "{src}");
     assert!(!src.contains("Smp"), "{src}");
     assert!(src.contains(
         "pub(crate) type GnssFix = ::oxi_bus::Topic<core_types::GnssFix, 2, ::oxi_bus::Local>;"

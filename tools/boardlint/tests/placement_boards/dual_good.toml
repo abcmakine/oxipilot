@@ -12,7 +12,7 @@ uid = "dual-good"
 control = "m7"
 
 [placement.m7]
-io = ["usb", "usb_rx", "mavlink_usb", "escid", "bdshot", "rc", "hover_save", "log_encoder", "syslink", "radio_link", "battery", "adsb"]
+io = ["usb", "usb_rx", "mavlink_usb", "escid", "bdshot", "rc", "hover_save", "log_encoder", "syslink", "radio_link", "battery", "adsb", "mag_frame"]
 thread = ["log_writer"]
 
 [placement.m4]

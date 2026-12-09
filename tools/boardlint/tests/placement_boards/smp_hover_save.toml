@@ -13,7 +13,7 @@ control = "c0"
 
 [placement.c0]
 io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "bdshot", "led",
-      "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "baro", "syslink"]
+      "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "mag_frame", "baro", "syslink"]
 thread = ["log_writer"]
 
 [placement.c1]

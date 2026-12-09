@@ -131,6 +131,12 @@ pub(crate) async fn io_main(
                 spawner.spawn(mag::task(m, t0_us).unwrap());
             }
         };
+        // The compass's side on this image when its I2C compass runs on
+        // the other one (ADR-0031 P8c); on one image `mag` does it all.
+        (mag_frame) => {
+            #[cfg(oxi_shm_topic = "mag_raw")]
+            spawner.spawn(mag::frame_task(compass, t0_us).unwrap());
+        };
         (baro) => {
             match baro {
                 Ok(b) => {

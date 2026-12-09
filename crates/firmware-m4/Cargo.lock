@@ -537,6 +537,7 @@ dependencies = [
  "oxi-board",
  "oxi-bus",
  "oxi-drivers",
+ "oxi-hal",
  "oxi-mavlink",
  "oxi-plain",
  "platform-embassy",

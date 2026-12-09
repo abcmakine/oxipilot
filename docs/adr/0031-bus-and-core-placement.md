@@ -1018,3 +1018,44 @@ facts of the code:
    310092 B, RAM 98848 B; `hotpath` 167 functions, 37085 instructions,
    118226 bytes, 1165 call sites, on the old baselines (no
    `HOTPATH_WRITE`).
+
+## Amendments (2026-12-09): P7 and P8 as built
+
+P7 and the first two parts of P8 ran on the owner's Cube Orange+ on
+2026-12-09 (bench CP1 to CP7). Facts of the code and of the bench:
+
+1. **P7, everything on the M7** (DL453, DL454). Feature
+   `mcu-stm32h757`, chip `stm32h757zi-cm7`, `init_primary`, the direct
+   SMPS supply named by the board image. The USB kernel clock is PLL3 Q
+   at 48 MHz: with HSI48 the D+ line never came up.
+2. **P8 is split into parts.** The row above lists one stage. It lands in
+   parts, each benched on its own:
+   - P8a, the M4 image (DL455): its own manifest `crates/firmware-m4`,
+     code at `0x0810_0000`, `init_secondary`, released by the M7 through
+     `RCC_GCR.BOOT_C2` when bank 2 holds a vector table (the option bit
+     `BCM4` stays clear and is never written);
+   - P8b, GNSS on the M4 (DL459): the board file's `[placement]` puts
+     `gnss` on `m4`, and its topics cross through the `Shm` lane;
+   - P8c, the compass on the M4 (DL-new-p8cmag);
+   - later parts: the HSEM doorbell, the MPU setup, the M4's data in
+     SRAM1-3, the link and the log on the M4.
+3. **The barometer stays on the M7.** The row above names the baro among
+   the M4's tasks. On the Cube Orange+, `baro0` shares SPI4 with both
+   IMUs. A bus driven from two cores would need a lock between the cores
+   on every IMU read, so the baro stays with the IMUs (DL-new-p8cmag).
+   A board whose baro has a bus of its own can place it on the M4 the same
+   way as the compass.
+4. **The HAL owns the start of `[shared]`** (DL456). `hal_bytes = 0x400`.
+   That kilobyte holds embassy's `SharedData`, the M4's alive and state
+   words, the M7's core time and the M7's ready word. The bus region
+   starts after it.
+5. **Boot order** (decision 8's open point). The M7 formats the region,
+   then writes its ready word. The M4 attaches only after it reads that
+   word, so a region retained across a reset is never read as live.
+6. **One time base.** The M7 writes its step time into the HAL's kilobyte
+   each step. The M4 stamps its samples with it.
+7. **Measured** (CP2 to CP6): M7 worst step 373 us, 0 overruns; the M4
+   alive, `run shm ok`; `GPS_RAW_INT` streams from the M4's topic (no
+   receiver plugged, so no fix yet).
+
+The developer book's page is `subsystems/dual-core.md`.

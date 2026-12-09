@@ -419,16 +419,16 @@ image; how it is generated:
 [Timing](../architecture/timing.md#which-task-runs-where-adr-0031) and
 [Topic types](../architecture/timing.md#topic-types-from-the-placement).
 
-### The Cube Orange+: GNSS on the M4 (ADR-0031 P8b)
+### The Cube Orange+: GNSS and compass on the M4 (ADR-0031 P8b, P8c)
 
-The one board with a placement of its own puts the GNSS task on the
-H757's M4 and everything else on the M7:
+The one board with a placement of its own puts the GNSS task and the
+compass task on the H757's M4 and everything else on the M7:
 
 ```toml
 [placement]
 control = "m7"
 m7 = { io = "*", thread = ["log_writer"] }
-m4 = { io = ["gnss"] }
+m4 = { io = ["gnss", "mag"] }
 ```
 
 Its four topics (`gnss_fix`, `gnss_raw`, `gnss_status`, `gnss_health`)
@@ -463,6 +463,36 @@ The M4's executor runs in thread mode with its time driver on TIM12, an
 interrupt of the M4's NVIC only; the UART keeps the DMA stream the board
 image gives it (`dma1.s6`). The M7's status line shows the M4: `m4
 released alive N run shm ok`.
+
+The compass (P8c) is split in two tasks in `tasks.toml`. `mag` drives the
+I2C compass (the AK0991x on I2C4, which nothing else on the board uses):
+probe, read at 50 Hz, publish each reading in the chip's frame with the
+image's rotation code (`mag_raw`, 7 words) and its state, chip, address,
+probes and errors (`mag_health`, 3 words). `mag_frame` stays on the
+control core (`movable = false`) because it needs the parameters: it
+applies `MAG_ROT` (a module's own mounting) or the image's rotation and
+the board's mounting (`BRD_ROT`, `BRD_*_OFF`), publishes the body-frame
+`mag` topic the control step reads, and reads the board's compass on SPI
+when there is one. On the M7 it polls `mag_raw` every 5 ms, so a sample
+reaches the step at most 5 ms later, with the time stamp the M4 gave it
+(the M7's core time). The M4 image has no parameters, which is why the
+rotation is not applied there. On a board with one image the `mag` task
+does both parts itself and `mag_frame` starts nothing, so those boards'
+compass code and control step are unchanged; only the compass's status
+statics became the `mag_health` topic, as the GNSS statics did in P8b.
+
+The I2C layer is polled (no interrupt, no DMA). Its guard against the
+control interrupt (`share_with_interrupt`, statics `LOOP_BUSES`,
+`LOOP_IRQ`) masks an interrupt of its own core only, and each image has
+its own copy: on the M4 it is empty. That is safe because the placement
+lint now keeps every bus on one core: the ends that drive a bus's sensors
+(the IMU: the control interrupt; a barometer: `baro`; a compass on I2C:
+`mag`; on SPI: `mag_frame`) must sit on one core, or the placement is
+refused with `bus <name> carries sensors driven from more than one core`.
+This is also why the barometers stay on the M7: `baro0` shares SPI4 with
+both IMUs. The compass's status line on the M7 is built from
+`mag_health` (`mag ak09916 i2c4 0x0c rot 6 1242 mG err 0`), and says
+`mag: no report from the other core` until the M4 has published.
 
 ## Further LEDs
 

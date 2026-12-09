@@ -36,9 +36,11 @@ embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "execu
 static_cell = "2.1.1"
 critical-section = "1.2.0"
 libm = "0.2"
-# What the shared sources need (src/gnss.rs, src/remote.rs, src/hal_words.rs
-# of crates/firmware): the platform layer's UART and DMA, the board image,
-# the UBX driver, the bus's Shm lane and the plain message types.
+# What the shared sources need (src/gnss.rs, src/mag.rs, src/remote.rs,
+# src/hal_words.rs of crates/firmware): the platform layer's UART, DMA and
+# I2C, the board image, the UBX and compass drivers (the board file's,
+# `OXI_BOARD`), the HAL's bus traits, the bus's Shm lane and the plain
+# message types.
 platform-embassy = { path = "../platform-embassy", features = ["stm32h7"] }
 oxi-board = { path = "../board", default-features = false }
 oxi-drivers = { path = "../drivers", default-features = false, features = ["plain"] }
@@ -46,6 +48,7 @@ oxi-mavlink = { path = "../mavlink", features = ["plain"] }
 core-types = { path = "../core-types", features = ["plain"] }
 oxi-bus = { path = "../bus" }
 oxi-plain = { path = "../plain" }
+oxi-hal = { path = "../hal" }
 
 [build-dependencies]
 # build.rs joins tasks.toml, the MCU table and the board's [placement], as
