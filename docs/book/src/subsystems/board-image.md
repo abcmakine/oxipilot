@@ -372,9 +372,19 @@ bus's cross-image (`Shm`) topics are laid out (ADR-0031 P6):
 [shared]
 region = "SRAM4"          # linker region name: upper case, digits, _
 origin = 0x38000000       # word aligned
-length = 0x10000          # bytes, whole words, at least the 8-word header
+length = 0x4000           # bytes, whole words, at least the 8-word header
+hal_bytes = 0x400         # default 0; whole words, below length
 # cacheable = false       # default; true is refused (no cache maintenance)
 ```
+
+`hal_bytes` keeps the region's first bytes for the HAL's own cross-core
+record, outside the bus's layout: on the H757, embassy's `SharedData` at
+the region's origin and the HAL words (the M4 alive count, the M7's core
+time) up to `0x38000400`. The bus's header and topics start after them;
+the generated `shm::ORIGIN` and `shm::LENGTH` give that part (origin +
+`hal_bytes`, length - `hal_bytes`). With 0 the bus has the whole region.
+The H757's region is SRAM4's first 16 KB; SRAM4 above it is the M4
+image's own RAM.
 
 A single-image MCU (the F405) leaves it out. boardlint checks the
 section on its own and that the cross-image topics fit it; `boardlint -v`

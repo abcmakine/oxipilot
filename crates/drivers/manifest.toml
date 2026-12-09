@@ -109,6 +109,12 @@ buses    = ["spi"]
 measures = ["accel", "gyro"]
 
 [[chip]]
+id       = "icm45686"   # Cube Orange+ (newer units), ADR-0033
+module   = "imu::icm45686"
+buses    = ["spi"]
+measures = ["accel", "gyro"]
+
+[[chip]]
 id       = "lsm6dsv"   # LSM6DSV16X and LSM6DSV32X (CTRL8 bit 2 tells them apart)
 module   = "imu::lsm6dsv"
 buses    = ["spi"]

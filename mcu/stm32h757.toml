@@ -59,13 +59,19 @@ swi = ["SAI4", "LPTIM5"]
 control = "m7"
 m7 = { io = "*", thread = ["log_writer"] }
 
-# The region both images map for the bus's cross-image topics (ADR-0031
-# P6) and, from P8, embassy's `SharedData`: SRAM4 in D3 (metadata memory
-# region). The M7's MPU marks it non-cacheable at boot (P8).
+# The region both images map: the first 16 KB of SRAM4 in D3 (metadata
+# memory region). Its first 0x400 bytes (`hal_bytes`) are the HAL's own
+# cross-core record, outside the bus's layout: embassy's `SharedData` at
+# the region's origin and the HAL words (the M4 alive count at 0x38000100,
+# the M7's core time at 0x38000108). The bus's cross-image topics (ADR-0031
+# P6) follow from 0x38000400. SRAM4 from 0x38004000 up is the M4 image's
+# own RAM (stage P8a, crates/firmware-m4/build.rs). The M7's MPU marks the
+# region non-cacheable at boot (P8).
 [shared]
 region = "SRAM4"
 origin = 0x38000000
-length = 0x10000
+length = 0x4000
+hal_bytes = 0x400
 
 # The core supply: the H757 has an SMPS step-down converter next to the
 # LDO (embassy `SupplyConfig`; the two SMPS-external-with-LDO-bypass modes

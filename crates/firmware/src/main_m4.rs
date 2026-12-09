@@ -21,6 +21,8 @@ use core::ptr::{read_volatile, write_volatile};
 use cortex_m_rt::entry;
 use embassy_stm32::SharedData;
 
+// SAFETY: one linker-defined symbol, the shared region's start; only read
+// through a shared reference to `MaybeUninit` (no assumption on its bytes).
 unsafe extern "C" {
     /// Embassy's record shared by the two cores' HALs, written by the M7's
     /// `init_primary`. A linker symbol at the shared region's start
@@ -32,7 +34,7 @@ unsafe extern "C" {
 }
 
 /// The alive word the M7 reads (`dual_core::M4_ALIVE`, the same address).
-const M4_ALIVE: usize = 0x3800_1000;
+const M4_ALIVE: usize = 0x3800_0100;
 
 /// Cycles between two counts (the M4 runs at half the M7's 400 MHz:
 /// about 1 ms).

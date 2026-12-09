@@ -31,6 +31,7 @@ carries the chips its board file names and the driver sets it picks
 | IMU | IAM-20680HP (`iam20680hp`) | SPI | host tests only | no | - |
 | IMU | ICM-42605 (`icm42605`), ICM-40609-D (`icm40609d`), IIM-42652 (`iim42652`), IIM-42653 (`iim42653`): one module, `imu::icm426xx` | SPI | host tests only | no | - |
 | IMU | ICM-42670-P (`icm42670p`) | SPI | host tests only | no | - |
+| IMU | ICM-45686 (`icm45686`) | SPI | host tests only | no | Cube Orange+: the board file's alternative at `imu0` and `imu1` on SPI4 (newer units carry it) |
 | IMU | LSM6DSV16X / LSM6DSV32X (`lsm6dsv`) | SPI | host tests only | no | - |
 | IMU | LSM9DS1 (`lsm9ds1`), accel and gyro | SPI | host tests only | no | - |
 | IMU | ADIS16470 (`adis16470`), ADIS16477 (`adis16477`), ADIS16507 (`adis16507`): one module, `imu::adis16xxx` | SPI | host tests only | no | - |
@@ -406,6 +407,16 @@ refused, a not-ready sample, a raw value converted to the expected one.
   data-ready register (`INT_STATUS_DRDY` 0x39) is from the author's
   knowledge of the TDK map, since PX4 reads the FIFO only: to be checked
   on a board first.
+- **ICM-45686** (`imu::icm45686`): its own map again (identity 0x72 =
+  0xE9, soft reset through `REG_MISC2` 0x7F, configuration at
+  0x1B/0x1C, data ready enabled in `INT1_CONFIG0` 0x16 and read from
+  `INT1_STATUS0` 0x19 bit 2). ±2000 °/s, ±16 g, 1600 Hz (the chip has no
+  1 kHz rate), low-noise; the ranges are read back after writing. The 14
+  data bytes from 0x00 (accel, gyro, temperature) are little endian, the
+  chip's reset default; temperature raw / 128 + 25 °C. The on-chip
+  anti-alias filter (indirect registers) stays off for now. The data
+  block's addresses are from the author's knowledge of the TDK map (PX4
+  reads the FIFO): to be checked on a board first.
 - **LSM6DSV16X / LSM6DSV32X** (`imu::lsm6dsv`): identity 0x70 for both;
   after a software reset (both sensors powered down first, `SW_RESET`
   polled 1 ms apart) `CTRL8` bit 2 says which part it is: 16X ±2000 °/s

@@ -362,6 +362,7 @@ dependencies = [
  "oxi-hal",
  "oxi-log",
  "oxi-params",
+ "oxi-plain",
  "serde",
  "toml",
 ]
@@ -392,6 +393,9 @@ dependencies = [
 [[package]]
 name = "oxi-mavlink"
 version = "0.0.1"
+dependencies = [
+ "oxi-plain",
+]
 
 [[package]]
 name = "oxi-osd"

@@ -113,6 +113,7 @@ pub struct BaroSample {
 /// GNSS solution type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub enum GnssFixType {
     /// No solution.
     #[default]
@@ -150,6 +151,7 @@ impl GnssFixType {
 /// for latitude/longitude, which is insufficient for position hold.
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "plain", derive(oxi_plain::Plain))]
 pub struct GnssFix {
     /// The moment the sample was taken (local monotonic time, not GNSS time).
     pub t: Timestamp,

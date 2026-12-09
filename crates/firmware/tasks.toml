@@ -611,6 +611,12 @@ reads = []
 share = "image"
 
 [[shared]]
+statics = ["main_m4::OXI_SHARED_DATA"]  # the M4 image's view of the same record (a linker symbol, ADR-0031 P8a)
+writes = []
+reads = ["boot"]
+share = "image"
+
+[[shared]]
 statics = ["sensors_h7::IMU_PROBE", "sensors_h7::IMU_CHOSEN", "sensors_h7::BARO_SENSOR"]  # H7 family only (BC7f)
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]

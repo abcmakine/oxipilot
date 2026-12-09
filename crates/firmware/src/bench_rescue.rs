@@ -32,6 +32,9 @@ pub fn early() {
     }
 }
 
+// SAFETY: the handler only resets (through the bootloader's hold word); it
+// reads no state the fault may have broken. `cortex-m-rt` requires the
+// `unsafe fn` form for this exception.
 #[exception]
 unsafe fn HardFault(_ef: &ExceptionFrame) -> ! {
     to_bootloader()

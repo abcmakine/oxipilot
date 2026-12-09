@@ -31,7 +31,7 @@ static SHARED_DATA: MaybeUninit<SharedData> = MaybeUninit::uninit();
 
 /// The M4's alive count: a word of the shared region the M4 image
 /// increments (`main_m4.rs`, the same address), past `SharedData`.
-pub(crate) const M4_ALIVE: usize = 0x3800_1000;
+pub(crate) const M4_ALIVE: usize = 0x3800_0100;
 
 /// `FLASH_OPTSR_CUR` read at boot.
 static OPTSR: AtomicU32 = AtomicU32::new(0);

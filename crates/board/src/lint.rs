@@ -2173,12 +2173,12 @@ verified = true
                 ),
             )
         };
-        let r = imu("\"icm20602\", \"icm45686\"");
+        let r = imu("\"icm20602\", \"bmi270\"");
         assert!(!r.has_errors(), "{:?}", r.diagnostics);
         assert!(r.diagnostics.iter().any(|d| {
             d.severity == Severity::Warning
                 && d.message
-                    .contains("alternatives[1] = \"icm45686\": no imu driver for this chip yet")
+                    .contains("alternatives[1] = \"bmi270\": no imu driver for this chip yet")
         }));
         assert!(says(&imu("\"icm42688p\""), "listed twice"));
         assert!(says(&imu("\"icm20602\", \"icm20602\""), "listed twice"));

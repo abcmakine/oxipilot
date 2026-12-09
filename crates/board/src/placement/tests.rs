@@ -774,6 +774,70 @@ fn the_cross_image_topics_must_fit_the_shared_region() {
 }
 
 #[test]
+fn the_bus_layout_starts_after_the_hal_record() {
+    let mcu = shm_mcu(&SHARED.replace("length = 0x10000", "length = 0x4000\nhal_bytes = 0x400"));
+    let (r, msgs) = shm_plan(&mcu, &shm_tasks());
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = r.unwrap();
+    let shm = r.shm.as_ref().unwrap();
+    assert_eq!(
+        (shm.region.bus_origin(), shm.region.bus_length()),
+        (0x3800_0400, 0x3C00)
+    );
+    assert_eq!(shm.region_words(), 0x3C00 / 4);
+    // Offsets count from the bus's first byte: the same as without the record.
+    let good = good_shm();
+    let plain = good.shm.as_ref().unwrap();
+    assert_eq!(
+        (&shm.topics, shm.words, shm.hash),
+        (&plain.topics, plain.words, plain.hash)
+    );
+    let src = topics_rs(&r, 0).unwrap();
+    assert!(
+        src.contains("pub(crate) const ORIGIN: usize = 0x3800_0400;"),
+        "{src}"
+    );
+    assert!(
+        src.contains("pub(crate) const LENGTH: usize = 0x3c00;"),
+        "{src}"
+    );
+}
+
+#[test]
+fn the_hal_record_counts_against_the_fit() {
+    // 34 words = 136 bytes: 0x100 + 136 holds them, 0x100 + 128 does not.
+    let fits = SHARED.replace("length = 0x10000", "length = 392\nhal_bytes = 0x100");
+    let (r, msgs) = shm_plan(&shm_mcu(&fits), &shm_tasks());
+    assert!(r.is_some(), "{msgs:#?}");
+    let short = SHARED.replace("length = 0x10000", "length = 384\nhal_bytes = 0x100");
+    let (r, msgs) = shm_plan(&shm_mcu(&short), &shm_tasks());
+    assert!(r.is_none());
+    assert!(
+        msgs.iter()
+            .any(|m| m.contains("[shared] SRAM4 has 128 bytes after its hal_bytes = 0x100")),
+        "{msgs:#?}"
+    );
+}
+
+#[test]
+fn no_hal_record_gives_the_bus_the_whole_region() {
+    let mcu = shm_mcu(&SHARED.replace("length = 0x10000", "length = 0x10000\nhal_bytes = 0"));
+    let (r, msgs) = shm_plan(&mcu, &shm_tasks());
+    assert!(msgs.is_empty(), "{msgs:#?}");
+    let r = r.unwrap();
+    assert_eq!(r.shm, good_shm().shm);
+    let shm = r.shm.as_ref().unwrap();
+    assert_eq!(
+        (shm.region.bus_origin(), shm.region.bus_length()),
+        (0x3800_0000, 0x10000)
+    );
+    assert_eq!(
+        topics_rs(&r, 0).unwrap(),
+        topics_rs(&good_shm(), 0).unwrap()
+    );
+}
+
+#[test]
 fn a_bad_shared_region_is_rejected() {
     for (bad, want) in [
         ("region = \"SRAM4\"", "region = \"sram-4\""),
@@ -782,6 +846,10 @@ fn a_bad_shared_region_is_rejected() {
         ("length = 0x10000", "length = 16"),
         ("origin = 0x38000000", "origin = 0xFFFFFF00"),
         ("length = 0x10000", "length = 0x10000\ncacheable = true"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0x402"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0x10000"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0x20000"),
+        ("length = 0x10000", "length = 0x10000\nhal_bytes = 0xFFFC"),
     ] {
         let mcu = shm_mcu(&SHARED.replace(bad, want));
         let (_, msgs) = shm_plan(&mcu, &shm_tasks());
