@@ -14,7 +14,7 @@ Three execution contexts, by priority (ADR-0002):
 
 | File | What it does |
 |---|---|
-| `main.rs` and its topic files | `main.rs`: boot sequence below, the TIM6 handler (`TIM6_DAC`); `setup.rs`: clocks, IMU and baro set-up, the loop timer; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download), `commands.rs`: `COMMAND_LONG`; `telemetry.rs`: heartbeat contract; `usb_io.rs`: the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
+| `main.rs` and its topic files | `main.rs`: boot sequence below, the TIM6 handler (`TIM6_DAC`); `control.rs`: the step's body (`control_tick`); `boot.rs`: boot codes, loop rate, the platform-fault answer; `install.rs`: the image check and the control state's installation; `setup.rs`: clocks, the F4's IMU and baro set-up, the loop timer; `sensors.rs`: the H7 and K3 sensor bring-up; `baro.rs`: the barometer task; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (`link/transport.rs`, ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download; the K3's is `link/transport_k3.rs`), `commands.rs`: `COMMAND_LONG` (resets in `commands/reset.rs`); `telemetry.rs`: heartbeat contract; `usb_io.rs`: the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
 | `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS`; `virtual_sticks`: a ground station's `MANUAL_CONTROL` (`oxi_mavlink::ManualControl::sticks`, AETR) published on `FRAME` when no receiver task runs, so the core's RC timeout is the link-loss rule (ADR-0024 D2) |
@@ -72,6 +72,7 @@ BC7c):
 |---|---|---|---|
 | `mcu-stm32f405` (default) | `stm32f405rg` | `stm32f4` | the flying firmware |
 | `mcu-stm32h743` | `stm32h743zi` | `stm32h7` | builds and links for the Cube Orange (BC7d); nothing has run on the board yet |
+| `mcu-am67a` (in `crates/firmware-k3`) | `embassy-k3` `am67a-main-r5f` | `k3` | builds for `armv7r-none-eabihf` (ADR-0059 K1): starts and parks, the loop does not run yet |
 
 `cargo build --release` stays the F405 build. Another MCU says so on the
 command line, because Cargo resolves features before any build script
@@ -155,6 +156,116 @@ them; on the F4 the same constants keep their old values, so the F405
 binary is unchanged. The board image's place is the layout's on both
 (H743: sector 6, `0x080C0000`). Not on the H7 yet: the ROM DFU, USB,
 DShot and its capture.
+
+### The K3 family (ADR-0059)
+
+The TI AM67A's MAIN Cortex-R5F (the T3 Gemstone O1, `boards/gemstone-o1.toml`,
+`mcu/am67a.toml`) runs the flight controller beside Linux on the A53
+cores, which loads the image through remoteproc. Its HAL is `embassy-k3`,
+a git dependency pinned by revision until it is published (ADR-0059
+Decision 5).
+
+**Its own manifests.** Cargo writes every optional dependency into a lock
+file, so a `k3` feature in `crates/platform-embassy/Cargo.toml` would make
+every STM32 `--locked` build resolve the (private) `embassy-k3`
+repository; measured in stage K1, a fresh `CARGO_HOME` offline cannot
+build the F405 then. So the family is built from two sibling manifests
+over the same sources, each with its own lock file:
+
+- `crates/platform-embassy-k3/Cargo.toml`: the library `platform_embassy`
+  from `crates/platform-embassy/src/lib.rs`, feature `k3`, with
+  `embassy-k3`, and the same `build.rs` (its K3 branch writes the table's
+  pads as `family::PADS` and their McSPI chip selects as
+  `family::SPI_CS`). In `crates/platform-embassy/Cargo.toml`,
+  `embassy-stm32` is optional and enabled by `stm32f4` / `stm32h7`.
+- `crates/firmware-k3/Cargo.toml`: the binary `firmware` whose crate root
+  is `crates/firmware/src/main_k3.rs`, the K3 file beside `main.rs`;
+  features `mcu-am67a` (enabling `platform-embassy/k3`) and the classes;
+  its `build.rs` links with `aarch32-rt`'s `link.x` and the `memory.x`
+  embassy-k3 writes, entry at the vector table (ATCM 0, the 1 MiB
+  alignment remoteproc needs).
+
+```
+cd crates/firmware-k3 && cargo build --release --target armv7r-none-eabihf
+```
+
+The gates do not build it yet (stage K6): `tools/fw-build.sh gemstone-o1`
+exits 3 (no `mcu-am67a` in `crates/firmware/Cargo.toml`), which `size`
+and `hotpath` report as a board not built.
+
+**Module files.** The K3 files are `src/k3/<module>.rs`, chosen by
+`#[cfg_attr(feature = "k3", path = ...)]` with the module paths kept. They
+have the STM32 modules' surface (ADR-0059 K2), so the firmware's shared
+modules compile for the K3 root unchanged:
+
+| File | What it does |
+|---|---|
+| `k3/gpio.rs` | `Pad` and `mux`; `Pin` is a pad of the table (`Pin::from_code` indexes `family::PADS`). No pad has a GPIO line in the table, so `output`, `set` and `input` leave the pad and `is_high` reads low |
+| `k3/slot.rs` | a driver in a static, lent through a try-lock: a second user (an interrupt preempting a transfer) is refused, and no interrupt is masked during a transfer |
+| `k3/spi.rs` | `SpiBus::init` from the image's bus (a copyable handle over a slot), `device(cs)`: the chip select is the controller line its pad carries (`family::SPI_CS`); `SpiDev` is the drivers' embedded-hal `SpiDevice` |
+| `k3/uart.rs` | `Uart::init` from the image's UART (a copyable handle over a slot), `DmaRx` reading embassy-k3's interrupt ring; `try_write` and `tx_idle` wait (embassy-k3 has no non-blocking write or idle query), half duplex and pull-down are refused |
+| `k3/i2c.rs` | `I2cBus::init` from the image's bus, forwarding to embassy-k3's blocking `I2c` |
+| `k3/pwm.rs` | `TimerPwm` over the EPWM modules: the firmware's compare values (for `timer_clock_hz`) rescaled to each module's counts; every module's `Trip` in a `OnceLock`; `stop_all` (the watchdog's FIQ) trips them, `release_trips` (the arming edge) clears them at the next write |
+| `k3/watchdog.rs` | `Loop` = `Rti`, the core's RTI in interrupt mode with `pwm::stop_all` as its expiry; no reset (it would reset Linux) |
+| `k3/loop_timer.rs` | the loop's DMTimer 3 at VIM priority 0 and its overrun count |
+| `k3/rpmsg.rs` | embassy-k3's RPMsg router with two endpoints (`Link`): the MAVLink link and the flight log |
+| `k3/cycles.rs`, `k3/uid.rs` | the step's counter (the GTC's low word); the chip id (eFuse MAC and JTAG id) |
+| `k3/adc.rs`, `k3/onewire.rs` | absent on the family: no ADC (the battery monitor's "no ADC" path), no one-wire line |
+| `k3/dshot.rs`, `k3/bdshot.rs` | absent until stage K5: no DShot line, no capture |
+| `k3/param_flash.rs` | no store until stage K4 (ADR-0059 Decision 8): the board file's defaults at every start, a Save refused with `NoStore`, no room for the plans |
+
+`delay_ns` waits on the GTC. Not compiled for the K3: `dfu` and
+`boot_request` (the R5F is restarted by Linux). `board.rs` is shared.
+
+**The firmware side.** `main_k3.rs` declares the same shared modules as
+`main.rs` (the boot status is `boot.rs`, the control state's
+installation `install.rs`, the step `control.rs`) and adds the K3 parts:
+
+- The board image is linked in: `build.rs` builds it from the board file
+  (`OXI_BOARD`) and the static `OXI_BOARD_IMAGE` is where
+  `__oxi_board_image` points, so `platform_embassy::board::load` reads it
+  as on the STM32.
+- Boot: `load_params` (board defaults), the image check
+  (`fits_this_firmware`), the sensors from the image (`sensors.rs`, as on
+  the H7: the IMU, the barometer chosen, the board compass started beside
+  the IMU when the IMU holds it), `install_ctrl` (outputs, core, log feed,
+  the RTI watchdog), then `loop_timer::start(loop_hz, control_irq)`.
+- `control_irq` is the K3's `TIM6_DAC`: the bench hang test, then
+  `control::control_tick()`, then `OVERRUNS` from the timer and, on the
+  arming edge, `pwm::release_trips`.
+- The I/O executor (an `InterruptExecutor` at VIM priority 8) runs the
+  RPMsg router, the MAVLink link (`link/transport_k3.rs`), the barometer
+  and compass tasks and, when `host` is the log destination, the log's
+  endpoint (`log_host_k3.rs`); thread mode runs the log writer. The
+  barometer's and the compass's SPI transactions hold interrupts off
+  (`critical_section`), so the step never finds the bus taken; the
+  watchdog's FIQ is not masked by them. An IMU on I2C is refused on the
+  K3 (`sensors/imu_i2c_k3.rs`).
+- The log (destination `host`, ADR-0059 Decision 9): the writer queues the
+  USB stream's frames (`log/stream.rs`) and `log_host_k3.rs` sends them as
+  LOGGING_DATA frames, one per RPMsg message, on the endpoint `oxi-log`
+  (address 15), where `k3-bridge --log <dir>` writes one `.oxl` file per
+  boot ([the K3 bridge](../guides/k3-bridge.md)). A send that finds no
+  RPMsg buffer within 20 ms is dropped and counted with the stream's
+  drops (the status line, and a note in the log); the step only fills the
+  log's ring, as on every destination.
+- Reboot commands are refused (`MAV_RESULT_UNSUPPORTED`,
+  `commands/reset_k3.rs`): Linux starts and stops the core.
+
+**What the K3 image does (stages K2, K3, K6):** the loop at the image's
+rate with the outputs (PWM or OneShot on the EPWM pads), the watchdog,
+the MAVLink link over RPMsg, the ICM-20948 with its AK09916 and the
+LPS22DF on MCU_MCSPI0, and the log to a Linux file. Arming needs no RC
+with `RC_NEED` 0 (the parameters are in RAM until K4: set at each start)
+and a ground station's heartbeat. The board's ports (RC on UART1) come
+in K4 (`todo(K4)` in `main_k3.rs`).
+
+**Board pins on the K3.** A table whose `[pin]` keys are not of the port
+form names pads (`MCU_PAD_034`, `MAIN_PAD_1B4`); boardlint takes any of
+its keys as a pin and the image codes a pad by its index in the table.
+An EPWM output is a timer to boardlint (`epwmN_a`, `epwmN_b`: one period
+per module), and a table with no `[dma]` request places no DMA (the
+McSPI FIFO and the EPWM bit handler need none).
 
 ## Platform layer (`crates/platform-embassy/src`)
 
@@ -273,9 +384,9 @@ the firmware, fix the board image, or for the parameter store check the
 values and Save ([storage](parameters.md)): the save restarts the board
 and a store that then loads valid clears the fault.
 
-## Sensor bring-up (H7 family, ADR-0033 BC7f)
+## Sensor bring-up (H7 and K3 families, ADR-0033 BC7f)
 
-`src/sensors_h7.rs`, compiled for the H7 family only (the F4 boards have
+`src/sensors.rs`, compiled for the H7 and the K3 (the F4 boards have
 no S1 data and keep their own `setup_imu` / `setup_baro` in `setup.rs`;
 the F405 binary is byte for byte the one before). Between the clock
 setup and the IMU, before the watchdog and the control timer:

@@ -82,7 +82,7 @@ chips = [
                      # (a water-depth sensor at the MS5611's address: a board file names it)
 chips = [
     "dps310", "bmp280", "bmp388", "ms5611", "lps22hb", "lps33hw", "lps25h",
-    "bmp581", "icp101xx", "icp201xx", "spl06", "spa06", "mpc2520",
+    "lps22df", "bmp581", "icp101xx", "icp201xx", "spl06", "spa06", "mpc2520",
     "tcbp001ta", "mpl3115a2",
 ]
 
@@ -263,6 +263,12 @@ module   = "baro::lps::lps22hb"
 buses    = ["i2c"]
 measures = ["baro", "temp"]
 other_buses = ["spi"]
+
+[[chip]]
+id       = "lps22df"      # not the LPS22HB's map: id 0xB4 (ADR-0059 K3)
+module   = "baro::lps22df"
+buses    = ["spi"]
+measures = ["baro", "temp"]
 
 [[chip]]
 id       = "lps33hw"      # the LPS22HB's registers and id (0xB1)

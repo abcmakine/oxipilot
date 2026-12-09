@@ -12,15 +12,13 @@ pub(super) static REFUSED: AtomicI32 = AtomicI32::new(i32::MIN);
 /// `LOG_MODE` was above the destination's limit: the mode asked for (0:
 /// not lowered).
 pub(super) static LOWERED_FROM: AtomicU8 = AtomicU8::new(0);
-/// The destinations this firmware writes (ADR-0028).
-const SUPPORTED: [u8; 2] = [logdest::FLASH, logdest::USB];
 
 /// Picks this boot's destination and mode from `LOG_DEST` and `LOG_MODE`
 /// among the destinations of the board image (ADR-0028), and keeps the
 /// choice for the status lines. Called once at boot, before [`Feed::new`].
 pub fn choose(image: Option<&BoardImage>, log_dest: i32, log_mode: i32) -> logdest::Choice {
     let dests = image.map_or([None; MAX_LOG_DESTS], BoardImage::log_destinations);
-    let c = logdest::choose(&dests, log_dest, log_mode, &SUPPORTED);
+    let c = logdest::choose(&dests, log_dest, log_mode, &crate::LOG_DESTS);
     DEST.store(c.dest.map_or(0, |d| d.kind), Ordering::Relaxed);
     REFUSED.store(c.refused.unwrap_or(i32::MIN), Ordering::Relaxed);
     LOWERED_FROM.store(c.lowered_from.unwrap_or(0), Ordering::Relaxed);
@@ -32,9 +30,15 @@ pub fn stream_selected_by(c: &logdest::Choice) -> bool {
     c.mode != 0 && c.dest.is_some_and(|d| d.kind == logdest::USB)
 }
 
+/// `kind` (`oxi_board::logdest`) is this boot's log destination and the
+/// log is on.
+pub fn selected(kind: u8) -> bool {
+    DEST.load(Ordering::Relaxed) == kind && mode() != Mode::Off
+}
+
 /// The USB stream is this boot's log destination and the log is on.
 pub fn stream_selected() -> bool {
-    DEST.load(Ordering::Relaxed) == logdest::USB && mode() != Mode::Off
+    selected(logdest::USB)
 }
 
 /// The warnings of this boot's choice, as a STATUSTEXT line each (`k`: 0

@@ -71,6 +71,7 @@ mod tests {
 > D 100000000
 > R 0x00 -> 0xE1         # WHO_AM_I
 > W 0x06 0x01
+> D 20000000             # wake: 20 ms before any other write
 > W 0x03 0x10
 > W 0x07 0x00
 > W 0x11 0x01

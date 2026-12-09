@@ -150,7 +150,8 @@ pub async fn run(image: Option<BoardImage>) -> ! {
     }
     match DEST.load(Ordering::Relaxed) {
         logdest::FLASH => run_flash(image).await,
-        logdest::USB => run_stream().await,
+        // The host's file gets the USB stream's frames (ADR-0059 Decision 9).
+        logdest::USB | logdest::HOST => run_stream().await,
         _ => run_none(NO_DEST).await,
     }
 }

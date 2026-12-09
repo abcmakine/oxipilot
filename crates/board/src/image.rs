@@ -1180,9 +1180,8 @@ mod build {
         MAGIC, NONE, OSD_MAX7456, S1_ALTERNATIVES, S1_HEATER, S1_IDLE_CS, S1_MAGIC, S1_POWER,
         S1_STORAGE, S1_SUPPLY, S1_UART_RX_DMA, S1_VERSION, TAG_APP_OFFSET, TAG_BDSHOT_CAPTURE,
         TAG_CLASSES, TAG_LOG_DEST, TAG_LOOP_HZ, TAG_MOTOR_LAYOUT, TAG_OSD, TAG_OUTPUT_HZ,
-        TAG_UART_EXTRA, VERSION, crc32, pin_code, protocol_code, rotation_code,
+        TAG_UART_EXTRA, VERSION, crc32, protocol_code, rotation_code,
     };
-    use crate::Pin;
     use crate::board::BoardDef;
     use crate::lint::Report;
     use crate::mcu::McuDef;
@@ -1196,8 +1195,14 @@ mod build {
         Ok(())
     }
 
-    fn pin(s: &str) -> Result<Pin, String> {
-        Pin::parse(s).ok_or(format!("bad pin `{s}`"))
+    /// A pin's image code: the port form's, or a named pad's index in the
+    /// MCU table ([`McuDef::pin_code`]).
+    fn pin_of(mcu: &McuDef, s: &str) -> Result<u8, String> {
+        mcu.pin_code(s).ok_or(format!("bad pin `{s}`"))
+    }
+
+    fn opt_pin(mcu: &McuDef, p: Option<&str>) -> Result<u8, String> {
+        p.map_or(Ok(NONE), |s| pin_of(mcu, s))
     }
 
     /// Pin byte plus the AF number of `signal` on it (from the MCU table).
@@ -1217,8 +1222,23 @@ mod build {
             .and_then(|c| c.af.get(signal))
             .copied()
             .ok_or(format!("{p}: no `{signal}` in the MCU table"))?;
-        out.extend_from_slice(&[pin_code(Some(pin(p)?)), af]);
+        out.extend_from_slice(&[pin_of(mcu, p)?, af]);
         Ok(())
+    }
+
+    /// `tim3_ch2` -> (3, 2); an EPWM output (ADR-0059, the K3 family)
+    /// `epwm1_a` -> (1, 1), `epwm1_b` -> (1, 2).
+    fn timer_channel(af: &str) -> Option<(u8, u8)> {
+        if let Some((t, c)) = af.strip_prefix("tim").and_then(|r| r.split_once("_ch")) {
+            return Some((t.parse().ok()?, c.parse().ok()?));
+        }
+        let (t, c) = af.strip_prefix("epwm")?.split_once('_')?;
+        let ch = match c {
+            "a" => 1,
+            "b" => 2,
+            _ => return None,
+        };
+        Some((t.parse().ok()?, ch))
     }
 
     fn instance(key: &str) -> Result<u8, String> {
@@ -1269,7 +1289,7 @@ mod build {
         name(&mut p, &board.board.uid)?;
         name(&mut p, &mcu.mcu.name)?;
         p.push(board.board.hse_mhz.unwrap_or(NONE));
-        p.push(pin_code(board.board.led.as_deref().map(pin).transpose()?));
+        p.push(opt_pin(mcu, board.board.led.as_deref())?);
         p.push(u8::from(board.board.led_active_low));
 
         let buses: Vec<(&String, _)> = board.bus.iter().collect();
@@ -1311,8 +1331,8 @@ mod build {
                 .position(|(k, _)| **k == s.bus)
                 .ok_or(format!("sensor.{key}: unknown bus"))?;
             p.push(u8::try_from(bus).map_err(|e| e.to_string())?);
-            p.push(pin_code(s.cs.as_deref().map(pin).transpose()?));
-            p.push(pin_code(s.int.as_deref().map(pin).transpose()?));
+            p.push(opt_pin(mcu, s.cs.as_deref())?);
+            p.push(opt_pin(mcu, s.int.as_deref())?);
             p.push(s.addr.and_then(|a| u8::try_from(a).ok()).unwrap_or(NONE));
             p.push(rotation_code(s.rotation));
         }
@@ -1326,11 +1346,8 @@ mod build {
                     let label = solved(report, &format!("out.{key}[{i}] {pn}"))
                         .ok_or(format!("out.{key}[{i}]: no solver assignment"))?;
                     let tim = label.split_whitespace().next().unwrap_or("");
-                    let (t, ch) = tim
-                        .strip_prefix("tim")
-                        .and_then(|r| r.split_once("_ch"))
-                        .and_then(|(t, c)| Some((t.parse::<u8>().ok()?, c.parse::<u8>().ok()?)))
-                        .ok_or(format!("out.{key}[{i}]: bad timer `{tim}`"))?;
+                    let (t, ch) =
+                        timer_channel(tim).ok_or(format!("out.{key}[{i}]: bad timer `{tim}`"))?;
                     let mut e = Vec::new();
                     e.extend_from_slice(&[group, protocol_code(o.protocol)]);
                     pin_af(&mut e, mcu, Some(pn), tim)?;
@@ -1358,7 +1375,7 @@ mod build {
                         .get(t)
                         .and_then(|c| c.adc)
                         .ok_or(format!("adc {t}: no ADC channel"))?;
-                    p.extend_from_slice(&[pin_code(Some(pin(t)?)), ch]);
+                    p.extend_from_slice(&[pin_of(mcu, t)?, ch]);
                 }
                 None => p.extend_from_slice(&[NONE, NONE]),
             }
@@ -1396,7 +1413,7 @@ mod build {
             }
             let mut data = std::vec![
                 u8::try_from(i).map_err(|e| e.to_string())?,
-                pin_code(u.flow.as_deref().map(pin).transpose()?),
+                opt_pin(mcu, u.flow.as_deref())?,
                 u8::from(u.flow_pull_up),
             ];
             data.extend_from_slice(&u.baud.unwrap_or(0).to_le_bytes());
@@ -1445,7 +1462,7 @@ mod build {
             let khz = o.spi_hz.unwrap_or(crate::board::OSD_SPI_HZ_MAX) / 1000;
             let mut data = std::vec![
                 u8::try_from(bus).map_err(|e| e.to_string())?,
-                pin_code(Some(pin(&o.cs)?)),
+                pin_of(mcu, &o.cs)?,
                 chip,
             ];
             data.extend_from_slice(&u16::try_from(khz).map_err(|e| e.to_string())?.to_le_bytes());
@@ -1500,7 +1517,7 @@ mod build {
         img.extend(p);
         let crc = crc32(&img);
         img.extend_from_slice(&crc.to_le_bytes());
-        let s1 = s1_records(board, &buses, report)?;
+        let s1 = s1_records(board, mcu, &buses, report)?;
         if !s1.is_empty() {
             let len = u16::try_from(s1.len()).map_err(|_| "S1 block too large".to_string())?;
             let start = img.len();
@@ -1518,6 +1535,7 @@ mod build {
     /// The schema-S1 records of a board (ADR-0033); empty when it has none.
     fn s1_records(
         board: &BoardDef,
+        mcu: &McuDef,
         buses: &[(&String, &crate::board::BusDef)],
         report: &Report,
     ) -> Result<Vec<u8>, String> {
@@ -1541,14 +1559,14 @@ mod build {
             record(S1_SUPPLY, &[index("board.supply", Some(code))?])?;
         }
         for sw in &board.power {
-            let mut data = std::vec![pin_code(Some(pin(&sw.pin)?)), u8::from(sw.active_low)];
+            let mut data = std::vec![pin_of(mcu, &sw.pin)?, u8::from(sw.active_low)];
             data.extend_from_slice(&sw.settle_ms.to_le_bytes());
             record(S1_POWER, &data)?;
         }
         for (key, b) in buses.iter().filter(|(_, b)| !b.idle_cs.is_empty()) {
             let mut data = std::vec![bus_index(key)?];
             for c in &b.idle_cs {
-                data.push(pin_code(Some(pin(c)?)));
+                data.push(pin_of(mcu, c)?);
             }
             record(S1_IDLE_CS, &data)?;
         }
@@ -1570,14 +1588,14 @@ mod build {
             let mut data = std::vec![
                 index("storage kind", Some(kind))?,
                 bus_index(&s.bus)?,
-                pin_code(Some(pin(&s.cs)?)),
+                pin_of(mcu, &s.cs)?,
             ];
             data.extend_from_slice(&s.size.unwrap_or(0).to_le_bytes());
             record(S1_STORAGE, &data)?;
         }
         if let Some(h) = &board.heater {
             let flags = u8::from(h.active_low == Some(true)) | (u8::from(h.coprocessor) << 1);
-            let code = pin_code(h.pin.as_deref().map(pin).transpose()?);
+            let code = opt_pin(mcu, h.pin.as_deref())?;
             record(S1_HEATER, &[code, flags, h.target_c.unwrap_or(0)])?;
         }
         for (i, key) in board.uart.keys().enumerate() {

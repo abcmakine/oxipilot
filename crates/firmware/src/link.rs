@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! MAVLink link handling, the same on USB and the radio tunnel: the
-//! link loop, the telemetry stream, log download, parameters, the
-//! transport and the frame dispatch.
+//! MAVLink link handling, the same on every transport: the link loop,
+//! the telemetry stream, log download, parameters and the frame
+//! dispatch. The transports are the MCU family's (`link/transport.rs`,
+//! `link/transport_k3.rs`).
 
 use super::*;
 
-/// MAVLink over the syslink co-processor's radio (ADR-0024 D4).
-#[embassy_executor::task]
-pub(crate) async fn radio_link() -> ! {
-    mavlink_link(Transport::Radio(syslink::Tunnel)).await
-}
+#[cfg_attr(oxi_family = "k3", path = "link/transport_k3.rs")]
+mod transport;
+pub(crate) use transport::*;
 
 pub(crate) const VEHICLE: Endpoint = Endpoint {
     sysid: 1,
@@ -19,6 +18,11 @@ pub(crate) const VEHICLE: Endpoint = Endpoint {
 /// Downlink queue fill, bytes, under which the radio link has capacity to
 /// spare for attitude: less than one tunnel piece waiting.
 pub(crate) const RADIO_SPARE_BELOW: usize = 18;
+
+/// How long a half-received frame may wait for its rest, ms. A host write
+/// reaches the board in back-to-back packets; a pause this long means the
+/// rest was lost (the host gave up on the write).
+pub(crate) const STALE_FRAME_MS: u64 = 500;
 
 /// MAVLink on a [`Transport`]: heartbeat 1 Hz, attitude 25 Hz, boot status
 /// 1 Hz, reboot-to-bootloader command. On the radio the pace fits its few
@@ -30,14 +34,14 @@ pub(crate) const RADIO_SPARE_BELOW: usize = 18;
 pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
     let mut seq: u8 = 0;
     let mut parser = Parser::new();
-    let mut rx = [0u8; USB_PACKET];
+    let mut rx = [0u8; RX_CHUNK];
     // When the last byte came in, ms: a frame left half-received this long
     // can no longer be completed (see `STALE_FRAME_MS`).
     let mut last_rx_ms: u64 = 0;
     // Diagnostic lines still to send after a USB receive event (re-arm,
     // read error, stale cut), and the event count they answer.
     let mut usb_show: u8 = 0;
-    let mut usb_events_seen = USB_RX.events();
+    let mut usb_events_seen = class.rx_events();
     let radio = class.is_radio();
     // The log stream (ADR-0028) only ever on USB: the radio carries a few
     // hundred bytes a second.
@@ -232,9 +236,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     // between the rotation's: all of them after a receive
                     // event, and every 15 s.
                     if usb_show == 0 {
-                        usb_show = USB_LINES;
+                        usb_show = RX_LINES;
                     }
-                    let st = usb_rx_text(USB_LINES - usb_show);
+                    let st = class.rx_text(RX_LINES - usb_show);
                     usb_show -= 1;
                     add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
                 } else if tick.is_multiple_of(25) {
@@ -263,11 +267,11 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     let traffic_slot = adsb::heard().then_some(slots);
                     #[cfg(oxi_traffic)]
                     let slots = slots + u32::from(traffic_slot.is_some());
-                    // The H7: the sensor bring-up lines (ADR-0033 BC7f).
-                    #[cfg(oxi_family = "stm32h7")]
-                    let h7_first = slots;
-                    #[cfg(oxi_family = "stm32h7")]
-                    let slots = slots + sensors_h7::LINES;
+                    // The sensor bring-up lines (ADR-0033 BC7f; not the F4).
+                    #[cfg(not(oxi_family = "stm32f4"))]
+                    let sensors_first = slots;
+                    #[cfg(not(oxi_family = "stm32f4"))]
+                    let slots = slots + sensors::LINES;
                     // A two-core MCU: the option bytes' word on the M4.
                     #[cfg(oxi_dual_core)]
                     let cores_slot = slots;
@@ -288,9 +292,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                                 text: Text50(t.b),
                             }
                         }
-                        #[cfg(oxi_family = "stm32h7")]
-                        s if s >= h7_first && s < h7_first + sensors_h7::LINES => {
-                            sensors_h7::text(s - h7_first)
+                        #[cfg(not(oxi_family = "stm32f4"))]
+                        s if s >= sensors_first && s < sensors_first + sensors::LINES => {
+                            sensors::text(s - sensors_first)
                         }
                         #[cfg(oxi_dual_core)]
                         s if s >= cores_slot && s < cores_slot + dual_core::LINES => {
@@ -403,7 +407,7 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                                 MOTOR_COUNT.load(Ordering::Relaxed),
                                 motors::FRAMES.load(Ordering::Relaxed),
                                 motors::EDGE_SPREAD_MAX.load(Ordering::Relaxed),
-                                USB_ABORTS.load(Ordering::Relaxed)
+                                class.tx_aborts()
                             );
                             StatusText {
                                 severity: severity::INFO,
@@ -578,7 +582,7 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                 // up on). A wrong length read from it would hold back
                 // everything after it, so drop it and take what it hid.
                 if !radio {
-                    USB_RX.stale_cuts.fetch_add(1, Ordering::Relaxed);
+                    class.note_stale_cut();
                 }
                 while let Some(f) = parser.end_of_datagram() {
                     handle_frame(&f, radio, &mut class, &mut seq).await;
@@ -588,11 +592,11 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
             // asked for again.
             plans::poll(radio, &mut class, &mut seq).await;
             if !radio {
-                USB_RX.note_parser(parser.dropped(), parser.pending());
-                let ev = USB_RX.events();
+                class.note_parser(parser.dropped(), parser.pending());
+                let ev = class.rx_events();
                 if ev != usb_events_seen {
                     usb_events_seen = ev;
-                    usb_show = USB_LINES;
+                    usb_show = RX_LINES;
                 }
             }
             let dfu = WANT_DFU.load(Ordering::Relaxed);
@@ -634,7 +638,7 @@ pub(crate) async fn send_stream(
     class: &mut Transport,
     seq: &mut u8,
     tx: &mut log::StreamTx,
-) -> Result<(), EndpointError> {
+) -> Result<(), WriteError> {
     let until = embassy_time::Instant::now() + STREAM_SEND_WINDOW;
     while embassy_time::Instant::now() < until {
         let Some(m) = tx.next() else {
@@ -644,7 +648,10 @@ pub(crate) async fn send_stream(
         let n = encode(&m, *seq, VEHICLE, &mut b);
         *seq = seq.wrapping_add(1);
         let t0 = embassy_time::Instant::now();
-        write(class, &b[..n]).await?;
+        if let Err(e) = write(class, &b[..n]).await {
+            log::stream_lost();
+            return Err(e);
+        }
         tx.sent(
             &m,
             u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX),
@@ -699,7 +706,7 @@ pub(crate) async fn handle_log(f: &Frame, class: &mut Transport, seq: &mut u8) -
 pub(crate) async fn send_log_replies(
     class: &mut Transport,
     seq: &mut u8,
-) -> Result<(), EndpointError> {
+) -> Result<(), WriteError> {
     let until = embassy_time::Instant::now() + LOG_SEND_WINDOW;
     let mut idle = 0;
     while embassy_time::Instant::now() < until {
@@ -815,70 +822,6 @@ pub(crate) async fn send_param(osd: bool, i: usize, class: &mut Transport, seq: 
     let _ = write(class, &b[..n]).await;
 }
 
-/// Writes a frame: in 64-byte USB packets, or into the radio tunnel
-/// (which never fails: a frame the radio has no room for is dropped).
-pub(crate) async fn write(class: &mut Transport, bytes: &[u8]) -> Result<(), EndpointError> {
-    let class = match class {
-        Transport::Usb(c) => c,
-        Transport::Radio(t) => {
-            t.send(bytes).await;
-            return Ok(());
-        }
-    };
-    for chunk in bytes.chunks(USB_PACKET) {
-        write_packet(class, chunk).await?;
-    }
-    if bytes.len().is_multiple_of(USB_PACKET) {
-        write_packet(class, &[]).await?;
-    }
-    Ok(())
-}
-
-/// The send half of the USB serial class MAVLink runs on (the receive half
-/// is `usb_rx`'s).
-pub(crate) type Usb =
-    embassy_usb::class::cdc_acm::Sender<'static, usb::Driver<'static, peripherals::USB_OTG_FS>>;
-
-/// A MAVLink transport (ADR-0024 D4): the same handling serves USB and the
-/// radio tunnel of a syslink co-processor; only the bytes' way in and out
-/// and the telemetry pace differ.
-pub(crate) enum Transport {
-    /// USB CDC (the bench and ground-station cable).
-    Usb(UsbTx),
-    /// MAVLink 2 in CRTP over syslink (`syslink::Tunnel`).
-    Radio(syslink::Tunnel),
-}
-
-impl Transport {
-    async fn wait_connection(&mut self) {
-        match self {
-            Self::Usb(c) => c.class.wait_connection().await,
-            Self::Radio(t) => t.wait_connection().await,
-        }
-    }
-
-    /// Received bytes: from `usb_rx` on USB, from the tunnel on the radio.
-    async fn read(&mut self, buf: &mut [u8]) -> usize {
-        match self {
-            Self::Usb(_) => USB_RX_BYTES.read(buf).await,
-            Self::Radio(t) => t.read(buf).await,
-        }
-    }
-
-    pub(crate) const fn is_radio(&self) -> bool {
-        matches!(self, Self::Radio(_))
-    }
-
-    /// Whether the link is still there (USB notices a lost host by its
-    /// write timeout instead).
-    fn alive(&self) -> bool {
-        match self {
-            Self::Usb(_) => true,
-            Self::Radio(_) => syslink::alive(),
-        }
-    }
-}
-
 /// One received frame, handled the same on both transports.
 /// The version line ([`crate::version::text`]), written at once.
 async fn send_version_text(class: &mut Transport, seq: &mut u8) {
@@ -893,7 +836,7 @@ pub(crate) async fn handle_frame(f: &Frame, radio: bool, class: &mut Transport, 
     if radio {
         let _ = RADIO_UP_FRAMES.fetch_add(1, Ordering::Relaxed);
     } else {
-        USB_RX.frames.fetch_add(1, Ordering::Relaxed);
+        class.note_frame();
     }
     // A companion's result (ADR-0054 NNc): result instance 1.
     #[cfg(feature = "nn")]

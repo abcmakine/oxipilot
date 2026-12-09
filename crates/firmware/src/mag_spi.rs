@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The board's own compass on SPI (H7 family; ADR-0033 BC7i): a compass
+//! The board's own compass on SPI (H7 and K3 families; ADR-0033 BC7i): a compass
 //! inside an IMU chip, reached through that chip's I2C master
 //! (`oxi_drivers::mag::icm20948_ak09916`: the AK09916 in an ICM-20948).
 //!
@@ -19,7 +19,10 @@
 //! with interrupts held off ([`Held`], as the barometer on that bus), so
 //! the control step never cuts into one; the longest is 12 bytes. When the
 //! chip holding the compass is itself the IMU the control loop reads, the
-//! compass is left alone (its register banks are the loop's).
+//! compass starts at boot, before the loop, beside the IMU driver
+//! (`Driver::beside_imu`: no reset, the IMU's configuration kept), and
+//! is never started again: its start writes bank 3, which would cut into
+//! the step's reads of the same chip; its reads stay in bank 0.
 //!
 //! A failed start is retried once a second; half a second of read errors
 //! (the AK09916 no longer acknowledging on the chip's bus) starts again.
@@ -30,8 +33,8 @@ use core_math::Vec3Ext as _;
 use core_types::{MagSample, SensorId, Timestamp};
 use oxi_board::image::{BoardImage, BusKind, Sensor};
 use oxi_board::mounting::Mounting;
-use oxi_drivers::DriverError;
 use oxi_drivers::mag::icm20948_ak09916::Driver;
+use oxi_drivers::{DriverError, Mag as _};
 use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
 use platform_embassy::gpio::Pin;
 use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
@@ -57,7 +60,6 @@ pub static WROTE: AtomicU32 = AtomicU32::new(0);
 
 /// `setup` has not run (no board image at boot).
 const NONE: u8 = 0;
-const IS_IMU: u8 = 1;
 const BAD_BUS: u8 = 2;
 const STARTING: u8 = 3;
 const FAILED: u8 = 4;
@@ -82,7 +84,7 @@ impl ErrorType for Held {
 
 impl SpiDevice for Held {
     fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
-        cortex_m::interrupt::free(|_| self.0.transaction(ops))
+        critical_section::with(|_| self.0.transaction(ops))
     }
 }
 
@@ -92,6 +94,8 @@ pub struct Internal {
     rotation: u8,
     wait: u32,
     fails: u8,
+    /// The chip is the control loop's IMU: started once, at boot.
+    beside_imu: bool,
 }
 
 /// The image's compass on an SPI bus (none, or not usable: `None`, the
@@ -115,10 +119,7 @@ pub fn setup(b: &BoardImage) -> Option<Internal> {
         STATE.store(NOT_IN_IMAGE, Ordering::Relaxed);
         return None;
     };
-    if crate::sensors_h7::chosen_imu(b).is_some_and(|m| m.bus == s.bus && m.cs == s.cs) {
-        STATE.store(IS_IMU, Ordering::Relaxed);
-        return None;
-    }
+    let beside_imu = crate::sensors::chosen_imu(b).is_some_and(|m| m.bus == s.bus && m.cs == s.cs);
     let found = b
         .bus_of(&s)
         .and_then(|bus| SpiBus::init(bus).ok())
@@ -127,13 +128,44 @@ pub fn setup(b: &BoardImage) -> Option<Internal> {
         STATE.store(BAD_BUS, Ordering::Relaxed);
         return None;
     };
+    if beside_imu {
+        // Now, before the loop reads the chip (see the module text).
+        let mut dev = Driver::beside_imu(Held(spi.device(cs)), SensorId(1));
+        if let Err(e) = dev.init() {
+            note_failure(&dev, e);
+            return None;
+        }
+        STATE.store(RUNNING, Ordering::Relaxed);
+        return Some(Internal {
+            dev,
+            rotation: s.rotation,
+            wait: 0,
+            fails: 0,
+            beside_imu,
+        });
+    }
     STATE.store(STARTING, Ordering::Relaxed);
     Some(Internal {
         dev: Driver::new(Held(spi.device(cs)), SensorId(1)),
         rotation: s.rotation,
         wait: 0,
         fails: 0,
+        beside_imu,
     })
+}
+
+/// Keeps a failed start's fault and registers for the status line.
+fn note_failure(dev: &Driver<Held>, e: DriverError) {
+    FAULT.store(fault(e), Ordering::Relaxed);
+    let [u, p, st] = dev.regs();
+    let [bank, user] = dev.after_write();
+    WROTE.store(u32::from(bank) << 8 | u32::from(user), Ordering::Relaxed);
+    REGS.store(
+        u32::from(u) << 16 | u32::from(p) << 8 | u32::from(st),
+        Ordering::Relaxed,
+    );
+    let _ = STARTS.fetch_add(1, Ordering::Relaxed);
+    STATE.store(FAILED, Ordering::Relaxed);
 }
 
 /// A start failure in 32 bits: kind (bits 16..), then two bytes.
@@ -165,16 +197,7 @@ impl Internal {
                     STATE.store(RUNNING, Ordering::Relaxed);
                 }
                 Err(e) => {
-                    FAULT.store(fault(e), Ordering::Relaxed);
-                    let [u, p, st] = self.dev.regs();
-                    let [bank, user] = self.dev.after_write();
-                    WROTE.store(u32::from(bank) << 8 | u32::from(user), Ordering::Relaxed);
-                    REGS.store(
-                        u32::from(u) << 16 | u32::from(p) << 8 | u32::from(st),
-                        Ordering::Relaxed,
-                    );
-                    let _ = STARTS.fetch_add(1, Ordering::Relaxed);
-                    STATE.store(FAILED, Ordering::Relaxed);
+                    note_failure(&self.dev, e);
                     self.wait = RETRY_TICKS;
                 }
             }
@@ -200,8 +223,9 @@ impl Internal {
             }
             Err(_) => {
                 let _ = ERRORS.fetch_add(1, Ordering::Relaxed);
-                self.fails += 1;
-                if self.fails >= LOST_AFTER {
+                self.fails = self.fails.saturating_add(1);
+                // Beside the IMU the errors are only counted.
+                if self.fails >= LOST_AFTER && !self.beside_imu {
                     self.fails = 0;
                     self.dev.restart();
                     let _ = STARTS.fetch_add(1, Ordering::Relaxed);
@@ -234,7 +258,7 @@ pub fn text(t: &mut impl core::fmt::Write) -> bool {
 }
 
 /// The board compass's own status line, whatever its state (one of the
-/// H7 sensor lines, `sensors_h7::text`): [`text`]'s line, or `mag spi:
+/// H7 sensor lines, `sensors::text`): [`text`]'s line, or `mag spi:
 /// not in board image (N sensors, M mag)` (the image flashed has no
 /// `mag` sensor on SPI: an image built before `[sensor.mag1]`), or `mag
 /// spi: not started (no board image)`.
@@ -304,7 +328,6 @@ pub fn line(t: &mut impl core::fmt::Write) {
             OVERFLOWS.load(Ordering::Relaxed)
         ),
         STARTING => write!(t, " probe {starts} starting"),
-        IS_IMU => write!(t, ": the chip is the imu"),
         _ => write!(t, ": bus or cs invalid"),
     };
 }

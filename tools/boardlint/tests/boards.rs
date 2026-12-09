@@ -403,7 +403,7 @@ fn statics_outside_the_bus_keep_the_two_image_example_from_passing() {
     let (code, output) = run_with_tasks(&dual_mcu(), &tasks, &placement_board("dual_good"));
     assert_eq!(code, 1, "{output}");
     for want in [
-        "static main::PREARM, main::PREARM_MS, main::BATTERY_LOW is touched by tasks of more than one image",
+        "static shared::PREARM, shared::PREARM_MS, shared::BATTERY_LOW is touched by tasks of more than one image",
         "static platform_embassy::i2c::LOOP_BUSES, platform_embassy::i2c::LOOP_IRQ, platform_embassy::h7::i2c::LOOP_BUSES, platform_embassy::h7::i2c::LOOP_IRQ is touched by tasks of more than one image",
         "each image has its own copy, so it must become a topic first (ADR-0031 P5)",
     ] {

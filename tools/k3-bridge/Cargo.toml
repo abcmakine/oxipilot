@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-3-Clause
+[package]
+name = "k3-bridge"
+description = "Forwards MAVLink between the K3 flight controller's RPMsg endpoint and UDP, on the board's Linux (ADR-0059)."
+license = "BSD-3-Clause"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# The RPMsg endpoint is opened with one ioctl, declared in src/rpmsg.rs
+# (Linux only). The log's records and LOGGING_DATA unpacking are the
+# workspace's own crates.
+[dependencies]
+oxi-log.workspace = true
+oxi-mavlink.workspace = true
+
+[dev-dependencies]
+logdec = { path = "../logdec" }
+oxi-log = { workspace = true, features = ["alloc"] }
+core-autopilot.workspace = true
+core-types.workspace = true
+core-vehicle.workspace = true

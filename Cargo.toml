@@ -35,6 +35,7 @@ members = [
     "sim/simlink",
     "tools/logdec",
     "tools/logget",
+    "tools/k3-bridge",
     "tools/replay",
     "tools/paramgen",
     "tools/sizecheck",

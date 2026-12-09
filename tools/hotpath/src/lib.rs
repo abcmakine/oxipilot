@@ -213,7 +213,10 @@ fn header(line: &str) -> Option<(u64, &str)> {
 
 /// ` 800043c: b5f0  \tpush\t{r4, lr}` → raw bytes, mnemonic, operands.
 fn instruction(line: &str) -> Option<(&str, &str, &str)> {
-    let line = line.strip_prefix(' ')?.trim_start();
+    // An address of eight hex digits has no leading space (the K3's DDR,
+    // `a2126ab8:`); a function's header line has none either, but its
+    // `<name>` keeps it from parsing as an address.
+    let line = line.trim_start();
     let (addr, rest) = line.split_once(':')?;
     if addr.is_empty() || !addr.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
@@ -575,6 +578,25 @@ Disassembly of section .text:
 08000138 <unrelated>:
  8000138: 4770         \tbx\tlr
 ";
+
+    #[test]
+    fn reads_an_arm_mode_disassembly_at_eight_digit_addresses() {
+        let dis = "
+a2126ab8 <firmware::control_irq::hac07d4b4973f03d2>:
+a2126ab8: e92d4ff8     	push	{r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}
+a2126abc: eb000001     	bl	0xa2126ac8 <firmware::step::h0123456789abcdef>
+a2126ac0: e8bd8ff8     	pop	{r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}
+a2126ac4: 68 79 12 a2  	.word	0xa2127968
+
+a2126ac8 <firmware::step::h0123456789abcdef>:
+a2126ac8: e12fff1e     	bx	lr
+";
+        let p = Program::parse(dis);
+        assert_eq!(p.funcs[0].name, "firmware::control_irq");
+        assert_eq!(p.funcs[0].insns, 3, "the .word is data");
+        assert_eq!(p.funcs[0].bytes, 16);
+        assert_eq!(p.funcs[1].insns, 1);
+    }
 
     #[test]
     fn counts_instructions_and_literal_bytes_apart() {

@@ -154,6 +154,13 @@ const STREAM_FLUSH: embassy_time::Duration = embassy_time::Duration::from_millis
 /// order, the header first at every start, into [`STREAM`]; the USB link
 /// task sends them as LOGGING_DATA ([`StreamTx`]). Frames that find the
 /// ring full are dropped whole, counted, and noted in the stream.
+/// A message of the stream that its transport could not send (a failed
+/// USB write, the K3's log endpoint giving a send up): counted with the
+/// writer's drops, and noted in the log.
+pub fn stream_lost() {
+    let _ = STREAM_DROPPED.fetch_add(1, Ordering::Relaxed);
+}
+
 pub(super) async fn run_stream() -> ! {
     STATE.store(RUNNING, Ordering::Relaxed);
     // The start the header was queued for (`STREAM_GEN`).

@@ -32,21 +32,24 @@ pub fn text(t: &mut impl core::fmt::Write) {
     }
     let ctrl = RING.dropped() + STEPS_DROPPED.load(Ordering::Relaxed);
     let feed = FEED_MAX_US.load(Ordering::Relaxed);
-    let usb = DEST.load(Ordering::Relaxed) == logdest::USB;
+    let dest = DEST.load(Ordering::Relaxed);
+    // The USB stream and the host's file share the stream's counters.
+    let usb = dest == logdest::USB || dest == logdest::HOST;
+    let name = logdest::name(dest);
     let _ = match STATE.load(Ordering::Relaxed) {
         RUNNING if usb && STREAM_STOPPED.load(Ordering::Relaxed) => write!(
             t,
-            "log usb: stopped (LOGGING_STOP), drop {ctrl}+{}",
+            "log {name}: stopped (LOGGING_STOP), drop {ctrl}+{}",
             STREAM_DROPPED.load(Ordering::Relaxed)
         ),
         RUNNING if usb && !STREAM_ON.load(Ordering::Relaxed) => write!(
             t,
-            "log usb: no host reading, drop {ctrl}+{}",
+            "log {name}: no host reading, drop {ctrl}+{}",
             STREAM_DROPPED.load(Ordering::Relaxed)
         ),
         RUNNING if usb => write!(
             t,
-            "log usb {}B/s drop {ctrl}+{} wr {}us feed {feed}us",
+            "log {name} {}B/s drop {ctrl}+{} wr {}us feed {feed}us",
             STREAM_BPS.load(Ordering::Relaxed),
             STREAM_DROPPED.load(Ordering::Relaxed),
             STREAM_WRITE_MAX_US.load(Ordering::Relaxed)

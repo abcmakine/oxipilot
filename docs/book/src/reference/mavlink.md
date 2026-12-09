@@ -250,6 +250,27 @@ time_usec`, `int32_t` `lat` `lon` `alt`, `uint16_t` `eph` `epv` `vel`,
 `satellites_visible`. The tests lay a frame of each out by hand at these
 offsets and compare it with the encoder's.
 
+## Transports
+
+The link loop (`mavlink_link`, firmware `link.rs`) is the same on every
+transport; the transports are the MCU family's (`link/transport.rs` on
+the STM32, `link/transport_k3.rs` on the K3, ADR-0059 Decision 7). A
+transport gives the loop its bytes in and out, whether it is the radio
+(the slower telemetry pace), and its receive counts for the diagnostic
+line (`usbrx ...` on USB, `rpmsg ...` on RPMsg).
+
+| Transport | Family | Framing |
+|---|---|---|
+| USB CDC | STM32 | a byte stream in 64-byte packets |
+| Radio tunnel (syslink, CRTP) | STM32 (a board with a `syslink` port) | see below |
+| RPMsg endpoint | K3 | one MAVLink frame per message, endpoint `oxi-mavlink` at address 14; on Linux `tools/k3-bridge` forwards it to UDP ([guide](../guides/k3-bridge.md)) |
+
+The RPMsg line, every 15 s and after a receive event: `rpmsg a<addr>
+p<peer> f<frames> c<cuts> d<queue drops> x<skipped> n<held> s<failed
+sends>`. On the K3 the reboot commands (`PREFLIGHT_REBOOT_SHUTDOWN` 1, 3,
+97, 98) are answered `MAV_RESULT_UNSUPPORTED`: Linux starts and stops the
+core through remoteproc.
+
 ## Radio transport (MAVLink in CRTP)
 
 A board with a `syslink` port (the Crazyflie, ADR-0024 D4) runs the same

@@ -1,17 +1,17 @@
 count crates/board/src/placement/tests.rs 1
 count crates/firmware/build.rs 2
-count crates/firmware/src/bench.rs 1
-count crates/firmware/src/bench_rescue.rs 1
-count crates/firmware/src/dual_core.rs 4
+count crates/firmware/src/control.rs 1
 count crates/firmware/src/handover.rs 1
+count crates/firmware/src/install.rs 1
 count crates/firmware/src/io.rs 1
 count crates/firmware/src/log/ring.rs 12
 count crates/firmware/src/log/stream.rs 9
-count crates/firmware/src/main.rs 7
-count crates/firmware/src/main_m4.rs 3
+count crates/firmware/src/main.rs 5
+count crates/firmware/src/main_k3.rs 2
 count crates/firmware/src/motors.rs 3
 count crates/firmware/src/plans.rs 1
-count crates/firmware/src/setup.rs 2
+count crates/firmware/src/setup.rs 1
+count crates/firmware/src/shared.rs 1
 count crates/oxiboot/src/arm.rs 3
 count crates/oxiboot/src/esp32.rs 17
 count crates/oxiboot/src/esp32_flash.rs 16
@@ -21,6 +21,7 @@ count crates/oxiboot/src/stm32h7_flash.rs 1
 count crates/oxiboot/src/stm32h7_time.rs 1
 count crates/platform-embassy/src/bdshot.rs 17
 count crates/platform-embassy/src/board.rs 3
+count crates/platform-embassy/src/cycles.rs 1
 count crates/platform-embassy/src/dfu.rs 6
 count crates/platform-embassy/src/dshot.rs 9
 count crates/platform-embassy/src/gpio.rs 2
@@ -30,12 +31,20 @@ count crates/platform-embassy/src/h7/param_flash.rs 17
 count crates/platform-embassy/src/h7/spi.rs 4
 count crates/platform-embassy/src/h7/uart.rs 6
 count crates/platform-embassy/src/i2c.rs 6
+count crates/platform-embassy/src/k3/i2c.rs 1
+count crates/platform-embassy/src/k3/loop_timer.rs 1
+count crates/platform-embassy/src/k3/pwm.rs 1
+count crates/platform-embassy/src/k3/slot.rs 3
+count crates/platform-embassy/src/k3/spi.rs 1
+count crates/platform-embassy/src/k3/uart.rs 1
+count crates/platform-embassy/src/k3/watchdog.rs 1
 count crates/platform-embassy/src/onewire.rs 10
 count crates/platform-embassy/src/param_flash.rs 9
 count crates/platform-embassy/src/periph.rs 7
 count crates/platform-embassy/src/pwm.rs 9
 count crates/platform-embassy/src/uart.rs 7
 count crates/platform-embassy/src/watchdog.rs 4
+count tools/k3-bridge/src/rpmsg.rs 2
 forbid crates/bus/src/lib.rs
 forbid crates/core-allocation/src/lib.rs
 forbid crates/core-autopilot/src/lib.rs

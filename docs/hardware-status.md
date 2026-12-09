@@ -6,7 +6,7 @@ been seen on it (DL292). This page holds facts already written in an ADR
 note, the roadmap or the decision log, with the source next to each; it
 does not hold new measurements. The open checks per board, with ids, are
 in [`bench/`](bench/); their ids carry the board's prefix (`GP` GEPRC,
-`CO` Cube Orange, `KH` Kakute H7, `SW` SpeedyBee Wing, `ES` ESP32) so that they never read as a
+`CO` Cube Orange, `KH` Kakute H7, `SW` SpeedyBee Wing, `ES` ESP32, `GO` Gemstone O1) so that they never read as a
 roadmap step.
 
 A cell says one of: **ran** (date, what was seen), **failed** (date,
