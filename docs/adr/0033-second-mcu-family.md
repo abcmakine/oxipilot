@@ -1242,7 +1242,8 @@ that time. Still to do:
 - the M4's data in SRAM1-3 (it is in SRAM4 today);
 - a packer that carries both images (the bench uses
   `tools/bench/dual-pack.py`, called by `cube-flash.sh`);
-- P8c, the link and the log on the M4.
+- P8c, the compass on the M4; the link and the log come after it
+  (ADR-0031, amendment of 2026-12-09).
 
 ## Family clean-up plan (FC1..FC6, 2026-12-01)
 

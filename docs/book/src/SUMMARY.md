@@ -31,6 +31,7 @@
 - [Parameters and storage](subsystems/parameters.md)
 - [Input-complete log and replay](subsystems/log-and-replay.md)
 - [Board definition and board image](subsystems/board-image.md)
+- [Two cores: the Cube Orange+](subsystems/dual-core.md)
 - [Drivers](subsystems/drivers.md)
 - [Analog OSD](subsystems/osd.md)
 - [ESC link and identification](subsystems/esc-link.md)
