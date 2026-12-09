@@ -26,8 +26,18 @@ pub const USB: u8 = 2;
 /// normal mode only). Reserved: no firmware writes it yet.
 pub const INTERNAL: u8 = 3;
 
+/// A file on the processor beside the flight controller, written by a
+/// service there (the K3 family: Linux, over the log's own RPMsg
+/// endpoint, ADR-0059 Decision 9). The frames are those of the USB stream.
+pub const HOST: u8 = 4;
+
 /// The destination names of the board file, by number.
-pub const NAMES: [(u8, &str); 3] = [(FLASH, "flash"), (USB, "usb"), (INTERNAL, "internal")];
+pub const NAMES: [(u8, &str); 4] = [
+    (FLASH, "flash"),
+    (USB, "usb"),
+    (INTERNAL, "internal"),
+    (HOST, "host"),
+];
 
 /// The highest `LOG_MODE` (2: replay).
 pub const MODE_MAX: u8 = 2;

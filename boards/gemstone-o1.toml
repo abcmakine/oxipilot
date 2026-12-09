@@ -66,3 +66,11 @@ labels = ["M1", "M2", "M3", "M4"]
 
 [nn]
 backend = "none"
+
+# The flight log (ADR-0028) goes to a file on the board's Linux: the log's
+# own RPMsg endpoint, written by `k3-bridge --log <dir>` (ADR-0059
+# Decision 9). Replay mode allowed: the endpoint is not the limit.
+[log]
+default = "host"
+
+[log.dest.host]

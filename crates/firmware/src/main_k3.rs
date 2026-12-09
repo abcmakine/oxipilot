@@ -28,6 +28,7 @@ mod gnss;
 mod install;
 mod link;
 mod log;
+mod log_host_k3;
 mod mag;
 mod mag_spi;
 mod motors;
@@ -98,6 +99,10 @@ mod board_image {
 type BaroDev = BaroDevice<sensors::BaroSpi, I2cBus>;
 /// What the barometer task starts from: the barometer `sensors` chose.
 type BaroStart = sensors::BaroProbe;
+
+/// The log destinations this family writes (ADR-0028): the host's file
+/// over the log's RPMsg endpoint (`log_host_k3.rs`).
+const LOG_DESTS: [u8; 1] = [oxi_board::logdest::HOST];
 
 /// The board image, linked in (the R5F has no flash slot for one): the
 /// platform layer reads it at `__oxi_board_image`, which the link points
@@ -205,6 +210,9 @@ fn main() -> ! {
     }
     if let Some(m) = compass {
         io.spawn(mag::task(m, t0_us).unwrap());
+    }
+    if log::host_selected() {
+        io.spawn(log_host_k3::log_host().unwrap());
     }
 
     // Thread mode: the flight log writer, as on the STM32 (ADR-0013).

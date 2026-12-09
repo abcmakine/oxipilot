@@ -120,6 +120,9 @@ type BaroStart = sensors::BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
 use sensors::{setup_baro, setup_imu};
 
+/// The log destinations this family writes (ADR-0028).
+const LOG_DESTS: [u8; 2] = [oxi_board::logdest::FLASH, oxi_board::logdest::USB];
+
 /// Integrity stamp, filled after the build by `fwstamp` (`oxi_board::fwstamp`).
 #[used]
 static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;

@@ -2,8 +2,8 @@
 //! The K3 family's link to Linux (ADR-0059 Decision 7): RPMsg over the
 //! remoteproc virtio device, through embassy-k3's router.
 //!
-//! One endpoint carries the MAVLink link; a message is one MAVLink frame
-//! each way. Linux opens the conversation (the bridge's first write), which
+//! Two endpoints: the MAVLink link (a message is one MAVLink frame each
+//! way) and the flight log (ADR-0059 Decision 9). Linux opens the conversation (the bridge's first write), which
 //! tells the endpoint its peer. [`run`] sets the channel up and dispatches
 //! received messages; it is a task of its own on the I/O executor.
 
@@ -15,8 +15,11 @@ pub use embassy_k3::rpmsg::{Error, MAX_PAYLOAD};
 /// Messages a received endpoint holds before the router drops new ones.
 const QUEUE: usize = 8;
 
-/// The router of this core's endpoints (one: the MAVLink link).
-static ROUTER: Router<CriticalSectionRawMutex, 1, QUEUE> = Router::new();
+/// Endpoints of this core: the MAVLink link and the flight log.
+const ENDPOINTS: usize = 2;
+
+/// The router of this core's endpoints.
+static ROUTER: Router<CriticalSectionRawMutex, ENDPOINTS, QUEUE> = Router::new();
 
 /// Sets the channel up once Linux's virtio device is ready, then hands each
 /// received message to its endpoint. Never returns.
