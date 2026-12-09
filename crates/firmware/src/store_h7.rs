@@ -13,7 +13,7 @@ use platform_embassy::param_flash;
 const KIND_FRAM: u8 = 0;
 
 /// Finds the image's first FRAM and attaches it as the parameter store.
-/// Call after the clocks and the board's rails (`sensors_h7::power_up`,
+/// Call after the clocks and the board's rails (`sensors::power_up`,
 /// which also drives its chip select high), before `params::boot`.
 pub fn attach(b: &BoardImage) {
     let setup = platform_embassy::board::setup();

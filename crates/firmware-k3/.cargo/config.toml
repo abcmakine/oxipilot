@@ -6,3 +6,8 @@ target = "armv7r-none-eabihf"
 # The R5F's own scheduling model (embassy-k3 builds with it). No machine
 # outliner (ADR-0026), as on the STM32 builds.
 rustflags = ["-C", "target-cpu=cortex-r5", "-C", "llvm-args=-enable-machine-outliner=never"]
+
+[env]
+# The board the image is built for (crates/drivers and build.rs read it);
+# a build for another K3 board sets OXI_BOARD itself.
+OXI_BOARD = { value = "../../boards/gemstone-o1.toml", relative = true, force = false }

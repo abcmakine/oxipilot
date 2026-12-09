@@ -48,6 +48,12 @@
 //! releases the AK09916's data lock). The gyro and accelerometer are not
 //! configured or read: this driver is the compass only.
 //!
+//! When the same chip is the vehicle's IMU, its IMU driver has reset and
+//! configured it first: [`Driver::beside_imu`] starts at the wake (bank 0
+//! selected, `WHO_AM_I`, the same wake values), never resets, and leaves
+//! banks 0 and 2 as the IMU driver set them; its reads after the start
+//! stay in bank 0.
+//!
 //! [`Driver::init_step`] returns each wait for the firmware to await;
 //! [`Mag::init`] runs the same steps with SPI delay operations. At a failed
 //! check, [`Driver::regs`] keeps `USER_CTRL`, `PWR_MGMT_1` and
@@ -156,6 +162,8 @@ pub struct Driver<B> {
     sensor: SensorId,
     phase: Phase,
     in_bank3: bool,
+    /// The IMU part was started by its own driver: no reset.
+    beside_imu: bool,
     regs: [u8; 3],
     after_write: [u8; 2],
     overflows: u32,
@@ -169,10 +177,22 @@ impl<B: SpiDevice> Driver<B> {
             sensor,
             phase: Phase::Reset,
             in_bank3: false,
+            beside_imu: false,
             regs: [0; 3],
             after_write: [0; 2],
             overflows: 0,
         }
+    }
+
+    /// Creates the driver for a chip whose IMU part its own driver has
+    /// already started (reset, woken, ranges set): the start skips the
+    /// reset, so the IMU's configuration stays, and wakes the chip with
+    /// the values the IMU driver wrote. Does not touch the bus.
+    pub fn beside_imu(bus: B, sensor: SensorId) -> Self {
+        let mut d = Self::new(bus, sensor);
+        d.beside_imu = true;
+        d.phase = Phase::Wake;
+        d
     }
 
     /// Returns the bus.
@@ -180,9 +200,19 @@ impl<B: SpiDevice> Driver<B> {
         self.bus
     }
 
-    /// The next [`init_step`](Self::init_step) starts from the reset.
+    /// Where a start begins: the reset, or the wake beside an IMU driver.
+    fn first(&self) -> Phase {
+        if self.beside_imu {
+            Phase::Wake
+        } else {
+            Phase::Reset
+        }
+    }
+
+    /// The next [`init_step`](Self::init_step) starts from the reset (from
+    /// the wake beside an IMU driver).
     pub fn restart(&mut self) {
-        self.phase = Phase::Reset;
+        self.phase = self.first();
     }
 
     /// Whether the start has finished and [`Driver::read`] gives samples.
@@ -285,12 +315,15 @@ impl<B: SpiDevice> Driver<B> {
     /// not answering on the internal bus (`I2c(NoAcknowledge)`) or the
     /// master not running (`I2c(Other)`), or the mode not kept.
     pub fn init_step(&mut self) -> Result<Option<u32>, DriverError> {
+        if self.phase == Phase::Ready {
+            self.phase = self.first();
+        }
         let r = self.phase_step();
         match r {
             Ok(Some(_)) => {}
             Ok(None) => self.phase = Phase::Ready,
             Err(_) => {
-                self.phase = Phase::Reset;
+                self.phase = self.first();
                 if self.in_bank3 {
                     // Back to bank 0 whatever happened.
                     let _ = self.bank(false);
@@ -309,6 +342,9 @@ impl<B: SpiDevice> Driver<B> {
                 Ok(Some(RESET_WAIT_MS))
             }
             Phase::Wake => {
+                if self.beside_imu {
+                    self.bank(false)?;
+                }
                 let id = self.read_reg(WHO_AM_I)?;
                 if id != WHO_AM_I_VALUE {
                     return Err(DriverError::WhoAmI {
@@ -539,6 +575,20 @@ mod tests {
         assert!(d.is_ready());
         assert_eq!(d.regs(), [0x30, 0x01, 0x00]);
         assert_eq!(d.after_write(), [0x00, 0x30]);
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn beside_an_imu_driver_the_start_does_not_reset_the_chip() {
+        let t = boot().replace(
+            "> W 0x06 0x80            # PWR_MGMT_1: device reset
+> D 100000000
+",
+            "",
+        );
+        let mut d = Driver::beside_imu(TraceSpi::new(&t, READ), SensorId(1));
+        assert_eq!(d.init(), Ok(()));
+        assert!(d.is_ready());
         assert_eq!(d.release().finish(), Ok(()));
     }
 

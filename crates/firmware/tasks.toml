@@ -561,7 +561,7 @@ share = "image"
 # main.rs
 
 [[shared]]
-statics = ["main::CTRL"]
+statics = ["shared::CTRL"]
 writes = ["boot"]
 reads = ["control"]
 share = "core"
@@ -573,51 +573,51 @@ reads = ["control"]
 share = "core"
 
 [[shared]]
-statics = ["main::SKIP_NEXT"]
+statics = ["shared::SKIP_NEXT"]
 writes = ["control"]
 share = "core"
 
 [[shared]]
-statics = ["main::PREARM", "main::PREARM_MS", "main::BATTERY_LOW"]
+statics = ["shared::PREARM", "shared::PREARM_MS", "shared::BATTERY_LOW"]
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link", "osd"]
 share = "image"
 
 [[shared]]
-statics = ["main::LOOP_LAST_US", "main::LOOP_MAX_US", "main::BARO_STEP_MAX_US",
-           "main::PLAIN_STEP_MAX_US", "main::WORST", "main::LOAD_PERCENT",
-           "main::LOAD_MAX_PERCENT", "main::YAW_OSC", "main::YAW_OSC_MAX",
-           "main::OVERRUNS", "main::IMU_TEMP_DC", "main::IMU_ERRORS"]
+statics = ["shared::LOOP_LAST_US", "shared::LOOP_MAX_US", "shared::BARO_STEP_MAX_US",
+           "shared::PLAIN_STEP_MAX_US", "shared::WORST", "shared::LOAD_PERCENT",
+           "shared::LOAD_MAX_PERCENT", "shared::YAW_OSC", "shared::YAW_OSC_MAX",
+           "shared::OVERRUNS", "shared::IMU_TEMP_DC", "shared::IMU_ERRORS"]
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["sensors_h7::IMU_SAMPLES"]  # H7 family only (ADR-0033 BC7f)
+statics = ["sensors::IMU_SAMPLES"]  # H7 family only (ADR-0033 BC7f)
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["sensors_h7::IMU_PROBE", "sensors_h7::IMU_CHOSEN", "sensors_h7::BARO_SENSOR"]  # H7 family only (BC7f)
+statics = ["sensors::IMU_PROBE", "sensors::IMU_CHOSEN", "sensors::BARO_SENSOR"]  # H7 family only (BC7f)
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::BARO_STATE", "main::BARO_ERRORS", "main::BARO_CHIP", "main::BARO_BUS"]
+statics = ["shared::BARO_STATE", "shared::BARO_ERRORS", "shared::BARO_CHIP", "shared::BARO_BUS"]
 writes = ["baro"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::BOOT", "main::FW_CRC", "main::BENCH", "main::NO_RID"]
+statics = ["shared::BOOT", "boot::FW_CRC", "shared::BENCH", "shared::NO_RID"]
 writes = ["boot"]
 reads = ["control", "led", "mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::RESET", "main::MOTOR_COUNT", "main::VEHICLE_MAV_TYPE", "main::IMU_INIT_DETAIL", "main::LOOP_HZ"]
+statics = ["shared::RESET", "shared::MOTOR_COUNT", "shared::VEHICLE_MAV_TYPE", "shared::IMU_INIT_DETAIL", "boot::LOOP_HZ"]
 writes = ["boot"]
 reads = ["control", "mavlink_usb", "radio_link"]
 share = "image"
@@ -633,15 +633,15 @@ writes = ["mavlink_usb"]
 share = "core"
 
 [[shared]]
-statics = ["main::GCS_HEARTBEATS", "main::HANG_TEST"]
+statics = ["shared::GCS_HEARTBEATS", "shared::HANG_TEST"]
 writes = ["mavlink_usb", "radio_link"]
 reads = ["control"]
 share = "core"
 work = "written by both links, read by the control interrupt: one writer per link (a heartbeat count per link), or carried by the commands topic"
 
 [[shared]]
-statics = ["main::RADIO_UP_BYTES", "main::RADIO_UP_FRAMES", "main::WANT_DFU",
-           "main::WANT_REBOOT"]
+statics = ["shared::RADIO_UP_BYTES", "shared::RADIO_UP_FRAMES", "shared::WANT_DFU",
+           "shared::WANT_REBOOT"]
 writes = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "link state written by both links: one copy per link"
@@ -959,3 +959,49 @@ statics = ["platform_embassy::pwm::CCR_ADDR", "platform_embassy::pwm::PIN_CODE"]
 writes = ["boot"]
 share = "image"
 # Read by the panic handler (`pwm::stop_all`) on whichever core panics.
+
+# --- the K3 family's own (ADR-0059): its root (`main_k3.rs`) and platform
+# files (`platform-embassy/src/k3/`). One core runs everything (the MAIN
+# R5F), so nothing here is shared across cores.
+
+[[shared]]
+# The board image, linked into the firmware (no flash slot on the R5F).
+statics = ["main_k3::OXI_BOARD_IMAGE"]
+share = "const"
+
+[[shared]]
+# The executors: the I/O one (the RPMsg router and the MAVLink link) and
+# thread mode's (the log writer); started by boot.
+statics = ["main_k3::IO_EXECUTOR", "main_k3::THREAD"]
+writes = ["boot"]
+share = "core"
+
+[[shared]]
+# The loop timer (its overrun count) and the arming edge that releases a
+# watchdog trip; the trip handles the watchdog's FIQ reads and the release
+# flag the next output write takes.
+statics = ["main_k3::WAS_ARMED", "platform_embassy::k3::loop_timer::TIMER",
+           "platform_embassy::k3::pwm::TRIPS", "platform_embassy::k3::pwm::RELEASE"]
+writes = ["boot", "control"]
+share = "core"
+
+[[shared]]
+# The started UART and SPI drivers, lent through a try-lock to the tasks
+# that own a port or a bus, and to the control interrupt (the IMU's SPI).
+statics = ["platform_embassy::k3::uart::UARTS", "platform_embassy::k3::spi::BUSES"]
+writes = ["boot", "control", "log_writer"]
+share = "core"
+work = "the try-lock (k3/slot.rs) refuses a second user on the same core; drivers used from two cores need the controller's driver behind a cross-core lock"
+
+[[shared]]
+# The RPMsg router: its task fills each endpoint's queue, the link reads it.
+statics = ["platform_embassy::k3::rpmsg::ROUTER"]
+writes = ["boot"]
+share = "core"
+
+[[shared]]
+# The one-wire line's counts: no line on the K3, so they stay 0.
+statics = ["platform_embassy::k3::onewire::TICK_MAX_CYCLES",
+           "platform_embassy::k3::onewire::FRAMING_ERRORS"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"

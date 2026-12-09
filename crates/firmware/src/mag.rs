@@ -17,7 +17,7 @@
 //! The bus may be the barometer's: both tasks run on the I/O executor and
 //! an I2C transaction never awaits, so they cannot interleave on the wire.
 //!
-//! H7 family: a compass on the board's SPI bus (the AK09916 inside an
+//! H7 and K3 families: a compass on the board's SPI bus (the AK09916 inside an
 //! ICM-20948, `mag_spi`) is read by the same task, every tick, and its
 //! samples are published while no external compass runs: the external
 //! one comes first (ADR-0033 BC7i). The status line is the external
@@ -60,7 +60,7 @@ const LOST_AFTER: u8 = 25;
 /// The compass bus and the image's choice, built at boot.
 pub struct MagSetup {
     ext: Option<(I2cBus, Sensor)>,
-    #[cfg(oxi_family = "stm32h7")]
+    #[cfg(not(oxi_family = "stm32f4"))]
     int: Option<crate::mag_spi::Internal>,
 }
 
@@ -93,15 +93,15 @@ pub fn setup(b: &BoardImage) -> Option<MagSetup> {
             None
         }
     };
-    #[cfg(oxi_family = "stm32h7")]
+    #[cfg(not(oxi_family = "stm32f4"))]
     let int = crate::mag_spi::setup(b);
-    #[cfg(oxi_family = "stm32h7")]
+    #[cfg(not(oxi_family = "stm32f4"))]
     let none = ext.is_none() && int.is_none();
-    #[cfg(not(oxi_family = "stm32h7"))]
+    #[cfg(oxi_family = "stm32f4")]
     let none = ext.is_none();
     (!none).then_some(MagSetup {
         ext,
-        #[cfg(oxi_family = "stm32h7")]
+        #[cfg(not(oxi_family = "stm32f4"))]
         int,
     })
 }
@@ -146,9 +146,9 @@ type Dev = MagDevice<crate::NoSpi, I2cBus>;
 /// Probe, then read at 50 Hz; never returns.
 #[embassy_executor::task]
 pub async fn task(m: MagSetup, t0_us: u64) -> ! {
-    #[cfg(oxi_family = "stm32h7")]
+    #[cfg(not(oxi_family = "stm32f4"))]
     let MagSetup { mut ext, mut int } = m;
-    #[cfg(not(oxi_family = "stm32h7"))]
+    #[cfg(oxi_family = "stm32f4")]
     let MagSetup { mut ext } = m;
     // The board's mounting in the vehicle, as the control loop took it at
     // boot (the table is published before the tasks start).
@@ -178,14 +178,14 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
             }
             // A second, then probe again; on the H7 the board's compass
             // on SPI is read and published meanwhile.
-            #[cfg(oxi_family = "stm32h7")]
+            #[cfg(not(oxi_family = "stm32f4"))]
             for _ in 0..50 {
                 embassy_time::Timer::after_millis(20).await;
                 if let Some(s) = int.as_mut().and_then(|i| i.tick(stamp(t0_us), &board)) {
                     publish(s);
                 }
             }
-            #[cfg(not(oxi_family = "stm32h7"))]
+            #[cfg(oxi_family = "stm32f4")]
             embassy_time::Timer::after_millis(1000).await;
             continue;
         };
@@ -202,7 +202,7 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
             let t = stamp(t0_us);
             // The board's compass keeps running (ready to take over), its
             // samples unused while the external one answers.
-            #[cfg(oxi_family = "stm32h7")]
+            #[cfg(not(oxi_family = "stm32f4"))]
             let _ = int.as_mut().and_then(|i| i.tick(t, &board));
             match dev.read(t) {
                 Ok(mut s) => {
@@ -234,7 +234,7 @@ pub fn health() -> Option<bool> {
         NONE | NOT_IN_IMAGE => None,
         s => Some(s == RUNNING),
     };
-    #[cfg(oxi_family = "stm32h7")]
+    #[cfg(not(oxi_family = "stm32f4"))]
     let ext = match (ext, crate::mag_spi::health()) {
         (Some(true), _) | (_, Some(true)) => Some(true),
         (None, None) => None,
@@ -248,7 +248,7 @@ pub fn text(t: &mut impl core::fmt::Write) {
     let bus = BUS.load(Ordering::Relaxed);
     let errs = ERRORS.load(Ordering::Relaxed);
     let state = STATE.load(Ordering::Relaxed);
-    #[cfg(oxi_family = "stm32h7")]
+    #[cfg(not(oxi_family = "stm32f4"))]
     if state != RUNNING && crate::mag_spi::text(t) {
         return;
     }

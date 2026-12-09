@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! On-board cost measurement of the estimator's parts, run once at boot
-//! before the control loop starts (DWT cycle counter, 168 MHz). Host
+//! before the control loop starts (the platform's cycle counter,
+//! `platform_embassy::cycles`). Host
 //! timings do not carry over to the F405 (no cache model, different FPU
 //! and memory), so the numbers that matter are measured here.
 
@@ -8,7 +9,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use core_estimator::{Estimator, EstimatorConfig};
 use core_types::{BaroSample, ImuSample, Inputs, SensorId, Timestamp, Vec3};
-use cortex_m::peripheral::DWT;
+use platform_embassy::cycles;
 
 /// Slots of the EKF2 bench (feature `ekf-bench`): prediction min, mean,
 /// worst; fusion min, mean, worst; magnetic lookup mean; the text
@@ -48,9 +49,9 @@ fn baro(t_us: u64) -> BaroSample {
 fn time(n: u32, mut f: impl FnMut()) -> (u32, u32) {
     let (mut sum, mut max) = (0u64, 0u32);
     for _ in 0..n {
-        let c0 = DWT::cycle_count();
+        let c0 = cycles::count();
         f();
-        let c = DWT::cycle_count().wrapping_sub(c0);
+        let c = cycles::count().wrapping_sub(c0);
         sum += u64::from(c);
         max = max.max(c);
     }
@@ -60,12 +61,7 @@ fn time(n: u32, mut f: impl FnMut()) -> (u32, u32) {
 
 /// Measures and keeps the result for [`text`]. ~0.5 s.
 pub fn run() {
-    // SAFETY: enabling the cycle counter; nothing else uses DCB/DWT yet.
-    unsafe {
-        let mut cp = cortex_m::Peripherals::steal();
-        cp.DCB.enable_trace();
-        cp.DWT.enable_cycle_counter();
-    }
+    cycles::start();
     let mut e = Estimator::new(EstimatorConfig::multirotor_default());
     let mut t_us = 0u64;
     let step = |e: &mut Estimator, with_baro: bool, t_us: &mut u64| {
@@ -131,7 +127,7 @@ mod ekf {
     use core_estimator::ekf::state::{ATT, POS, VEL};
     use core_estimator::ekf::{Delayed, STATES, all_states, magmodel};
     use core_types::Vec3;
-    use cortex_m::peripheral::DWT;
+    use platform_embassy::cycles;
 
     const RUNS: u32 = 500;
 
@@ -141,9 +137,9 @@ mod ekf {
         let (mut sum, mut min, mut max) = (0u64, u32::MAX, 0u32);
         for i in 0..RUNS {
             setup(i);
-            let c0 = DWT::cycle_count();
+            let c0 = cycles::count();
             f(i);
-            let c = DWT::cycle_count().wrapping_sub(c0);
+            let c = cycles::count().wrapping_sub(c0);
             sum += u64::from(c);
             min = min.min(c);
             max = max.max(c);

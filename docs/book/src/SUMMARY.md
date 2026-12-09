@@ -53,6 +53,7 @@
   - [Connect a neural network](guides/add-neural-network.md)
   - [First flight and tuning](guides/first-flight-tuning.md)
   - [Sticks from a ground station (MANUAL_CONTROL)](guides/stick-bridge.md)
+  - [The K3 MAVLink bridge (Gemstone O1)](guides/k3-bridge.md)
 
 # Reference
 

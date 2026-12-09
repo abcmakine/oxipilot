@@ -19,8 +19,9 @@ version = "0.0.1"
 edition = "2024"
 rust-version = "1.94"
 publish = false
-# No build script: the generated family constants are the STM32 families'.
-build = false
+# crates/platform-embassy's build script: the K3 family's constants (the
+# pad table) from the MCU tables.
+build = "../platform-embassy/build.rs"
 
 # Its own workspace root (DL246), as crates/platform-embassy has.
 [workspace]
@@ -31,18 +32,20 @@ path = "../platform-embassy/src/lib.rs"
 
 [dependencies]
 core-types = { path = "../core-types" }
-oxi-hal = { path = "../hal" }
+oxi-hal = { path = "../hal", features = ["adc"] }
 oxi-board = { path = "../board", default-features = false }
 oxi-params = { path = "../params" }
 embedded-hal = "1"
-# oxi-hal's serial surface (embedded-io 0.6, ADR-0059 Decision 4); embassy-k3
-# brings its own 0.7, which stays inside src/k3/uart.rs.
-embedded-io = "0.6"
+# The EPWM trip handles' once-set table (src/k3/pwm.rs); embassy-k3's own.
+embassy-sync = "0.9"
 # Git until it is published (ADR-0059 Decision 5): pinned by revision.
 # The chip feature is the MAIN R5F's; the default features bring the
 # start-up code, the generated memory.x, the time driver (DMTimer 2 with
 # the GTC) and the executors the firmware runs on.
 embassy-k3 = { git = "https://github.com/abcmakine/embassy-k3", rev = "e717a99", features = ["am67a-main-r5f"], optional = true }
+
+[build-dependencies]
+oxi-board = { path = "../board", features = ["std"] }
 
 [features]
 # The MCU family; the firmware's mcu-am67a feature enables it.

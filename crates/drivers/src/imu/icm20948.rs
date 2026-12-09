@@ -69,6 +69,7 @@ mod tests {
 > D 100000000            # 100 ms
 > R 0x00 -> 0xEA         # WHO_AM_I
 > W 0x06 0x01            # PWR_MGMT_1: awake, auto clock
+> D 20000000             # wake: 20 ms before any other write
 > W 0x03 0x10            # USER_CTRL: I2C interface off
 > W 0x07 0x00            # PWR_MGMT_2: every axis on
 > W 0x11 0x01            # INT_ENABLE_1: raw data ready
@@ -92,6 +93,20 @@ mod tests {
         let mut d = driver(BOOT);
         assert_eq!(d.init(), Ok(()));
         assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn nothing_is_written_between_the_wake_and_its_wait() {
+        // The Gemstone O1 lost the range writes made right after the wake
+        // (2026-12-09): the wait comes before the next register.
+        let without = BOOT.replace(
+            "> D 20000000             # wake: 20 ms before any other write
+",
+            "",
+        );
+        let mut d = driver(&without);
+        let _ = d.init();
+        assert!(d.release().finish().is_err());
     }
 
     #[test]

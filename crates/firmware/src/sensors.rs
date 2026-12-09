@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Sensor bring-up on the H7 family (ADR-0033 BC7f), from the board image
-//! alone.
+//! Sensor bring-up on the H7 and K3 families (ADR-0033 BC7f, ADR-0059
+//! stage K3), from the board image alone.
 //!
 //! 1. [`power_up`]: the image's sensor rails in file order, every chip
 //!    select high, the settle times (`oxi_board::bringup::plan`), before
@@ -29,7 +29,6 @@ use core::fmt::Write as _;
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use core_types::SensorId;
-use embassy_stm32::pac;
 use oxi_board::bringup::{self, Step};
 use oxi_board::image::{BoardImage, BoardSetup, BusKind, MAX_ALTERNATIVES, NONE, Name, Sensor};
 use oxi_drivers::{BusHandle, DriverError, Imu as _};
@@ -38,6 +37,10 @@ use oxi_mavlink::{StatusText, Text50, severity};
 use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::{I2cBus, I2cSetupError};
 use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
+
+#[cfg_attr(oxi_family = "k3", path = "sensors/imu_i2c_k3.rs")]
+#[cfg_attr(not(oxi_family = "k3"), path = "sensors/imu_i2c.rs")]
+mod imu_i2c;
 
 use crate::{
     BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER,
@@ -87,7 +90,7 @@ pub fn power_up(b: &BoardImage) {
     }
 }
 
-/// Counts one IMU sample (the control loop, H7 only).
+/// Counts one IMU sample (the control loop; not the F4).
 #[inline(always)]
 pub fn count_sample() {
     let _ = IMU_SAMPLES.fetch_add(1, Ordering::Relaxed);
@@ -123,11 +126,7 @@ fn try_imu(b: &BoardImage, s: &Sensor, driver: &str) -> Result<ImuDev, (u8, Opti
     let bus = b.bus_of(s).ok_or((BOOT_IMU_BUS, None))?;
     let handle = match bus.kind {
         BusKind::I2c => {
-            let i2c = I2cBus::init(bus).map_err(|_| (BOOT_IMU_BUS, None))?;
-            platform_embassy::i2c::share_with_interrupt(
-                bus.instance,
-                cortex_m::interrupt::InterruptNumber::number(pac::Interrupt::TIM6_DAC),
-            );
+            let i2c = imu_i2c::bus(bus).ok_or((BOOT_IMU_BUS, None))?;
             BusHandle::I2c(i2c, s.addr)
         }
         _ => {
@@ -213,7 +212,7 @@ impl ErrorType for BaroSpi {
 impl SpiDevice for BaroSpi {
     fn transaction(&mut self, ops: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
         if self.held {
-            cortex_m::interrupt::free(|_| self.dev.transaction(ops))
+            critical_section::with(|_| self.dev.transaction(ops))
         } else {
             self.dev.transaction(ops)
         }

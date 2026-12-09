@@ -2,77 +2,169 @@
 //! SPI of the K3 family (ADR-0059): an McSPI controller, blocking, with
 //! the controller's own chip-select lines.
 //!
-//! The sensor drivers take an embedded-hal 1.0 `SpiDevice` (ADR-0059
-//! Decision 4), the same trait as on the STM32: [`SpiDev`] gives one per
-//! chip select over a shared [`SpiBus`]. The control loop reads the sensors
-//! with blocking transfers (ADR-0059 Decision 6), so the bus is blocking.
+//! The same surface as the STM32's `spi` module: [`SpiBus::init`] from the
+//! board image's bus, [`SpiBus::device`] for one chip select, and
+//! [`SpiDev`] as the embedded-hal 1.0 `SpiDevice` the drivers take
+//! (ADR-0059 Decision 4). The control loop reads the sensors with blocking
+//! transfers (ADR-0059 Decision 6), so the bus is blocking.
 //!
-//! Stage K1 has the bus and the device. Which controller, chip selects and
-//! clocks a board uses comes from its image: todo(K3), with the sensors.
+//! A chip select is a pad signal of the controller (`spi3_cs1` in the MCU
+//! table), not a GPIO: the image's `cs` pin code names it through
+//! `family::SPI_CS`. The controllers are held in [`BUSES`], one slot per
+//! controller of the table (`spi0`..`spi4`); a device's transfer holds its
+//! controller's slot for the transfer's length.
 
-use core::cell::RefCell;
+use embassy_k3::mode::Blocking;
+use embassy_k3::peripherals::{MCSPI0, MCSPI1, MCSPI2, MCU_MCSPI0, MCU_MCSPI1};
+use embassy_k3::spi::{Config, DeviceConfig, Spi};
+use embedded_hal::spi::{Error, ErrorKind, ErrorType, MODE_3, Operation, SpiDevice};
+use oxi_board::image::{Bus, BusKind};
 
-use embassy_k3::Peri;
-use embassy_k3::spi::{Blocking, Config, DeviceConfig, Error, Instance, Spi};
-use embedded_hal::spi::{ErrorType, Operation, SpiDevice};
+use crate::gpio::{Dir, Pin};
+use crate::slot::Slot;
 
-/// One McSPI controller in blocking mode.
+/// The controllers of the MCU table (`spi0`..`spi4`).
+const CONTROLLERS: usize = 5;
+
+/// The clock of a bus set up with [`SpiBus::init`] (the STM32's default
+/// is APB/8, 5 to 10 MHz; the sensors' set-up reads run under 7 MHz).
+const INIT_HZ: u32 = 5_000_000;
+
+/// The started controllers, by the table's number.
+static BUSES: [Slot<Spi<'static, Blocking>>; CONTROLLERS] = [const { Slot::new() }; CONTROLLERS];
+
+/// A transfer did not complete (the controller did not answer, or it is
+/// not started).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SpiTimeout;
+
+impl Error for SpiTimeout {
+    fn kind(&self) -> ErrorKind {
+        ErrorKind::Other
+    }
+}
+
+/// Why a bus could not be set up.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BusError {
+    /// Not an SPI bus, or a controller this MCU does not have or could not
+    /// power.
+    BadInstance,
+    /// A pin of the bus is missing in the image.
+    MissingPin,
+}
+
+/// An McSPI controller with its pads muxed.
+#[derive(Clone, Copy)]
 pub struct SpiBus {
-    spi: Spi<'static, Blocking>,
+    instance: u8,
+    hz: u32,
 }
 
 impl SpiBus {
-    /// Powers controller `peri` and configures it (data line directions).
+    /// Powers and configures the bus described by the image.
     ///
     /// # Errors
-    /// The controller could not be powered.
-    pub fn new<T: Instance>(peri: Peri<'static, T>, config: Config) -> Result<Self, Error> {
-        Ok(Self {
-            spi: Spi::new_blocking(peri, config)?,
-        })
+    /// See [`BusError`].
+    pub fn init(bus: &Bus) -> Result<Self, BusError> {
+        Self::init_max_hz(bus, INIT_HZ).map(|(b, _)| b)
     }
 
-    /// The controller's functional clock, Hz (the ceiling of a device's
-    /// clock).
+    /// Like [`init`](Self::init), with its devices clocked at or under
+    /// `max_hz` (the controller picks the nearest lower clock it can make);
+    /// returns `max_hz` as the clock asked for.
+    ///
+    /// # Errors
+    /// See [`BusError`].
+    pub fn init_max_hz(bus: &Bus, max_hz: u32) -> Result<(Self, u32), BusError> {
+        if bus.kind != BusKind::Spi {
+            return Err(BusError::BadInstance);
+        }
+        let slot = BUSES
+            .get(usize::from(bus.instance))
+            .ok_or(BusError::BadInstance)?;
+        for p in &bus.pins {
+            let pin = Pin::from_code(p.pin).ok_or(BusError::MissingPin)?;
+            // The clock is muxed with its input buffer on: the McSPI
+            // samples its own SCLK.
+            pin.alternate(p.af, Dir::OutputReadBack);
+        }
+        // The table's MOSI pads are the controllers' D0 (the board file
+        // notes the line of each).
+        let config = Config::default();
+        // SAFETY: the board image gives each controller to one bus (the
+        // board lint refuses two), and the firmware does not use
+        // embassy-k3's peripheral singletons for SPI: this is the
+        // controller's only owner.
+        let spi = unsafe {
+            match bus.instance {
+                0 => Spi::new_blocking(MCSPI0::steal(), config),
+                1 => Spi::new_blocking(MCSPI1::steal(), config),
+                2 => Spi::new_blocking(MCSPI2::steal(), config),
+                3 => Spi::new_blocking(MCU_MCSPI0::steal(), config),
+                4 => Spi::new_blocking(MCU_MCSPI1::steal(), config),
+                _ => return Err(BusError::BadInstance),
+            }
+        }
+        .map_err(|_| BusError::BadInstance)?;
+        if !slot.put(spi) {
+            return Err(BusError::BadInstance);
+        }
+        Ok((
+            Self {
+                instance: bus.instance,
+                hz: max_hz,
+            },
+            max_hz,
+        ))
+    }
+
+    /// The device on chip select `cs`: the pad's controller line, muxed
+    /// here. A pad that carries no chip select of this controller gives a
+    /// device whose transfers fail.
     #[must_use]
-    pub fn fclk(&self) -> u32 {
-        self.spi.fclk()
+    pub fn device(self, cs: Pin) -> SpiDev {
+        let line = crate::family::SPI_CS
+            .get(usize::from(cs.code()))
+            .copied()
+            .flatten()
+            .filter(|&(bus, _, _)| bus == self.instance)
+            .map(|(_, line, mode)| {
+                cs.alternate(mode, Dir::Output);
+                line
+            });
+        SpiDev {
+            instance: self.instance,
+            cs: line,
+            config: DeviceConfig {
+                frequency: self.hz,
+                // CPOL 1, CPHA 1: the STM32 bus's mode.
+                mode: MODE_3,
+            },
+        }
     }
 }
 
-/// One chip select of a shared [`SpiBus`].
-pub struct SpiDev<'a> {
-    bus: &'a RefCell<SpiBus>,
-    cs: u8,
+/// One chip on an [`SpiBus`].
+pub struct SpiDev {
+    instance: u8,
+    cs: Option<u8>,
     config: DeviceConfig,
 }
 
-impl<'a> SpiDev<'a> {
-    /// The device on chip select `cs` (0..=3), clocked as `config` says.
-    #[must_use]
-    pub fn new(bus: &'a RefCell<SpiBus>, cs: u8, config: DeviceConfig) -> Self {
-        Self { bus, cs, config }
-    }
-
-    /// Changes the device's clock or mode (a slow clock while a chip is set
-    /// up, the fast one for reads).
-    pub fn set_config(&mut self, config: DeviceConfig) {
-        self.config = config;
-    }
+impl ErrorType for SpiDev {
+    type Error = SpiTimeout;
 }
 
-impl ErrorType for SpiDev<'_> {
-    type Error = Error;
-}
-
-impl SpiDevice for SpiDev<'_> {
-    fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Error> {
-        // A bus already borrowed is a second user in the same context: a
-        // timeout, not a panic (the core's no-panic rule holds here too).
-        let Ok(mut bus) = self.bus.try_borrow_mut() else {
-            return Err(Error::Timeout);
+impl SpiDevice for SpiDev {
+    fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), SpiTimeout> {
+        let (Some(cs), Some(slot)) = (self.cs, BUSES.get(usize::from(self.instance))) else {
+            return Err(SpiTimeout);
         };
-        bus.spi
-            .blocking_transaction(self.cs, &self.config, operations)
+        // A bus held by another user (an interrupt preempting a transfer)
+        // is a timeout, not a wait.
+        slot.with(|spi| spi.blocking_transaction(cs, &self.config, operations))
+            .ok_or(SpiTimeout)?
+            .map_err(|_| SpiTimeout)
     }
 }

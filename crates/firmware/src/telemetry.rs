@@ -308,3 +308,66 @@ pub(crate) fn attitude(o: &Outputs) -> Attitude {
         yawspeed: o.state.gyro_rps.z,
     }
 }
+
+/// The barometer's status line (moved here from `setup.rs`, ADR-0059 K2).
+pub(crate) fn baro_status() -> StatusText {
+    let mut t = TextBuf { b: [0; 50], n: 0 };
+    let errs = BARO_ERRORS.load(Ordering::Relaxed);
+    let _ = match (BARO_STATE.load(Ordering::Relaxed), BARO.latest()) {
+        (BARO_RUNNING, Some(s)) => {
+            // Integers only: float formatting would cost ~10 KB of flash.
+            #[allow(clippy::cast_possible_truncation, reason = "plausible ranges")]
+            let (pa, dc) = (s.pressure_pa as i32, (s.temp_c * 10.0) as i32);
+            let it = IMU_TEMP_DC.load(Ordering::Relaxed);
+            let why = IMU_INIT_DETAIL.load(Ordering::Relaxed);
+            if why != 0 {
+                let (a, b) = ((why >> 8) & 0xFF, why & 0xFF);
+                match why >> 16 {
+                    1 => write!(t, "baro {pa} Pa; imu id want {a:#04x} got {b:#04x}"),
+                    2 => write!(t, "baro {pa} Pa; imu reg {a:#04x} reads {b:#04x}"),
+                    _ => write!(t, "baro {pa} Pa; imu bus error at init"),
+                }
+            } else if it == i32::MIN {
+                write!(t, "baro {pa} Pa; imu: no sample yet")
+            } else {
+                let chip = usize::from(BARO_CHIP.load(Ordering::Relaxed))
+                    .checked_sub(1)
+                    .and_then(|i| BaroDev::IDS.get(i))
+                    .copied()
+                    .unwrap_or("?");
+                write!(
+                    t,
+                    "baro {chip} {pa} Pa {}{}.{} C imu {}{}.{} C err {errs}",
+                    if dc < 0 { "-" } else { "" },
+                    (dc / 10).abs(),
+                    (dc % 10).abs(),
+                    if it < 0 { "-" } else { "" },
+                    (it / 10).abs(),
+                    (it % 10).abs()
+                )
+            }
+        }
+        (BARO_STARTING | BARO_RUNNING, _) => write!(t, "baro: starting, err {errs}"),
+        (BARO_PROBING, _) => write!(
+            t,
+            "baro i2c{}: no barometer answers, probe {errs}",
+            BARO_BUS.load(Ordering::Relaxed)
+        ),
+        (code, _) => write!(
+            t,
+            "baro: {}",
+            match code {
+                BARO_NOT_IN_IMAGE => "not in board image",
+                BARO_NO_BUS => "its bus is not in the image",
+                BARO_BAD_INSTANCE => "bus is not i2c1..3",
+                BARO_BAD_PIN => "bus pin invalid",
+                BARO_NO_DRIVER => "driver not in this firmware",
+                _ => "none",
+            }
+        ),
+    };
+    StatusText {
+        severity: severity::INFO,
+        text: Text50(t.b),
+    }
+}

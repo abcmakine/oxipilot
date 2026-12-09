@@ -509,3 +509,9 @@ marked "not used" was not used on `main` when the log was split
 | DL444 | 2026-12-07 | Coordinator | `core-autopilot` `tests.rs` split by topic into `tests_<topic>.rs` (moves only) |
 | DL445 | 2026-12-08 | Owner | Gemstone O1 (TI AM67A) as a third MCU family: flight controller on the MAIN R5F, Linux as flight computer, MCU R5F supervisor later (ADR-0059) |
 | DL446 | 2026-12-09 | Worker | K3 pins are pads (named in the MCU table, coded by index); EPWM modules are output timers; a table without `[dma]` places no DMA (ADR-0059 K1) |
+| DL447 | 2026-12-09 | Worker | K3 absence files on the STM32 surface (ADR-0059 K2) |
+| DL448 | 2026-12-09 | Worker | The K3 board image is linked into the firmware (ADR-0059 K2) |
+| DL449 | 2026-12-09 | Coordinator | MAVLink transports in family files; K3 refuses reboot commands (ADR-0059 K2) |
+| DL450 | 2026-12-09 | Worker | K3 sensors through the H7's bring-up, now shared; the compass beside the IMU (ADR-0059 K3) |
+| DL451 | 2026-12-09 | Worker | LPS22DF SPI driver from ST's datasheet (ADR-0059 K3) |
+| DL452 | 2026-12-09 | Worker | Log destination `host`: the log over its own RPMsg endpoint into Linux files (ADR-0059 K6) |
