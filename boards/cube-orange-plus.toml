@@ -200,3 +200,12 @@ battery = "PA2"
 current = "PA3"
 
 [log.dest.usb]
+
+# Task placement (ADR-0031 P8b): the GNSS task on the M4, the rest on the
+# M7. Its topics (gnss_fix, gnss_raw, gnss_status, gnss_health) cross the
+# two images in the shared region (`[shared]` of mcu/stm32h757.toml, lane
+# Shm); the M4 image is crates/firmware-m4.
+[placement]
+control = "m7"
+m7 = { io = "*", thread = ["log_writer"] }
+m4 = { io = ["gnss"] }

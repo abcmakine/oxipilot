@@ -11,9 +11,17 @@
 //! without an M4 image leaves the M4 waiting.
 //!
 //! Stage P8a: the M4 image (`crates/firmware-m4`, `src/main_m4.rs`)
-//! starts its HAL with `init_secondary` and counts at [`M4_ALIVE`]; a
-//! status line shows the count. What the option bytes say (BCM4, BCM7, the
-//! M4's boot addresses) is read at boot and shown too.
+//! starts its HAL with `init_secondary` and counts its alive word
+//! (`hal_words`); a status line shows the count. What the option bytes say
+//! (BCM4, BCM7, the M4's boot addresses) is read at boot and shown too.
+//!
+//! Stage P8b: when the placement puts a task on the M4 (the board's
+//! `[placement]`, `cfg(oxi_shm)`), the M7 formats the bus's part of the
+//! shared region and attaches its own ends of the crossing topics
+//! *before* it releases the M4, so the M4 finds the region formatted when
+//! it attaches; the control step publishes its time base in the HAL words
+//! for the M4's samples. The status line adds the M4's state and the
+//! region's.
 
 use core::fmt::Write as _;
 use core::mem::MaybeUninit;
@@ -22,16 +30,13 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_stm32::SharedData;
 use embassy_stm32::pac;
 
+use crate::hal_words;
 use crate::{StatusText, Text50, TextBuf, severity};
 
 /// Embassy's record shared by the two cores' HALs, at the start of the
 /// shared region in both images.
 #[unsafe(link_section = ".oxi_shared")]
 static SHARED_DATA: MaybeUninit<SharedData> = MaybeUninit::uninit();
-
-/// The M4's alive count: a word of the shared region the M4 image
-/// increments (`main_m4.rs`, the same address), past `SharedData`.
-pub(crate) const M4_ALIVE: usize = 0x3800_0100;
 
 /// `FLASH_OPTSR_CUR` read at boot.
 static OPTSR: AtomicU32 = AtomicU32::new(0);
@@ -41,6 +46,9 @@ static BOOT4: AtomicU32 = AtomicU32::new(0);
 static GCR: AtomicU32 = AtomicU32::new(0);
 /// What the release did: 0 not tried, 1 released, 2 no M4 image.
 static RELEASE: AtomicU32 = AtomicU32::new(0);
+/// The shared region's bus part: 0 not used (no topic crosses images),
+/// 1 formatted and this image's topics attached, 2 refused.
+static SHM: AtomicU32 = AtomicU32::new(0);
 
 /// `FLASH_OPTSR_CUR.BCM4` (RM0399): the M4 boots at reset.
 const BCM4: u32 = 1 << 22;
@@ -56,8 +64,32 @@ pub(crate) const LINES: u32 = 2;
 pub(crate) fn init(config: embassy_stm32::Config) -> embassy_stm32::Peripherals {
     read_boot_state();
     let p = embassy_stm32::init_primary(config, &SHARED_DATA);
+    #[cfg(oxi_shm)]
+    format_region();
     release_m4();
     p
+}
+
+/// The M7 owns the region (the control core's image formats it).
+#[cfg(oxi_shm)]
+const _: () = assert!(crate::topic::shm::FORMATS);
+
+/// Formats the bus's part of the shared region for this placement's
+/// layout and attaches this image's ends of the crossing topics. Before
+/// the release: the M4 attaches to a formatted region or waits for one.
+#[cfg(oxi_shm)]
+fn format_region() {
+    use crate::topic::shm;
+    hal_words::write_core_time(0);
+    // SAFETY: `ORIGIN` and `LENGTH` are the bus's part of the MCU table's
+    // `[shared]` region (generated from it): SRAM4 past `hal_bytes`, mapped
+    // by both images, with no section of either image linked into it
+    // (`.oxi_shared` ends below `hal_bytes`; the M4 image's RAM starts past
+    // the region). Called once, here.
+    let words = unsafe { platform_embassy::shared::words(shm::ORIGIN, shm::LENGTH) };
+    let ok = oxi_bus::shm::Region::format(words, shm::LAYOUT)
+        .is_ok_and(|region| crate::gnss::attach(&region).is_ok());
+    SHM.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
 }
 
 fn read_boot_state() {
@@ -89,15 +121,18 @@ fn release_m4() {
         RELEASE.store(2, Ordering::Relaxed);
         return;
     }
-    // SAFETY: the alive word is in the shared region, outside every
-    // section of this image; zeroed before the M4 runs.
-    unsafe { core::ptr::write_volatile(M4_ALIVE as *mut u32, 0) };
+    // Zeroed before the M4 runs; from here the M4 writes them.
+    hal_words::set_m4_alive(0);
+    hal_words::set_m4_state(hal_words::M4State::Starting);
+    hal_words::clear_m7_ready();
     pac::RCC.gcr().modify(|w| w.set_boot_c2(true));
     RELEASE.store(1, Ordering::Relaxed);
 }
 
 /// Status line `k`: 0 the option bytes (at most 47 characters: `cores
-/// bcm4 B bcm7 B m4 ADDR0/ADDR1 gcr G`), 1 the M4 (`m4 released alive N`).
+/// bcm4 B bcm7 B m4 ADDR0/ADDR1 gcr G`), 1 the M4 (at most 47: `m4
+/// released alive N run shm ok`: the release, the alive count, the M4's
+/// state, the region: `ok`, `bad` or `-` when no topic crosses).
 pub(crate) fn text(k: u32) -> StatusText {
     let mut t = TextBuf { b: [0; 50], n: 0 };
     if k == 0 {
@@ -113,14 +148,22 @@ pub(crate) fn text(k: u32) -> StatusText {
             GCR.load(Ordering::Relaxed)
         );
     } else {
-        // SAFETY: a read of the shared alive word (see `release_m4`).
-        let alive = unsafe { core::ptr::read_volatile(M4_ALIVE as *const u32) };
+        let alive = hal_words::m4_alive();
         let state = match RELEASE.load(Ordering::Relaxed) {
             1 => "released",
             2 => "no image",
             _ => "not tried",
         };
-        let _ = write!(t, "m4 {state} alive {alive}");
+        let shm = match SHM.load(Ordering::Relaxed) {
+            1 => "ok",
+            2 => "bad",
+            _ => "-",
+        };
+        let _ = write!(
+            t,
+            "m4 {state} alive {alive} {} shm {shm}",
+            hal_words::m4_state().name()
+        );
     }
     StatusText {
         severity: severity::INFO,

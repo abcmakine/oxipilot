@@ -46,6 +46,7 @@ core-math = { version = "0.0.1", path = "../core-math" }
 core-nn = { version = "0.0.1", path = "../core-nn", optional = true }  # the reference runner, NN-capable images only
 libm = "0.2"
 critical-section = "1.2.0"
+oxi-plain = { path = "../plain", optional = true }  # the plain message types of a two-image MCU (feature shm)
 
 [build-dependencies]
 # build.rs reads and lints the board file named by OXI_BOARD (its
@@ -67,7 +68,12 @@ mcu-stm32h743 = ["embassy-stm32/stm32h743zi", "platform-embassy/stm32h7", "platf
 # STM32H757, the M7 image (Cube Orange+; ADR-0031 P7, ADR-0033 BC8). The
 # `-cm7` chip has no `embassy_stm32::init`: the firmware calls
 # `init_primary` (build.rs emits `oxi_dual_core` from the table's cores).
-mcu-stm32h757 = ["embassy-stm32/stm32h757zi-cm7", "platform-embassy/stm32h7"]
+mcu-stm32h757 = ["embassy-stm32/stm32h757zi-cm7", "platform-embassy/stm32h7", "shm"]
+# Topics that cross images (ADR-0031 P8b): their message types are
+# `oxi_plain::Plain`. On for an MCU with a second image; build.rs refuses a
+# placement with a crossing topic in a build without it. Off, nothing
+# changes: the derives are not compiled.
+shm = ["dep:oxi-plain", "core-types/plain", "oxi-drivers/plain", "oxi-mavlink/plain"]
 # The vehicle classes (DL71, ADR-0052 section 2): one feature per class
 # a board file may list in `[board] classes`; tools/fw-build.sh passes the
 # board's (absent: multirotor). build.rs refuses a build without a class

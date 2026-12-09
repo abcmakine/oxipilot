@@ -2,7 +2,7 @@ count crates/board/src/placement/tests.rs 1
 count crates/firmware/build.rs 2
 count crates/firmware/src/bench.rs 1
 count crates/firmware/src/bench_rescue.rs 1
-count crates/firmware/src/dual_core.rs 5
+count crates/firmware/src/dual_core.rs 4
 count crates/firmware/src/handover.rs 1
 count crates/firmware/src/io.rs 1
 count crates/firmware/src/log/ring.rs 12

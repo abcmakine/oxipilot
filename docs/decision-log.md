@@ -513,3 +513,4 @@ marked "not used" was not used on `main` when the log was split
 | DL-new-h757hal | 2026-12-09 | Worker | H757 `[shared]`: the first 1 KB is the HAL's (`hal_bytes`: embassy's `SharedData`, the M4 alive word, the core time), the bus starts after it |
 | DL-new-icm45686 | 2026-12-09 | Worker | ICM-45686 driver (polled, 1600 Hz, data registers read directly, filter off); the Cube Orange+'s IMUs are ICM-45686 |
 | DL-new-ak09918 | 2026-12-09 | Worker | The `ak09916` driver also takes the AK09918 (`WIA2` 0x0C); the Cube Orange+'s internal compass is `mag0` on I2C4 |
+| DL-new-p8bgnss | 2026-12-09 | Worker | P8b: the Cube Orange+'s GNSS task on the M4, its four topics over the `Shm` lane; `gnss_health` replaces four statics on every board; the M7 formats the region, publishes its core time, says when its pins are set up |

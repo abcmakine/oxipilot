@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	48506 insns	154900 bytes	208 functions
+# total	48643 insns	155144 bytes	211 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -21,7 +21,7 @@ fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::G
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	18	56	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate_inv
@@ -35,7 +35,7 @@ fn	135	440	0	<oxi_drivers::imu::icm45686::Driver<B> as oxi_drivers::imu::Imu>::r
 fn	116	312	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2488	7644	0	TIM6_DAC
+fn	2509	7560	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -75,6 +75,7 @@ fn	16	40	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 fn	10	24	0	core::cell::RefCell<T>::borrow_mut
 fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
 fn	43	102	0	core::ops::range::RangeInclusive<Idx>::contains
+fn	25	60	0	core::option::Option<T>::map_or
 fn	19	48	0	core::ptr::drop_in_place<embassy_sync::mutex::MutexGuard<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,core::option::Option<firmware::plans::Plans>>>
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
@@ -163,7 +164,7 @@ fn	34	118	0	core_types::vec::Vec3::clamp_symmetric
 fn	20	52	0	core_types::vec::Vec3::is_finite
 fn	8	28	0	core_vehicle::Frame::geometry
 fn	58	136	0	core_vehicle::Vehicle::safe_state
-fn	84	222	0	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
+fn	72	190	0	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 fn	19	48	0	embassy_sync::mutex::Mutex<M,T>::try_lock
 fn	11	26	1	embassy_sync::waitqueue::waker_registration::WakerRegistration::wake
 fn	10	32	0	firmware::log::feed::Feed::flush
@@ -191,8 +192,10 @@ fn	121	472	0	libm::math::sinf::sinf
 fn	74	228	3	libm::math::sqrt::sqrtf
 fn	81	328	0	libm::math::tanf::tanf
 fn	44	116	0	memcmp
-fn	77	228	0	oxi_bus::Topic<T,_>::latest
+fn	49	144	0	oxi_bus::Topic<T,_>::latest
 fn	25	76	0	oxi_bus::Topic<T,_>::publish
+fn	113	340	0	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::latest
+fn	18	40	0	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::published
 fn	5	14	0	oxi_drivers::esc::dshot::command_frame
 fn	9	26	0	oxi_drivers::esc::dshot::frame
 fn	38	136	0	oxi_drivers::esc::dshot::throttle
@@ -262,15 +265,17 @@ call	1	TIM6_DAC	core_autopilot::Autopilot::step
 call	1	TIM6_DAC	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
 call	1	TIM6_DAC	core_mission::Mission::get
 call	3	TIM6_DAC	core_types::event::EventQueue::iter
-call	12	TIM6_DAC	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
+call	11	TIM6_DAC	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 call	1	TIM6_DAC	embassy_sync::mutex::Mutex<M,T>::try_lock
 call	2	TIM6_DAC	firmware::log::feed::Feed::flush
 call	1	TIM6_DAC	firmware::log::ring::FrameRing<_>::push
 call	1	TIM6_DAC	firmware::motors::Motors::update
 call	1	TIM6_DAC	firmware::params::hover_autosave
 call	3	TIM6_DAC	fminf
-call	2	TIM6_DAC	oxi_bus::Topic<T,_>::latest
+call	1	TIM6_DAC	oxi_bus::Topic<T,_>::latest
 call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
+call	1	TIM6_DAC	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::latest
+call	1	TIM6_DAC	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::published
 call	2	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 call	2	TIM6_DAC	oxi_log::block::BlockWriter<_>::push
@@ -662,7 +667,7 @@ call	2	core_types::sensor::ImuSample::is_plausible	core_types::vec::Vec3::is_fin
 call	2	core_vehicle::Vehicle::safe_state	__aeabi_memcpy
 call	1	core_vehicle::Vehicle::safe_state	__aeabi_memcpy4
 call	1	core_vehicle::Vehicle::safe_state	core_vehicle::Frame::geometry
-call	7	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref	(cold path)
+call	6	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref	(cold path)
 call	1	embassy_sync::mutex::Mutex<M,T>::try_lock	core::cell::RefCell<T>::borrow_mut
 call	1	firmware::log::feed::Feed::flush	firmware::log::ring::FrameRing<_>::push
 call	1	firmware::log::feed::Feed::flush	oxi_log::block::BlockWriter<_>::finish
@@ -742,11 +747,13 @@ call	1	libm::math::tanf::tanf	__aeabi_f2d
 call	1	libm::math::tanf::tanf	libm::math::k_tanf::k_tanf
 call	1	libm::math::tanf::tanf	libm::math::rem_pio2f::rem_pio2f
 call	1	oxi_bus::Topic<T,_>::latest	(cold path)
-call	2	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy
+call	1	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy
 call	1	oxi_bus::Topic<T,_>::latest	__aeabi_memcpy4
-call	2	oxi_bus::Topic<T,_>::latest	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
+call	1	oxi_bus::Topic<T,_>::latest	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 call	1	oxi_bus::Topic<T,_>::publish	(cold path)
 call	1	oxi_bus::Topic<T,_>::publish	__aeabi_memcpy4
+call	1	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::latest	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::published
+call	1	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::published	core::option::Option<T>::map_or
 call	1	oxi_drivers::esc::dshot::command_frame	oxi_drivers::esc::dshot::frame
 call	1	oxi_drivers::esc::dshot::throttle	(cold path)
 call	1	oxi_drivers::imu::icm42688p::Driver<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction

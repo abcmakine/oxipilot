@@ -62,11 +62,14 @@ m7 = { io = "*", thread = ["log_writer"] }
 # The region both images map: the first 16 KB of SRAM4 in D3 (metadata
 # memory region). Its first 0x400 bytes (`hal_bytes`) are the HAL's own
 # cross-core record, outside the bus's layout: embassy's `SharedData` at
-# the region's origin and the HAL words (the M4 alive count at 0x38000100,
-# the M7's core time at 0x38000108). The bus's cross-image topics (ADR-0031
-# P6) follow from 0x38000400. SRAM4 from 0x38004000 up is the M4 image's
-# own RAM (stage P8a, crates/firmware-m4/build.rs). The M7's MPU marks the
-# region non-cacheable at boot (P8).
+# the region's origin and the HAL words (crates/firmware/src/hal_words.rs:
+# the M4 alive count at 0x38000100, the M4's state at 0x38000104, the M7's
+# core time at 0x38000108..0x38000113, the M7's ready word at 0x38000114).
+# The bus's cross-image topics (ADR-0031 P6) follow from 0x38000400. SRAM4
+# from 0x38004000 up is the M4 image's own RAM (stage P8a,
+# crates/firmware-m4/build.rs). No core caches the region: the M7's data
+# cache is off (ADR-0033 Decision 6), the M4 has none; an MPU entry comes
+# with the data cache.
 [shared]
 region = "SRAM4"
 origin = 0x38000000

@@ -57,6 +57,9 @@ pub mod param_flash;
 #[cfg(feature = "stm32h7")]
 mod periph;
 pub mod pwm;
+#[cfg(feature = "stm32h7")]
+#[path = "h7/shared.rs"]
+pub mod shared;
 #[cfg_attr(feature = "stm32h7", path = "h7/spi.rs")]
 pub mod spi;
 #[cfg_attr(feature = "stm32h7", path = "h7/uart.rs")]

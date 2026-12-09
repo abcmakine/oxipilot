@@ -81,7 +81,7 @@ needs = ["adc"]
 
 [[task]]
 name = "osd"
-reads = ["osd_table", "params_table", "outputs", "gnss_fix"]
+reads = ["osd_table", "params_table", "outputs", "gnss_fix", "gnss_health"]
 needs = ["spi"]
 
 [[task]]
@@ -97,7 +97,7 @@ needs = ["uart"]
 
 [[task]]
 name = "gnss"
-publishes = ["gnss_fix", "gnss_raw", "gnss_status"]
+publishes = ["gnss_fix", "gnss_raw", "gnss_status", "gnss_health"]
 needs = ["uart"]
 
 [[task]]
@@ -125,7 +125,7 @@ needs = ["uart", "gpio"]
 name = "radio_link"     # MAVLink over the syslink radio; spawned with syslink
 publishes = ["commands", "param_changes", "rc_frame", "osd_table", "nn_result_1"]
 reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
-         "gnss_status", "rc_device", "vtx_status", "baro", "traffic",
+         "gnss_status", "gnss_health", "rc_device", "vtx_status", "baro", "traffic",
          "nn_snapshot"]
 started_by = "syslink"
 
@@ -133,7 +133,7 @@ started_by = "syslink"
 name = "mavlink_usb"    # MAVLink over USB: the I/O executor's root
 publishes = ["commands", "param_changes", "rc_frame", "osd_table", "nn_result_1"]
 reads = ["outputs", "params_table", "osd_table", "gnss_fix", "gnss_raw",
-         "gnss_status", "rc_device", "vtx_status", "baro", "traffic",
+         "gnss_status", "gnss_health", "rc_device", "vtx_status", "baro", "traffic",
          "nn_snapshot"]
 needs = ["usb"]
 movable = true
@@ -184,17 +184,33 @@ depth = 1
 type = "core_types::BatterySample"
 depth = 1
 
+# The GNSS topics are plain with their word counts: on a two-image MCU
+# the GNSS task may run on the second core (ADR-0031 P8b, the Cube
+# Orange+'s M4), and every reader of the receiver goes through them.
+
 [topic.gnss_fix]        # gnss::FIX
 type = "core_types::GnssFix"
 depth = 2
+plain = true
+words = 15
 
 [topic.gnss_raw]        # gnss::RAW
 type = "oxi_mavlink::GpsRawInt"
 depth = 1
+plain = true
+words = 14
 
 [topic.gnss_status]     # gnss::STATUS
 type = "oxi_drivers::gnss::ubx::SetupStatus"
 depth = 1
+plain = true
+words = 3
+
+[topic.gnss_health]     # gnss::HEALTH: the port, frame counters, a solution within 2 s
+type = "crate::gnss::Health"
+depth = 1
+plain = true
+words = 3
 
 [topic.mag]             # mag::SAMPLE
 type = "core_types::MagSample"
@@ -432,17 +448,6 @@ statics = ["gnss::RX_BUF"]
 writes = ["gnss"]
 share = "core"
 
-[[shared]]
-statics = ["gnss::BAD", "gnss::NMEA", "gnss::LAST_MS"]
-writes = ["gnss"]
-reads = ["mavlink_usb", "radio_link"]
-share = "image"
-
-[[shared]]
-statics = ["gnss::INSTANCE"]
-writes = ["gnss"]
-reads = ["mavlink_usb", "radio_link", "osd"]
-share = "image"
 
 # log.rs and log/ (the hand-written rings: `Queue`, `FrameRing`, `StreamRing`,
 # each one producer and one consumer with acquire/release indices)
@@ -599,7 +604,8 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["dual_core::OPTSR", "dual_core::BOOT4", "dual_core::GCR", "dual_core::RELEASE"]  # two-core MCUs only (ADR-0031 P7)
+statics = ["dual_core::OPTSR", "dual_core::BOOT4", "dual_core::GCR", "dual_core::RELEASE",
+           "dual_core::SHM"]  # two-core MCUs only (ADR-0031 P7, P8b)
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
@@ -609,6 +615,11 @@ statics = ["dual_core::SHARED_DATA"]  # embassy's record for the second image, i
 writes = ["boot"]
 reads = []
 share = "image"
+
+[[shared]]
+statics = ["main_m4::EXECUTOR"]  # the M4 image's thread-mode executor (ADR-0031 P8b)
+writes = ["boot"]
+share = "core"
 
 [[shared]]
 statics = ["main_m4::OXI_SHARED_DATA"]  # the M4 image's view of the same record (a linker symbol, ADR-0031 P8a)

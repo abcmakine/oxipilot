@@ -812,8 +812,9 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str,
     fs::write(out.join("executors.rs"), lines.join("\n") + "\n").expect("write executors.rs");
 
     let image = core.image;
-    let body =
-        placement::topics_rs(&plan, image).unwrap_or_else(|e| panic!("topic types ({name}): {e}"));
+    shm_cfgs(&plan, image, name);
+    let body = placement::topics_rs_with(&plan, image, Some(REMOTE))
+        .unwrap_or_else(|e| panic!("topic types ({name}): {e}"));
     fs::write(
         out.join("topics.rs"),
         format!(
@@ -821,6 +822,47 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str,
         ),
     )
     .expect("write topics.rs");
+}
+
+/// The type that holds a topic crossing images (`src/remote.rs`): the
+/// attached view once the region is checked, a detached one before.
+const REMOTE: &str = "crate::remote::Remote";
+
+/// The cfgs of the topics that cross images (ADR-0031 P8b): `oxi_shm`
+/// when this image has one, and `oxi_shm_topic = "<name>"` per topic, so
+/// the code that attaches them and the control step's core-time word
+/// exist only in such an image; every other board's code is unchanged.
+/// Such an image needs the feature `shm` (the plain message types).
+fn shm_cfgs(plan: &placement::Resolved, image: u8, name: &str) {
+    let names: Vec<String> = plan
+        .topics
+        .iter()
+        .map(|t| format!("\"{}\"", t.name))
+        .collect();
+    println!("cargo::rustc-check-cfg=cfg(oxi_shm)");
+    // Set by the second image's build (crates/firmware-m4): its clock is
+    // the control core's time in the shared region (`src/hal_words.rs`).
+    println!("cargo::rustc-check-cfg=cfg(oxi_core_time_shared)");
+    println!(
+        "cargo::rustc-check-cfg=cfg(oxi_shm_topic, values({}))",
+        names.join(", ")
+    );
+    let crossing: Vec<&placement::TopicPlan> = plan
+        .topics
+        .iter()
+        .filter(|t| t.lane == placement::TopicLane::Shm && t.images.contains(&image))
+        .collect();
+    if crossing.is_empty() {
+        return;
+    }
+    assert!(
+        env::var_os("CARGO_FEATURE_SHM").is_some(),
+        "{name}: topics cross images, but this build lacks the feature shm (the MCU's mcu-* feature enables it)"
+    );
+    println!("cargo::rustc-cfg=oxi_shm");
+    for t in crossing {
+        println!("cargo::rustc-cfg=oxi_shm_topic=\"{}\"", t.name);
+    }
 }
 
 /// `<kind>_spawns!(start)` alone, for an executor without a root (the NN

@@ -1494,6 +1494,22 @@ pub fn shared_memory_x(mcu: &McuDef) -> Option<String> {
 /// `words` (all of which [`lint`] already rejects; checked again so that
 /// the generator never writes a lane the lint did not allow).
 pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
+    topics_rs_with(plan, image, None)
+}
+
+/// [`topics_rs`], with each `Shm` topic's alias naming `holder` when given:
+/// `pub(crate) type <Name> = <holder><<type>, <depth>>;` instead of the
+/// bare `oxi_bus::Topic<<type>, <depth>, oxi_bus::Shm>`. An `Shm` topic is
+/// a view made at init from the checked region (`Topic::attach`), so a
+/// firmware that keeps its topics in `static`s names a type that holds the
+/// attached view once it exists and a detached one until then (the
+/// firmware's `remote::Remote`, ADR-0031 P8b). The subscriber alias is the
+/// bus's own either way.
+///
+/// # Errors
+///
+/// As [`topics_rs`].
+pub fn topics_rs_with(plan: &Resolved, image: u8, holder: Option<&str>) -> Result<String, String> {
     let mut s = String::new();
     for t in &plan.topics {
         if !(t.images.is_empty() || t.images.contains(&image)) {
@@ -1517,9 +1533,13 @@ pub fn topics_rs(plan: &Resolved, image: u8) -> Result<String, String> {
         } else {
             format!("ends on {}", t.cores.join(", "))
         };
+        let topic = match holder {
+            Some(h) if t.lane == TopicLane::Shm => format!("{h}<{kind}, {depth}>"),
+            _ => format!("::oxi_bus::Topic<{kind}, {depth}, ::oxi_bus::{lane}>"),
+        };
         s.push_str(&format!(
             "\n/// Topic `{}` (tasks.toml): `{kind}`, depth {depth}, lane `{lane}` ({ends}).\n\
-             pub(crate) type {alias} = ::oxi_bus::Topic<{kind}, {depth}, ::oxi_bus::{lane}>;\n\
+             pub(crate) type {alias} = {topic};\n\
              /// A subscriber of [`{alias}`].\n\
              pub(crate) type {alias}Rx<'a> = ::oxi_bus::Subscriber<'a, {kind}, {depth}, ::oxi_bus::{lane}>;\n",
             t.name

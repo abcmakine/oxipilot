@@ -115,8 +115,8 @@ pub(crate) async fn io_main(
             }
         };
         (gnss) => {
-            if let Some((u, rx)) = ports.gnss.as_ref().and_then(gnss::setup) {
-                spawner.spawn(gnss::task(u, rx, t0_us).unwrap());
+            if let Some(port) = ports.gnss.as_ref().and_then(gnss::setup) {
+                spawner.spawn(gnss::task(port, t0_us).unwrap());
             }
         };
         // Only in a build whose board file gives a port the traffic role.
@@ -156,6 +156,11 @@ pub(crate) async fn io_main(
         }};
     }
     io_spawns!(start);
+    // The other image configures its pins from here on (ADR-0031 P8b): the
+    // GPIO registers are shared, and their read-modify-writes from two
+    // cores must not overlap with this image's set-up.
+    #[cfg(oxi_shm)]
+    hal_words::set_m7_ready();
     io_root!(start)
 }
 

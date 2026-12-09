@@ -31,6 +31,8 @@ mod bench_rescue;
 mod dual_core;
 mod escid;
 mod gnss;
+#[cfg(oxi_dual_core)]
+mod hal_words;
 mod handover;
 mod led;
 mod log;
@@ -48,6 +50,8 @@ mod plainbench;
 mod plans;
 mod ports;
 mod rc;
+#[cfg(feature = "shm")]
+mod remote;
 #[cfg(oxi_family = "stm32h7")]
 mod sensors_h7;
 #[cfg(oxi_family = "stm32h7")]
@@ -660,6 +664,10 @@ fn TIM6_DAC() {
     {
         let Some(c) = slot.as_mut() else { return };
         let t = Timestamp::from_micros(now_us.saturating_sub(c.t0_us));
+        // The other image's clock (ADR-0031 P8b): its samples carry this
+        // step's time base.
+        #[cfg(oxi_shm)]
+        hal_words::write_core_time(t.as_micros());
         let mut sample: Option<ImuSample> = None;
         if let Some(imu) = c.imu.as_mut() {
             match imu.read(t) {
