@@ -272,6 +272,11 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     let sensors_first = slots;
                     #[cfg(not(oxi_family = "stm32f4"))]
                     let slots = slots + sensors::LINES;
+                    // A two-core MCU: the option bytes' word on the M4.
+                    #[cfg(oxi_dual_core)]
+                    let cores_slot = slots;
+                    #[cfg(oxi_dual_core)]
+                    let slots = slots + dual_core::LINES;
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
                     let slots = slots + plainbench::LINES;
@@ -290,6 +295,10 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                         #[cfg(not(oxi_family = "stm32f4"))]
                         s if s >= sensors_first && s < sensors_first + sensors::LINES => {
                             sensors::text(s - sensors_first)
+                        }
+                        #[cfg(oxi_dual_core)]
+                        s if s >= cores_slot && s < cores_slot + dual_core::LINES => {
+                            dual_core::text(s - cores_slot)
                         }
                         #[cfg(oxi_traffic)]
                         s if Some(s) == traffic_slot => {

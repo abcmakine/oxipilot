@@ -38,9 +38,46 @@ pub(crate) fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
 
 /// The H7 clock tree from the MCU table's `[clock]` (ADR-0033 BC7d) and
 /// the board image's crystal.
-#[cfg(oxi_family = "stm32h7")]
+#[cfg(all(oxi_family = "stm32h7", not(oxi_dual_core)))]
 pub(crate) fn clocks(hse_mhz: Option<u8>) -> embassy_stm32::Config {
     platform_embassy::clock::config(hse_mhz)
+}
+
+/// The same, with the core supply the board image names (`board.supply`,
+/// the index in `oxi_board::board::SUPPLIES`), on a chip whose power
+/// block has the SMPS. `PWR_CR3` takes one write per power-up and the
+/// board's bootloader makes it first, so this must say what the board is
+/// wired for; a board that does not say gets the chip's reset default.
+#[cfg(oxi_dual_core)]
+pub(crate) fn clocks(hse_mhz: Option<u8>, supply: u8) -> embassy_stm32::Config {
+    use embassy_stm32::rcc::{SMPSSupplyVoltage, SupplyConfig};
+    let mut c = platform_embassy::clock::config(hse_mhz);
+    c.rcc.supply_config = match supply {
+        0 => SupplyConfig::LDO,
+        1 => SupplyConfig::DirectSMPS,
+        2 => SupplyConfig::SMPSLDO(SMPSSupplyVoltage::V1_8),
+        3 => SupplyConfig::SMPSLDO(SMPSSupplyVoltage::V2_5),
+        4 => SupplyConfig::SMPSExternalLDO(SMPSSupplyVoltage::V1_8),
+        5 => SupplyConfig::SMPSExternalLDO(SMPSSupplyVoltage::V2_5),
+        6 => SupplyConfig::SMPSDisabledLDOBypass,
+        _ => SupplyConfig::Default,
+    };
+    // USB from PLL3 Q at 48 MHz (the source the board's own bootloader and
+    // PX4 use) instead of HSI48: PLL1's source and reference (2 MHz),
+    // VCO 384 MHz, Q /8.
+    if let Some(p1) = c.rcc.pll1 {
+        use embassy_stm32::rcc::{Pll, PllDiv, PllMul};
+        c.rcc.pll3 = Some(Pll {
+            source: p1.source,
+            prediv: p1.prediv,
+            mul: PllMul::from_bits(191),
+            divp: None,
+            divq: Some(PllDiv::from_bits(7)),
+            divr: None,
+        });
+        c.rcc.mux.usbsel = embassy_stm32::rcc::mux::Usbsel::PLL3_Q;
+    }
+    c
 }
 
 /// Creates and initialises the IMU named by the image, on the bus kind the

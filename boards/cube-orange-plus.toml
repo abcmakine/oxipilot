@@ -8,9 +8,8 @@
 # (BC8), which has no board on the bench; nothing here was read from a real
 # Orange+.
 #
-# DATA ONLY: no firmware is built for this board (crates/firmware is built
-# for the stm32f405 and refuses this file). boardlint checks it like every
-# board in boards/.
+# Built since 2026-12-09 (stage P7: everything on the M7, the M4 not
+# released); bench rows in docs/bench/cube-orange.md.
 #
 # Source of the wiring: ArduPilot's hwdef for this board (CubeOrangePlus
 # hwdef.dat including CubeOrange/hwdef.inc and sdcard.inc; GPL-3.0), read
@@ -26,14 +25,12 @@
 # so, and the firmware decides by the identity register at boot; there is
 # no ICM-45686 driver yet (boardlint warns).
 #
-# Expressed here but not driven yet: the two MS5611 on SPI (the driver
-# reads I2C only), the FRAM, the heater on the IO co-processor.
+# Expressed here but not driven yet: the FRAM, the heater on the IO co-processor.
 #
 # Not here:
 # - The third IMU on SPI1 (ICM-20649 at PC2 or ICM-45686 at PG1, two
 #   different selects): both selects are held idle; listing it is for when
 #   one of them is chosen on the owner's unit.
-# - The internal compass: AK09916 on I2C4 at 0x0C (no AK09916 driver).
 # - microSD on SDMMC1 (PC8..PC12, PD2): no SDMMC bus kind.
 # - The 8 MAIN outputs (on the IO co-processor, USART6 PC6/PC7).
 # - USB VBUS sense (PA9), the PWM voltage select (PB4), IMU data ready
@@ -52,8 +49,22 @@ mcu = "stm32h757"
 uid = "cube-orange-plus"
 hse_mhz = 24          # hwdef: OSCILLATOR_HZ 24000000
 led = "PE12"          # amber FMU LED, lights when low (open drain in the hwdef)
-app_offset = 0x20000  # the board keeps its serial bootloader in the first 128 KB sector
 supply = "direct_smps"  # hwdef SMPS_PWR: PWR_CR3 = SMPSEN | USB33DEN
+
+# Loaded through the board's shipped bootloader, as the Cube Orange is
+# (ADR-0042 stage 1, ADR-0033 BC7e): nothing writes that bootloader. Read
+# from the owner's unit on 2026-12-09 (GET_DEVICE, read only): bootloader
+# revision 5, board id 1063, 1966080 bytes of application flash (from
+# 0x08020000 over both banks), chip IDCODE 0x20036450.
+[boot]
+rom_entry = "none"
+
+[boot.interim]
+loader = "ardupilot"
+board_id = 1063        # measured 2026-12-09 (the Cube Orange's is 140)
+stay_register = "rtc_bkp0"
+stay_value = 0xB0070001  # the shipped bootloader's hold value, as on the Cube Orange (DL211)
+params = "ram"
 
 [[power]]
 name = "periph_5v"    # hwdef nVDD_5V_PERIPH_EN: low = on
@@ -98,7 +109,7 @@ external = true
 [drivers]
 external = ["mag-common", "baro-common"]
 
-[bus.i2c4]  # internal: AK09916 compass (no driver yet)
+[bus.i2c4]  # internal compass: AK09918 (newer units) or AK09916
 scl = "PF14"
 sda = "PF15"
 
@@ -125,6 +136,17 @@ cs = "PC14"           # hwdef BARO_EXT_CS
 type = "ms5611"
 bus = "spi1"
 cs = "PD7"            # hwdef BARO_CS
+
+# The internal compass on I2C4 (ArduPilot hwdef: AK09916 at 0x0C; PX4
+# starts its ak09916 driver with -I for the AK09918 of the ICM-45686
+# units). The firmware probes every compass driver it has on this bus,
+# this one first. Rotation UNVERIFIED: PX4 gives roll 180, yaw 225, which
+# the eight 90-degree codes cannot say; checked on the bench (CP5).
+[sensor.mag0]
+type = "ak09916"
+bus = "i2c4"
+addr = 0x0C
+rotation = "cw180_flip"  # UNVERIFIED, nearest 90-degree code
 
 [storage.params]
 kind = "fram"
@@ -178,3 +200,12 @@ battery = "PA2"
 current = "PA3"
 
 [log.dest.usb]
+
+# Task placement (ADR-0031 P8b): the GNSS task on the M4, the rest on the
+# M7. Its topics (gnss_fix, gnss_raw, gnss_status, gnss_health) cross the
+# two images in the shared region (`[shared]` of mcu/stm32h757.toml, lane
+# Shm); the M4 image is crates/firmware-m4.
+[placement]
+control = "m7"
+m7 = { io = "*", thread = ["log_writer"] }
+m4 = { io = ["gnss"] }

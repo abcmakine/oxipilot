@@ -33,6 +33,9 @@ oxi-board = { path = "../board", features = ["std"] }
 # `#[path]` in lib.rs; the shared ones read `family.rs` (from build.rs).
 stm32f4 = ["dep:embassy-stm32", "oxi-board/bringup"]
 stm32h7 = ["dep:embassy-stm32", "oxi-board/bringup"]
+# The chip's PLL has the fractional multiplier in embassy-stm32's `Pll`
+# (0.6.0: the STM32H743 only), so the clock setup names the field.
+pll-fracn = []
 # The K3 family (`k3`, ADR-0059) is not a feature of this manifest: it is
 # built from crates/platform-embassy-k3/Cargo.toml, which compiles these
 # sources with the `embassy-k3` git dependency, so that an STM32 build

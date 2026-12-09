@@ -1186,6 +1186,64 @@ then). The start's retries are bounded: up to three `USER_CTRL` writes
 per start, one start a second after a failure. Every status text of the
 board compass fits 50 bytes (the longest failure line is 49).
 
+## P7 on the Cube Orange+ notes (2026-12-09)
+
+Decision rows DL454 and DL453. The owner put a Cube
+Orange+ (STM32H757) on the bench for the dual-core work; ADR-0031 stage
+P7 (everything on the M7) runs on it.
+
+Read from the unit before anything was written (CP1): ArduPilot 4.7.3,
+bootloader revision 5, board id 1063, 1966080 bytes of application flash
+from 0x08020000 over both banks, IDCODE 0x20036450 (the H743's die id;
+the chip cannot be told from the H743 by it). From our firmware's status
+line (CP2): BCM4 0, BCM7 1, the M4's boot addresses 0x08100000 and
+0x10000000. So the M4 does not start at reset: it waits until the M7
+releases it (`RCC_GCR.BOOT_C2`), which is what P8 needs, and its boot
+address is the start of bank 2, inside the shipped bootloader's
+application area (the park stub of BC7d is not needed while BCM4 is 0).
+
+What differs from the H743 build: the `-cm7` chip feature (no
+`embassy_stm32::init`: `init_primary` with embassy's `SharedData`, in
+`.bss` until P8 puts it in SRAM4), the supply from the board image
+(`direct_smps`), and the USB kernel clock. With HSI48 (the H743's
+choice) the OTG FS core was set up completely and still never pulled D+
+up; with PLL3 Q at 48 MHz the board enumerates in about 1 s. Found with a
+bench recorder (the method of the BC7g notes, written again small on the
+branch `diag/cube-plus-rec`, never merged): a dump of 40 words written to
+bank 2, read out one word per boot through GET_CRC.
+
+Open: the IMUs do not answer (CP3).
+
+P8a, the same day (DL455, CP4): the M4 runs. Its image is the
+second build named in "What P8 adds", but from its own manifest
+(`crates/firmware-m4`, entry `crates/firmware/src/main_m4.rs`): the
+`-cm4` chip feature cannot sit beside `-cm7` in one crate's features (the
+K3 family's reason, ADR-0059 Decision 5). Code at 0x08100000, data in
+SRAM4 above embassy's `SharedData` (0x38000000, `.oxi_shared` in both
+link scripts); the M7 releases the M4 after `init_primary` when bank 2
+holds a vector table. Two traps found: the shared section placed after
+`.bss` moved cortex-m-rt's `__ebss` into SRAM4 (the start-up faulted);
+`SharedData` as an uninitialised static of the M4 image let the compiler
+fold the wait for the M7 into an endless loop (a linker symbol now).
+Next: P8b, the `Shm` topics and the HSEM doorbell in the shared region,
+the M4's data in SRAM1-3, the packer carrying both images (the bench
+splices them by hand); P8c, the link and the log on the M4.
+
+Sensors and P8b, the same night (DL457, DL458,
+DL456, DL459; CP3, CP5, CP6). The unit's IMUs are
+ICM-45686s (open question 8: the newer chip), now with a driver of
+their own. The internal compass is an AK09918 on I2C4, read by the
+`ak09916` driver. The `[shared]` region gives its first 1 KB to the
+HAL (`hal_bytes`); the bus starts after it. The GNSS task runs on the
+M4: its topics cross through the region, the M7 formats the region and
+writes its core time there each step, and the M4 stamps its fixes with
+that time. Still to do:
+- the HSEM doorbell (readers poll the topics today);
+- the M4's data in SRAM1-3 (it is in SRAM4 today);
+- a packer that carries both images (the bench uses
+  `tools/bench/dual-pack.py`, called by `cube-flash.sh`);
+- P8c, the link and the log on the M4.
+
 ## Family clean-up plan (FC1..FC6, 2026-12-01)
 
 An audit with no code change (DL364). Decision 1 put the family split

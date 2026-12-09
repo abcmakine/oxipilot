@@ -184,6 +184,7 @@ fn main() {
         ),
     };
     let text = with_cpu_statics(&table, &mcu, &text);
+    let text = with_shared(&table, &mcu, &text);
     // The board image's address for the platform layer
     // (`platform_embassy::board`), from the same layout.
     let text = format!("{text}\n__oxi_board_image = {image:#010x};\n");
@@ -434,6 +435,38 @@ fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> St
     t
 }
 
+/// The region both images of a two-core MCU map (`[shared]`, ADR-0031
+/// P6, ADR-0033 BC8) added to `memory.x`: its MEMORY line and a NOLOAD
+/// output section at its start that takes `.oxi_shared` (embassy's
+/// `SharedData`, `src/dual_core.rs`). The M4 image's link script puts the
+/// same section at the same address; the assert keeps it there. An MCU
+/// without `[shared]` gets nothing.
+fn with_shared(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String {
+    let Some(r) = &table.shared else {
+        return text.to_string();
+    };
+    let end = text
+        .find("MEMORY")
+        .and_then(|m| text[m..].find('}').map(|c| m + c))
+        .unwrap_or_else(|| panic!("mcu/{mcu}.toml: memory.x has no MEMORY block"));
+    let mut t = String::from(&text[..end]);
+    let _ = writeln!(
+        t,
+        "  {} : ORIGIN = {:#010x}, LENGTH = {:#x}  /* [shared]: both images */",
+        r.region, r.origin, r.length
+    );
+    t.push_str(&text[end..]);
+    let _ = write!(
+        t,
+        "\nSECTIONS\n{{\n  .oxi_shared {o:#010x} (NOLOAD) : ALIGN(8)\n  {{\n    \
+         KEEP(*(.oxi_shared .oxi_shared.*));\n  }} > {r}\n}}\nINSERT BEFORE .bss;\n\
+         ASSERT(ADDR(.oxi_shared) == {o:#010x}, \"the shared section moved\");\n",
+        o = r.origin,
+        r = r.region
+    );
+    t
+}
+
 /// The parameter store's slots from the MCU table (`[flash]`,
 /// `[param_store]`, ADR-0034) as a `PARAM_SLOTS` constant; refuses a slot
 /// that overlaps the firmware region of `memory.x`. A table without
@@ -575,6 +608,13 @@ fn firmware_mcu(dir: &Path) -> String {
     // family (clock setup, timer clock enable); never a board or chip name.
     println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\", \"k3\"))");
     println!("cargo::rustc-cfg=oxi_family=\"{family}\"");
+    // An MCU with two cores (the table's `[[core]]` entries): its chip
+    // feature is a per-core one (`-cm7`), whose HAL starts with
+    // `init_primary` and whose power block has the SMPS (ADR-0033 BC8).
+    println!("cargo::rustc-check-cfg=cfg(oxi_dual_core)");
+    if table.core.len() > 1 {
+        println!("cargo::rustc-cfg=oxi_dual_core");
+    }
     name.to_string()
 }
 
@@ -693,8 +733,9 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str,
     fs::write(out.join("executors.rs"), lines.join("\n") + "\n").expect("write executors.rs");
 
     let image = core.image;
-    let body =
-        placement::topics_rs(&plan, image).unwrap_or_else(|e| panic!("topic types ({name}): {e}"));
+    shm_cfgs(&plan, image, name);
+    let body = placement::topics_rs_with(&plan, image, Some(REMOTE))
+        .unwrap_or_else(|e| panic!("topic types ({name}): {e}"));
     fs::write(
         out.join("topics.rs"),
         format!(
@@ -702,6 +743,47 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str,
         ),
     )
     .expect("write topics.rs");
+}
+
+/// The type that holds a topic crossing images (`src/remote.rs`): the
+/// attached view once the region is checked, a detached one before.
+const REMOTE: &str = "crate::remote::Remote";
+
+/// The cfgs of the topics that cross images (ADR-0031 P8b): `oxi_shm`
+/// when this image has one, and `oxi_shm_topic = "<name>"` per topic, so
+/// the code that attaches them and the control step's core-time word
+/// exist only in such an image; every other board's code is unchanged.
+/// Such an image needs the feature `shm` (the plain message types).
+fn shm_cfgs(plan: &placement::Resolved, image: u8, name: &str) {
+    let names: Vec<String> = plan
+        .topics
+        .iter()
+        .map(|t| format!("\"{}\"", t.name))
+        .collect();
+    println!("cargo::rustc-check-cfg=cfg(oxi_shm)");
+    // Set by the second image's build (crates/firmware-m4): its clock is
+    // the control core's time in the shared region (`src/hal_words.rs`).
+    println!("cargo::rustc-check-cfg=cfg(oxi_core_time_shared)");
+    println!(
+        "cargo::rustc-check-cfg=cfg(oxi_shm_topic, values({}))",
+        names.join(", ")
+    );
+    let crossing: Vec<&placement::TopicPlan> = plan
+        .topics
+        .iter()
+        .filter(|t| t.lane == placement::TopicLane::Shm && t.images.contains(&image))
+        .collect();
+    if crossing.is_empty() {
+        return;
+    }
+    assert!(
+        env::var_os("CARGO_FEATURE_SHM").is_some(),
+        "{name}: topics cross images, but this build lacks the feature shm (the MCU's mcu-* feature enables it)"
+    );
+    println!("cargo::rustc-cfg=oxi_shm");
+    for t in crossing {
+        println!("cargo::rustc-cfg=oxi_shm_topic=\"{}\"", t.name);
+    }
 }
 
 /// `<kind>_spawns!(start)` alone, for an executor without a root (the NN

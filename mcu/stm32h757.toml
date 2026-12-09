@@ -26,6 +26,10 @@ source = "stm32-metapac 21.0.0 chip metadata (STM32H757ZI, from ST's STM32CubeMX
 extends = "family/stm32h7"
 # The M7 image (P7); the M4 image of P8 is the same chip with `-cm4`.
 embassy_chip = "stm32h757zi-cm7"
+# DBGMCU_IDCODE: the H74x/H75x die, the same as the H743 (read on the
+# owner's Cube Orange+ through its bootloader, 2026-12-09: 0x20036450).
+dev_id = 0x450
+dev_id_register = 0x5C001000
 
 # --- Cores and the default task placement (ADR-0031) ---
 #
@@ -55,13 +59,22 @@ swi = ["SAI4", "LPTIM5"]
 control = "m7"
 m7 = { io = "*", thread = ["log_writer"] }
 
-# The region both images map for the bus's cross-image topics (ADR-0031
-# P6) and, from P8, embassy's `SharedData`: SRAM4 in D3 (metadata memory
-# region). The M7's MPU marks it non-cacheable at boot (P8).
+# The region both images map: the first 16 KB of SRAM4 in D3 (metadata
+# memory region). Its first 0x400 bytes (`hal_bytes`) are the HAL's own
+# cross-core record, outside the bus's layout: embassy's `SharedData` at
+# the region's origin and the HAL words (crates/firmware/src/hal_words.rs:
+# the M4 alive count at 0x38000100, the M4's state at 0x38000104, the M7's
+# core time at 0x38000108..0x38000113, the M7's ready word at 0x38000114).
+# The bus's cross-image topics (ADR-0031 P6) follow from 0x38000400. SRAM4
+# from 0x38004000 up is the M4 image's own RAM (stage P8a,
+# crates/firmware-m4/build.rs). No core caches the region: the M7's data
+# cache is off (ADR-0033 Decision 6), the M4 has none; an MPU entry comes
+# with the data cache.
 [shared]
 region = "SRAM4"
 origin = 0x38000000
-length = 0x10000
+length = 0x4000
+hal_bytes = 0x400
 
 # The core supply: the H757 has an SMPS step-down converter next to the
 # LDO (embassy `SupplyConfig`; the two SMPS-external-with-LDO-bypass modes
@@ -77,6 +90,20 @@ supplies = [
   "bypass",
 ]
 verified = false
+
+# The H743's two-slot layout (mcu/stm32h743.toml, ADR-0042 part 5): the
+# same flash geometry ([flash] in family/stm32h7.toml). Stage P7 uses
+# only slot A (the firmware at 0x08020000 under the shipped bootloader).
+# Stage P8 puts the M4's image in bank 2, where slot B and the parameter
+# slots are: that package decides the bank's split again.
+[boot_layout]
+name = "H7-AB"
+oxiboot = [0]
+slot_a = [1, 2, 3, 4, 5]
+slot_b = [8, 9, 10, 11, 12, 13]
+board_image = [6]
+boot_record = [7]
+params = [15, 14]
 
 # --- Plans (ADR-0057 NP1) ---
 #

@@ -328,11 +328,11 @@ boot fault `board image needs <class>` and arming is refused.
 
 Which task runs on which core and executor (ADR-0031). A **build-time**
 table like `app_offset`: the firmware is built for it, the board image
-does not carry it (its format is unchanged). Every board in the
-repository is single-core and leaves the section out; it then gets the
-MCU file's `[placement_default]` (on the F405: everything on core `m4`,
-the log writer in thread mode, every other task on the I/O executor). A
-board that wants to be explicit writes:
+does not carry it (its format is unchanged). A board that leaves the
+section out gets the MCU file's `[placement_default]` (on the F405:
+everything on core `m4`, the log writer in thread mode, every other task
+on the I/O executor); every single-core board does. A board that wants to
+be explicit writes:
 
 ```toml
 [placement]
@@ -372,9 +372,20 @@ bus's cross-image (`Shm`) topics are laid out (ADR-0031 P6):
 [shared]
 region = "SRAM4"          # linker region name: upper case, digits, _
 origin = 0x38000000       # word aligned
-length = 0x10000          # bytes, whole words, at least the 8-word header
+length = 0x4000           # bytes, whole words, at least the 8-word header
+hal_bytes = 0x400         # default 0; whole words, below length
 # cacheable = false       # default; true is refused (no cache maintenance)
 ```
+
+`hal_bytes` keeps the region's first bytes for the HAL's own cross-core
+record, outside the bus's layout: on the H757, embassy's `SharedData` at
+the region's origin and the HAL words (`crates/firmware/src/hal_words.rs`:
+the M4's alive count and state, the M7's core time, the M7's ready word)
+up to `0x38000400`. The bus's header and topics start after them;
+the generated `shm::ORIGIN` and `shm::LENGTH` give that part (origin +
+`hal_bytes`, length - `hal_bytes`). With 0 the bus has the whole region.
+The H757's region is SRAM4's first 16 KB; SRAM4 above it is the M4
+image's own RAM.
 
 A single-image MCU (the F405) leaves it out. boardlint checks the
 section on its own and that the cross-image topics fit it; `boardlint -v`
@@ -397,15 +408,61 @@ images ([Shared state outside the
 bus](../architecture/timing.md#shared-state-outside-the-bus)); a topic
 crossing images without `words` (its message's word count) in the
 manifest, on an MCU without `[shared]`, or with the other cross-image
-topics too large for it. No topic of `tasks.toml` is `plain = true` yet
-(the mark says the message type implements `oxi_plain::Plain`), so a
-placement that makes a topic cross cores is refused. The placement also
+topics too large for it. Only the GNSS topics of `tasks.toml` are
+`plain = true` with their `words` (the mark says the message type
+implements `oxi_plain::Plain`), so a placement that makes any other topic
+cross cores is refused. The placement also
 gives each topic its bus lane (`Local` on one core, `Smp` across cores of
 one image, `Shm` across images, laid out in the shared region), from
 which the firmware's topic types are generated. The firmware build handles one core per
 image; how it is generated:
 [Timing](../architecture/timing.md#which-task-runs-where-adr-0031) and
 [Topic types](../architecture/timing.md#topic-types-from-the-placement).
+
+### The Cube Orange+: GNSS on the M4 (ADR-0031 P8b)
+
+The one board with a placement of its own puts the GNSS task on the
+H757's M4 and everything else on the M7:
+
+```toml
+[placement]
+control = "m7"
+m7 = { io = "*", thread = ["log_writer"] }
+m4 = { io = ["gnss"] }
+```
+
+Its four topics (`gnss_fix`, `gnss_raw`, `gnss_status`, `gnss_health`)
+then cross images (lane `Shm`); `boardlint -v` prints their place in
+SRAM4 (75 of the region's 3840 words). Each image is its own build: the
+M7's `crates/firmware` (`tools/fw-build.sh cube-orange-plus`) and the
+M4's `crates/firmware-m4` (`cargo build --release` there; `OXI_BOARD`
+picks another board file). Both run the same join of `tasks.toml`, the
+MCU table and the placement, so they generate the same layout, and both
+compile the same sources for what they share (`src/gnss.rs`,
+`src/remote.rs`, `src/hal_words.rs`). What the builds add for a crossing
+topic:
+
+- the cfgs `oxi_shm` and `oxi_shm_topic = "<name>"` (every other board's
+  code is unchanged), and the feature `shm` (the plain derives), which
+  the H757's `mcu-*` feature turns on;
+- the topic's alias names `remote::Remote<T, N>`, a holder whose
+  `static` stays where the task keeps it (`gnss::FIX`) and dereferences
+  to the attached view once the region is checked, to a detached one
+  before; the code that publishes and reads is the same on every board.
+
+At boot the M7 formats the bus's part of the region and attaches its
+readers, then releases the M4 (`dual_core.rs`); the M4 attaches (a
+bounded wait; a region never formatted, or holding another layout, leaves
+the GNSS off and says so), waits for the M7's ready word (written after
+the M7's I/O tasks set up their pins: the two cores share the GPIO
+ports), and opens the port whose board-file function has the GPS role
+(it has no parameters, so `SERn_FUNC` is not followed). Its solutions are
+stamped with the M7's core time, which the control step writes into the
+HAL words every step, so they compare with the IMU's samples as before.
+The M4's executor runs in thread mode with its time driver on TIM12, an
+interrupt of the M4's NVIC only; the UART keeps the DMA stream the board
+image gives it (`dma1.s6`). The M7's status line shows the M4: `m4
+released alive N run shm ok`.
 
 ## Further LEDs
 

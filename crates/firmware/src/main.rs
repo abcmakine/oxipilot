@@ -25,8 +25,14 @@ mod adsb;
 mod battery;
 mod bdshot;
 mod bench;
+#[cfg(feature = "bench-rescue")]
+mod bench_rescue;
+#[cfg(oxi_dual_core)]
+mod dual_core;
 mod escid;
 mod gnss;
+#[cfg(oxi_dual_core)]
+mod hal_words;
 mod handover;
 mod led;
 mod log;
@@ -44,6 +50,8 @@ mod plainbench;
 mod plans;
 mod ports;
 mod rc;
+#[cfg(feature = "shm")]
+mod remote;
 #[cfg(oxi_family = "stm32h7")]
 mod sensors;
 #[cfg(oxi_family = "stm32h7")]
@@ -227,6 +235,10 @@ fn firmware_line(t: &mut TextBuf) {
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
+    #[cfg(feature = "bench-rescue")]
+    if cfg!(feature = "bench-rescue") {
+        bench_rescue::to_bootloader();
+    }
     // Interrupts off: the control loop stops with everything else, so no
     // DShot frame goes out (an ESC without frames stops its motor) and
     // nothing feeds the watchdog. It resets the MCU within 50 ms, and a
@@ -275,6 +287,8 @@ fn TIM7() {
 
 #[embassy_executor::main]
 async fn main(_thread: Spawner) {
+    #[cfg(feature = "bench-rescue")]
+    bench_rescue::early();
     if layout::APP_START != layout::FLASH_ORIGIN {
         // Linked after a bootloader (OxiBoot, or one the board keeps): the
         // vector table is ours to point to, whatever it left in VTOR.
@@ -299,6 +313,9 @@ async fn main(_thread: Spawner) {
     // The sleep-mode clock enables are not the bootloader's to choose.
     #[cfg(oxi_family = "stm32h7")]
     platform_embassy::clock::run_in_sleep();
+    #[cfg(oxi_dual_core)]
+    let p = dual_core::init(clocks(hse, platform_embassy::board::setup().supply));
+    #[cfg(not(oxi_dual_core))]
     let p = embassy_stm32::init(clocks(hse));
     // Flash accelerator: embassy-stm32 sets only the wait states. At
     // 168 MHz (5 wait states) code that runs from flash is slower without

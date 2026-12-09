@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 core-types.workspace = true
+oxi-plain = { workspace = true, optional = true }
 oxi-hal.workspace = true
 oxi-params.workspace = true
 
@@ -38,3 +39,6 @@ default = []
 # trace infrastructure. For host tests and HIL; it does not go into the
 # firmware.
 mock = []
+# The GNSS set-up status is `oxi_plain::Plain`, so it can be a topic that
+# crosses images (ADR-0031 P6).
+plain = ["dep:oxi-plain", "core-types/plain"]
