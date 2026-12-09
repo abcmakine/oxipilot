@@ -11,7 +11,10 @@ baro set-up, the loop timer), `io.rs` (`io_main`),
 (the step's body), `boot.rs` (boot codes, loop rate, platform fault),
 `install.rs` (image check, control state), `shared.rs` (the statics no
 family owns). Family files: `link/transport.rs` / `link/transport_k3.rs`,
-`commands/reset.rs` / `commands/reset_k3.rs`; the K3 root is `main_k3.rs`
+`commands/reset.rs` / `commands/reset_k3.rs`, `sensors/imu_i2c.rs` /
+`sensors/imu_i2c_k3.rs`. `sensors.rs` (H7 and K3 sensor bring-up) and
+`baro.rs` (the baro task) are shared; `log_host_k3.rs` (the log's RPMsg
+endpoint) is the K3's only; the K3 root is `main_k3.rs`
 (built from `crates/firmware-k3`). They reach
 `main.rs`'s items through `use super::*`, and `main.rs` re-exports them
 (`use link::*;` ...), so `crate::name` paths are unchanged.
