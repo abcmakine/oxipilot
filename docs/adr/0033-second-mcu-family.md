@@ -1188,7 +1188,7 @@ board compass fits 50 bytes (the longest failure line is 49).
 
 ## P7 on the Cube Orange+ notes (2026-12-09)
 
-Decision rows DL-new-h757p7 and DL-new-h757usb. The owner put a Cube
+Decision rows DL454 and DL453. The owner put a Cube
 Orange+ (STM32H757) on the bench for the dual-core work; ADR-0031 stage
 P7 (everything on the M7) runs on it.
 
@@ -1214,7 +1214,7 @@ bank 2, read out one word per boot through GET_CRC.
 
 Open: the IMUs do not answer (CP3).
 
-P8a, the same day (DL-new-h757p8a, CP4): the M4 runs. Its image is the
+P8a, the same day (DL455, CP4): the M4 runs. Its image is the
 second build named in "What P8 adds", but from its own manifest
 (`crates/firmware-m4`, entry `crates/firmware/src/main_m4.rs`): the
 `-cm4` chip feature cannot sit beside `-cm7` in one crate's features (the
@@ -1229,8 +1229,8 @@ Next: P8b, the `Shm` topics and the HSEM doorbell in the shared region,
 the M4's data in SRAM1-3, the packer carrying both images (the bench
 splices them by hand); P8c, the link and the log on the M4.
 
-Sensors and P8b, the same night (DL-new-icm45686, DL-new-ak09918,
-DL-new-h757hal, DL-new-p8bgnss; CP3, CP5, CP6). The unit's IMUs are
+Sensors and P8b, the same night (DL457, DL458,
+DL456, DL459; CP3, CP5, CP6). The unit's IMUs are
 ICM-45686s (open question 8: the newer chip), now with a driver of
 their own. The internal compass is an AK09918 on I2C4, read by the
 `ak09916` driver. The `[shared]` region gives its first 1 KB to the

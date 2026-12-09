@@ -515,10 +515,10 @@ marked "not used" was not used on `main` when the log was split
 | DL450 | 2026-12-09 | Worker | K3 sensors through the H7's bring-up, now shared; the compass beside the IMU (ADR-0059 K3) |
 | DL451 | 2026-12-09 | Worker | LPS22DF SPI driver from ST's datasheet (ADR-0059 K3) |
 | DL452 | 2026-12-09 | Worker | Log destination `host`: the log over its own RPMsg endpoint into Linux files (ADR-0059 K6) |
-| DL-new-h757usb | 2026-12-09 | Worker | H757: USB kernel clock from PLL3 Q (48 MHz), not HSI48 (D+ never came up with HSI48 on the Cube Orange+) |
-| DL-new-h757p7 | 2026-12-09 | Worker | Cube Orange+ stage P7: the H757's M7 image (`init_primary`, direct SMPS from the board image, option-byte line), loaded through the shipped bootloader (board id 1063) |
-| DL-new-h757p8a | 2026-12-09 | Worker | P8a: the M4 image from its own manifest `crates/firmware-m4`, released by the M7, `SharedData` in SRAM4; bench-only `bench-rescue` |
-| DL-new-h757hal | 2026-12-09 | Worker | H757 `[shared]`: the first 1 KB is the HAL's (`hal_bytes`: embassy's `SharedData`, the M4 alive word, the core time), the bus starts after it |
-| DL-new-icm45686 | 2026-12-09 | Worker | ICM-45686 driver (polled, 1600 Hz, data registers read directly, filter off); the Cube Orange+'s IMUs are ICM-45686 |
-| DL-new-ak09918 | 2026-12-09 | Worker | The `ak09916` driver also takes the AK09918 (`WIA2` 0x0C); the Cube Orange+'s internal compass is `mag0` on I2C4 |
-| DL-new-p8bgnss | 2026-12-09 | Worker | P8b: the Cube Orange+'s GNSS task on the M4, its four topics over the `Shm` lane; `gnss_health` replaces four statics on every board; the M7 formats the region, publishes its core time, says when its pins are set up |
+| DL453 | 2026-12-09 | Worker | H757: USB kernel clock from PLL3 Q (48 MHz), not HSI48 (D+ never came up with HSI48 on the Cube Orange+) |
+| DL454 | 2026-12-09 | Worker | Cube Orange+ stage P7: the H757's M7 image (`init_primary`, direct SMPS from the board image, option-byte line), loaded through the shipped bootloader (board id 1063) |
+| DL455 | 2026-12-09 | Worker | P8a: the M4 image from its own manifest `crates/firmware-m4`, released by the M7, `SharedData` in SRAM4; bench-only `bench-rescue` |
+| DL456 | 2026-12-09 | Worker | H757 `[shared]`: the first 1 KB is the HAL's (`hal_bytes`: embassy's `SharedData`, the M4 alive word, the core time), the bus starts after it |
+| DL457 | 2026-12-09 | Worker | ICM-45686 driver (polled, 1600 Hz, data registers read directly, filter off); the Cube Orange+'s IMUs are ICM-45686 |
+| DL458 | 2026-12-09 | Worker | The `ak09916` driver also takes the AK09918 (`WIA2` 0x0C); the Cube Orange+'s internal compass is `mag0` on I2C4 |
+| DL459 | 2026-12-09 | Worker | P8b: the Cube Orange+'s GNSS task on the M4, its four topics over the `Shm` lane; `gnss_health` replaces four statics on every board; the M7 formats the region, publishes its core time, says when its pins are set up |
