@@ -132,7 +132,7 @@ fn transition_matches_numerical_derivative<const N: usize>() {
         // The delta velocity is rotated with the updated attitude (its
         // frame is the period's end, as in EKF2), the transition is taken
         // at the start: the velocity rows differ by the period's rotation,
-        // first order in it (DL-new).
+        // first order in it (DL-new-dvel).
         let ba = x.accel_bias_mps2();
         let u = Vec3::new(
             d.dvel_mps.x - ba.x * d.dt_s,

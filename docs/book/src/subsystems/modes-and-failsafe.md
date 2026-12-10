@@ -479,9 +479,10 @@ ground station sends, so they get the same checks:
   assigned switch with LO >= HI can never be on and refuses arming
   (`RcChannels`). Without a fresh RC frame the kill and return switches
   read off and the return switch's last position is forgotten, so the
-  first frame after a loss is not an edge (PX4); the arm switch is not
-  read then and keeps its last position; the failsafe has the vehicle
-  meanwhile.
+  first frame after a loss is not an edge (PX4). The arm switch is
+  forgotten the same way, in every step without a fresh frame
+  (DL-new-armsw): one raised during the loss does not arm when the link
+  is back, it must be cycled; the failsafe has the vehicle meanwhile.
 
 The channels are read every step, so a change applies at once. OxiDeck
 finds a channel by watching which one moves when the user presses
@@ -496,7 +497,8 @@ at once as STATUSTEXT (`crates/firmware/src/notices.rs`), for example
 RC loss (no frame for `RC_TIMEOUT_T`, or the receiver's failsafe flag) and
 estimator loss in flight lead to SafetyOverride. After an RC loss with a
 height estimate it first holds for `FS_HOLD_T` (RC coming back in that
-time returns the previous mode); then it returns home when home and
+time returns the previous mode; Mission starts the item it was on again,
+with that item's own targets, DL-new-rcmission); then it returns home when home and
 position are known (`can_return`), and otherwise stays in SafetyOverride
 and descends where it is ([landing descent](#landing-descent)), mirroring PX4's failsafe
 chain.
@@ -746,7 +748,9 @@ A critical battery in the air (filtered voltage under `BAT_CRIT_V` a
 cell for 2 s) lands where it is by default (`BAT_CRIT_ACT` 1; 2 returns,
 0 only warns); a landing already under way is kept, an RC-loss Hold or a
 Return is replaced, and neither RC loss nor a geofence breach replaces it
-afterwards. Details: [Battery monitoring](battery.md), ADR-0023.
+afterwards while its mode is flown. A pilot who left it (from the
+battery's Return or Land to another mode) has a later fence breach acted
+on as any other (DL-new-batfence). Details: [Battery monitoring](battery.md), ADR-0023.
 
 A geofence breach in the air forces the configured action (Return, else
 the SafetyOverride landing; or the landing directly with the action
@@ -907,7 +911,10 @@ Near the ground (ADR-0036): in a landing descent within 1 m of the height
 the vehicle was armed at, and through a commanded take-off's ramp, the
 tilt is limited to 12 degrees (PX4's `MPC_TILTMAX_LND`, which PX4 applies
 through its take-off ramp), in the position modes and for the RC nudge in
-Land alike. Flat ground is assumed (the height is the estimate above the
+Land alike. A mode change ends the take-off ramp (DL-new-takeoff): before,
+a change within its 3 s kept the cap and the ground-effect hint for the
+rest of the flight. Mission and Return entered from a manual-throttle mode
+reset the climb integrator, as Land does. Flat ground is assumed (the height is the estimate above the
 arming point).
 
 The land detector does not look at horizontal speed or rotation (PX4 blocks

@@ -143,7 +143,7 @@ Two resets keep the filter running but move its estimate at once:
 
 | Reset | When | `Report` |
 |---|---|---|
-| Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m; `Event::PositionReset { moved_m }` (until 2026-12-02 `EstimatorDiverged`) |
+| Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage); a 2D fix resets north and east only, the height, the down velocity and their covariance kept (DL-new-gnss2d) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m; `Event::PositionReset { moved_m }` (until 2026-12-02 `EstimatorDiverged`) |
 | Heading to the compass | the compass refused for at least `mag_reset_after_us` (5 s) and believable then (see [Compass heading reset](#compass-heading-reset)), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped; `Event::HeadingReset { delta_deg }` |
 
 The vehicle did not move; the estimate did. So the core carries the delta
@@ -654,7 +654,7 @@ Module `core_estimator::ekf`:
 | File | Holds |
 |---|---|
 | `state.rs` | the layout of the four state sets (24, 22 without wind, 18 without the magnetic states, 16 without both; the terrain state in every one), the nominal state, the error injection (attitude as a navigation-frame rotation, the rest additive) |
-| `covariance.rs` | the nominal prediction, the block-form covariance prediction in place (no scratch matrix), the process noise, and a dense `F P F^T` kept only as the tests' and the timing's reference |
+| `covariance.rs` | the nominal prediction (the delta velocity, in the period's end frame, rotated with the updated attitude, as EKF2; DL-new-dvel), the block-form covariance prediction in place (no scratch matrix), the process noise, and a dense `F P F^T` kept only as the tests' and the timing's reference |
 | `fuse.rs` | one scalar fusion: EKF2's innovation gate and variance checks, the Joseph update expanded to O(N^2) on the upper triangle, a gain mask for held states |
 | `output.rs` | the output predictor: every IMU sample carries the output forward, every correction pulls it towards the delayed state with `TAU_VEL` and `TAU_POS` (0.25 s), alignment and resets shift its history |
 | `buffer.rs` | the fixed-size ring (storage 32) of the IMU queue, the observation queues and the output history, with EKF2's "newest at or before the horizon" take |

@@ -181,9 +181,15 @@ fn return_from_stabilize_starts_with_a_clean_climb_integrator() {
     let _ = a
         .climb_ctrl
         .update(3.0, 0.0, 1.0, core_types::SaturationFlags::default());
-    assert_ne!(a.climb_ctrl, core_control::ClimbRateController::multirotor_default());
+    assert_ne!(
+        a.climb_ctrl,
+        core_control::ClimbRateController::multirotor_default()
+    );
     let mut ev = EventQueue::default();
     a.enter_return(t(3_003_000), &mut ev);
     assert_eq!(a.mode(), FlightMode::ReturnToLaunch);
-    assert_eq!(a.climb_ctrl, core_control::ClimbRateController::multirotor_default());
+    assert_eq!(
+        a.climb_ctrl,
+        core_control::ClimbRateController::multirotor_default()
+    );
 }

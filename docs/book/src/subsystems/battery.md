@@ -27,7 +27,10 @@ None of these refuses an arm or triggers anything.
 | Arming | refused while the filtered voltage is under the warning level, without the 2 s (`BatteryLow`, `arm refused: battery low (BAT_WARN_V)`) |
 
 A pack that goes away (under 2.5 V) and comes back starts again: counted,
-levels re-armed. NaN and negative readings are ignored. A sensor that goes
+levels re-armed. Only disarmed: armed, a reading under 2.5 V is a glitch
+and is ignored, since a pack cannot be pulled in flight (before DL-new-batzero
+one such sample set the count to 0 and turned the low and critical levels
+off until disarm). NaN and negative readings are ignored. A sensor that goes
 quiet for 1 s makes the battery unknown; disarmed it is counted again when
 it is back, armed the count is kept (a count taken from a loaded pack would
 be short).

@@ -58,8 +58,13 @@ ceiling at all (review item F1).
 
 ### The breach is kept while it cannot be checked
 
-`Compliance::evaluate` remembers the zone last found outside (`held`). While
-that zone cannot be evaluated (a GNSS dropout outside) the verdict stays
+`Compliance::evaluate` remembers, for each zone slot (radius, ceiling,
+plan), the zone last found outside there (`held`); each is cleared only
+when its own zone is evaluated inside again, so one breach ending does not
+end another that cannot be checked (DL-new-heldzones: with one slot, a
+plan breach, then a ceiling breach, then the plan distance lost back under
+the ceiling declared the fence restored). While
+a held zone cannot be evaluated (a GNSS dropout outside) the verdict stays
 `Outside { zone }`: the action stays in force, a fix that comes back still
 outside raises no second breach, and `restored` comes when that zone is
 evaluated inside again (whatever the other zone says). PX4's fence check

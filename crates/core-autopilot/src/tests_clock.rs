@@ -266,5 +266,8 @@ fn an_imu_that_goes_quiet_right_after_a_re_anchor_is_seen_at_once() {
         }
     }
     let ms = reported_after_ms.expect("the quiet IMU is reported");
-    assert!(ms < 500, "reported {ms} ms after the jump, not when the clock caught up");
+    assert!(
+        ms < 500,
+        "reported {ms} ms after the jump, not when the clock caught up"
+    );
 }

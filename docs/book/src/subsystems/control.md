@@ -62,7 +62,8 @@ behaviour in our code (`StickAccelerationXy` in `core-control`, used by
 - The velocity PI (`HorizontalVelocityController`) gets the shaped
   acceleration as feedforward and has no acceleration limit of its own:
   the tilt limit (`POS_TILT_MAX`, 45 deg, and the take-off cap) bounds it,
-  and its saturation stops the integrator. Before DL122 a fixed 5 m/s²
+  and its saturation stops the integrator from growing; an axis whose
+  error unwinds it still takes the step (DL-new-velint). Before DL122 a fixed 5 m/s²
   (27 deg) limit cut the output without stopping the integrator, which
   is why at 45 deg the integrator wound up during a stop and the vehicle
   was still moving at 0.4 m/s 5 s later (DL80).

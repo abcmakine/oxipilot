@@ -525,7 +525,9 @@ fn a_remote_id_loss_after_a_re_anchored_clock_is_not_hidden() {
     c.reanchor(at(1000));
     let mut failed_at = None;
     for ms in (1000..10_000).step_by(100) {
-        if c.evaluate(at(ms), &fence(0.0, 0.0, 5.0), None).remote_id_failed {
+        if c.evaluate(at(ms), &fence(0.0, 0.0, 5.0), None)
+            .remote_id_failed
+        {
             failed_at = Some(ms);
             break;
         }
