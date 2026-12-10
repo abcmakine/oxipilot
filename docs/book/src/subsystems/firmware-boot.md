@@ -136,11 +136,11 @@ stay where they were. The H7 has three modules of its own: `clock`
 reference made from the board image's crystal or the HSI, 400 MHz at
 VOS1, AHB 200 MHz, every APB 100 MHz, timers 200 MHz, the LDO supply;
 `timer_1mhz` for the control-loop timer), `memory` (I-cache on, the DWT
-unlocked) and `dma` (a DMA1/2 stream behind the DMAMUX). On the H7:
+unlocked) and `dma` (a DMA1/2 stream behind the DMAMUX; the stream's flags are cleared in `LIFCR`/`HIFCR` before it is enabled, as the reference manual asks). On the H7:
 
 | File | What it does |
 |---|---|
-| `h7/uart.rs` | USART v4: polled transmit, circular DMA receive on the stream and request number the board image's S1 block gives the UART; instance, clock enable and kernel clock (for the baud) from the table |
+| `h7/uart.rs` | USART v4: polled transmit, circular DMA receive on the stream and request number the board image's S1 block gives the UART; overrun detection off (`OVRDIS`: a late byte replaces the unread one and no `ORE` is left set, DL-new-h7uart); instance, clock enable and kernel clock (for the baud) from the table |
 | `h7/spi.rs` | SPI v4 master, mode 3, polled, 8-bit `TXDR`/`RXDR` access; kernel clock / 8 by default |
 | `h7/i2c.rs` | I2C v2 master, 400 kHz (`TIMINGR` worked out from the kernel clock), polled with bounded waits, `PE` reset on a stuck bus, the same control-interrupt hold as the F4 |
 | `h7/adc.rs`, `h7/param_flash.rs` | stubs: no ADC reading, no parameter store (the Cube's is its FRAM, later) |
