@@ -456,6 +456,34 @@ fn a_plan_zone_breach_is_held_restored_and_backed_up_like_the_radius() {
 }
 
 #[test]
+fn a_ceiling_breach_ending_does_not_end_a_plan_breach_that_cannot_be_checked() {
+    let mut c = Compliance::new(small());
+    let z = ZONE_PLAN_FIRST + 2;
+    let r = c.evaluate(at(0), &plan_at(z, -2.0, -2.0), None);
+    assert_eq!(r.breached, Some(z));
+    // Above the ceiling too: the ceiling is reported.
+    let up = FenceInput {
+        height_m: 35.0,
+        ..plan_at(z, -3.0, -3.0)
+    };
+    let r = c.evaluate(at(1), &up, None);
+    assert!(r.verdict.geofence.is_outside());
+    // The plan distance is lost and the vehicle comes back under the
+    // ceiling: the plan breach still stands.
+    let lost = FenceInput {
+        plan: PlanDistance::Unknown,
+        ..fence(0.0, 0.0, 10.0)
+    };
+    let r = c.evaluate(at(2), &lost, None);
+    assert!(!r.restored);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Outside { zone: z });
+    // Measured inside (a buffer in) again: restored.
+    let r = c.evaluate(at(3), &plan_at(z, 6.0, 6.0), None);
+    assert!(r.restored);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Inside);
+}
+
+#[test]
 fn unmeasured_plan_zones_are_unknown_and_no_zones_change_nothing() {
     let mut c = Compliance::new(small());
     let r = c.evaluate(at(0), &fence(0.0, 0.0, 10.0), None);

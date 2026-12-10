@@ -159,9 +159,10 @@ pub struct StepResult {
 pub struct Compliance {
     config: ComplianceConfig,
     fence: GeofenceVerdict,
-    /// The zone last found outside, kept while that zone cannot be
-    /// evaluated (`None`: no breach held).
-    held: Option<u8>,
+    /// Per slot (radius, ceiling, plan), the zone last found outside
+    /// there, kept until that zone is evaluated inside again: one breach
+    /// ending does not end another that cannot be evaluated now.
+    held: [Option<u8>; SLOTS],
     /// The backup fence of the breach in force: its zone and the remaining
     /// distance (negative, outside) beyond which the action escalates;
     /// `None` without a breach.
@@ -177,7 +178,7 @@ impl Compliance {
         Self {
             config,
             fence: GeofenceVerdict::Unknown,
-            held: None,
+            held: [None; SLOTS],
             backup: None,
             remote_id: if config.remote_id_required {
                 RemoteIdStatus::Pending
@@ -221,18 +222,16 @@ impl Compliance {
                 0.0
             }
         };
-        if let Some(z) = self.held
-            && remaining
-                .get(slot(z))
-                .copied()
-                .flatten()
-                .is_some_and(|r| r >= back_in(z))
-        {
-            self.held = None;
+        for (held, r) in self.held.iter_mut().zip(remaining.iter()) {
+            if held.is_some_and(|z| r.is_some_and(|r| r >= back_in(z))) {
+                *held = None;
+            }
         }
         self.fence = match classify_remaining(&self.config.geofence, &zones) {
             GeofenceVerdict::Outside { zone } => {
-                self.held = Some(zone);
+                if let Some(h) = self.held.get_mut(slot(zone)) {
+                    *h = Some(zone);
+                }
                 GeofenceVerdict::Outside { zone }
             }
             // Unknown, or inside the evaluated zone while another held one
@@ -241,7 +240,10 @@ impl Compliance {
             | GeofenceVerdict::Inside
             | GeofenceVerdict::Approaching { .. }) => self
                 .held
-                .map_or(v, |zone| GeofenceVerdict::Outside { zone }),
+                .iter()
+                .flatten()
+                .next()
+                .map_or(v, |&zone| GeofenceVerdict::Outside { zone }),
         };
         let breached = match self.fence {
             GeofenceVerdict::Outside { zone } if !was_outside => Some(zone),
@@ -326,7 +328,7 @@ impl Compliance {
     /// Forgets a held breach (the autopilot calls it at the disarm): on the
     /// ground the next evaluation starts from what it can see.
     pub fn clear_breach(&mut self) {
-        self.held = None;
+        self.held = [None; SLOTS];
         self.backup = None;
         if self.fence.is_outside() {
             self.fence = GeofenceVerdict::Unknown;
