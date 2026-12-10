@@ -37,52 +37,6 @@ mod syslink;
 mod version;
 mod vtx;
 
-use core::cell::UnsafeCell;
-use core::fmt::Write as _;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
-
-use core_autopilot::{Autopilot, Config};
-use core_math::QuatExt;
-#[cfg(oxi_family = "stm32f4")]
-use core_types::SensorId;
-use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
-use embassy_executor::Spawner;
-#[cfg(oxi_family = "stm32f4")]
-use embassy_stm32::rcc::{
-    AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllPDiv, PllPreDiv, PllQDiv, PllSource,
-    Sysclk,
-};
-#[cfg(oxi_family = "stm32f4")]
-use embassy_stm32::time::Hertz;
-use embassy_stm32::{pac, peripherals, usb};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::pipe::Pipe;
-use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
-use embassy_usb::driver::EndpointError;
-#[cfg(oxi_family = "stm32f4")]
-use oxi_board::image::BusKind;
-use oxi_board::image::{BoardImage, NONE};
-use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-#[cfg(oxi_family = "stm32f4")]
-use oxi_drivers::BusHandle;
-use oxi_drivers::usb::{InWatch, OutState, OutWatch};
-use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
-use oxi_hal::Watchdog as _;
-use oxi_log::download::{Reply, Request};
-use oxi_mavlink::{
-    Attitude, CommandAck, CommandInt, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData,
-    LogEntry, LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
-    cmd, encode, mode_flag, result, severity, state,
-};
-#[cfg(oxi_family = "stm32f4")]
-use platform_embassy::gpio::Pin;
-use platform_embassy::i2c::I2cBus;
-#[cfg(oxi_family = "stm32f4")]
-use platform_embassy::spi::SpiBus;
-use platform_embassy::spi::SpiDev;
-use static_cell::StaticCell;
-
 /// Link layout written by `build.rs` (ADR-0042 OB3): slot A of the MCU
 /// table's `[boot_layout]`, or the flash region moved up by the
 /// `board.app_offset` of a board not on a layout.
@@ -94,10 +48,6 @@ mod layout {
 mod metadata {
     include!(concat!(env!("OUT_DIR"), "/metadata.rs"));
 }
-/// This image's own code (`targets/stm32/`).
-#[path = "targets/stm32/mod.rs"]
-mod target;
-use target::*;
 mod baro;
 mod boot;
 mod commands;
@@ -105,14 +55,10 @@ mod control;
 mod install;
 mod link;
 mod shared;
+/// This image's own code (`targets/stm32/`).
+#[path = "targets/stm32/mod.rs"]
+mod target;
 mod telemetry;
-use baro::*;
-use boot::*;
-use commands::*;
-use install::*;
-use link::*;
-use shared::*;
-use telemetry::*;
 /// The bus topics' types (ADR-0031 P4), written by `build.rs` from
 /// `tasks.toml` and the placement: per topic a `Topic` alias with the
 /// manifest's message type, depth and the lane its ends need, and its

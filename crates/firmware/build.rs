@@ -261,7 +261,7 @@ fn main() {
              /// The layout's name (`[boot_layout] name`; empty: none).\n\
              pub const LAYOUT: &str = \"{layout_name}\";\n\
              /// What starts this firmware.\n\
-             pub const STARTER: crate::Starter = crate::Starter::{starter};\n\
+             pub const STARTER: crate::boot::Starter = crate::boot::Starter::{starter};\n\
              /// The request word that keeps the bootloader on USB.\n\
              pub const STAY_WORD: u32 = {stay:#x};\n\
              /// The board image's address (also `__oxi_board_image`).\n\

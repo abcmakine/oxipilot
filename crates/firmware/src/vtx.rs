@@ -74,7 +74,9 @@ struct Want {
 
 fn want(levels: &Levels) -> Option<Want> {
     let table = crate::params::TABLE.latest()?;
-    let armed = crate::OUTPUTS.latest().is_some_and(|o| o.is_armed());
+    let armed = crate::shared::OUTPUTS
+        .latest()
+        .is_some_and(|o| o.is_armed());
     let (band, channel) = (table.vtx.band, table.vtx.channel);
     let direct = u16::try_from(table.vtx.freq_mhz).ok().filter(|f| *f > 0);
     let from_table = vtx::table_mhz(band, channel);

@@ -24,6 +24,7 @@
 //! tunnel (ADR-0024 D2).
 
 use core::cell::RefCell;
+
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 use core_types::{BatterySample, SensorId, Timestamp};
@@ -31,10 +32,12 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::pipe::Pipe;
 use oxi_board::image::NONE;
+
 use oxi_crtp::link::{Received, Session};
 use oxi_crtp::syslink::{self, MAX_FRAME, Parser};
 use oxi_crtp::tunnel::{self, TxQueue};
 use platform_embassy::gpio::Pin;
+
 use platform_embassy::uart::{DmaRx, Uart};
 use static_cell::StaticCell;
 
@@ -232,8 +235,8 @@ pub fn text(t: &mut impl core::fmt::Write) {
         RADIO_RX.load(Ordering::Relaxed),
         DOWN.lock(|q| q.borrow().dropped()),
         UP_LOST.load(Ordering::Relaxed),
-        crate::RADIO_UP_BYTES.load(Ordering::Relaxed),
-        crate::RADIO_UP_FRAMES.load(Ordering::Relaxed),
-        crate::gcs_heartbeats()
+        crate::shared::RADIO_UP_BYTES.load(Ordering::Relaxed),
+        crate::shared::RADIO_UP_FRAMES.load(Ordering::Relaxed),
+        crate::shared::gcs_heartbeats()
     );
 }

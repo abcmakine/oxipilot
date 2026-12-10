@@ -107,7 +107,7 @@ fn write_layout(out: &Path, mcu: &oxi_board::mcu::McuDef) {
             "/// The board file's `board.app_offset`: none on this family (no flash).\n\
              pub const APP_OFFSET: usize = 0;\n\
              /// What starts this firmware: Linux's remoteproc, no loader of ours.\n\
-             pub const STARTER: crate::Starter = crate::Starter::Direct;\n\
+             pub const STARTER: crate::boot::Starter = crate::boot::Starter::Direct;\n\
              /// The chip's ROM loader: none the R5F can jump to.\n\
              pub const ROM_LOADER: Option<u32> = None;\n\
              /// No parameter store yet (ADR-0059 Decision 8, stage K4).\n\

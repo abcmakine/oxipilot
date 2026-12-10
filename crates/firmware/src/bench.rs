@@ -56,7 +56,10 @@ fn time(n: u32, mut f: impl FnMut()) -> (u32, u32) {
         max = max.max(c);
     }
     let avg = u32::try_from(sum / u64::from(n.max(1))).unwrap_or(u32::MAX);
-    (avg / crate::CYCLES_PER_US, max / crate::CYCLES_PER_US)
+    (
+        avg / crate::boot::CYCLES_PER_US,
+        max / crate::boot::CYCLES_PER_US,
+    )
 }
 
 /// Measures and keeps the result for [`text`]. ~0.5 s.
@@ -150,7 +153,7 @@ mod ekf {
 
     /// Cycles to whole µs, rounded.
     fn us(c: u32) -> u32 {
-        c.saturating_add(crate::CYCLES_PER_US / 2) / crate::CYCLES_PER_US
+        c.saturating_add(crate::boot::CYCLES_PER_US / 2) / crate::boot::CYCLES_PER_US
     }
 
     fn imu(i: u32) -> ImuDelta {

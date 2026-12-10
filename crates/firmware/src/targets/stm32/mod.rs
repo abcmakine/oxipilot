@@ -21,7 +21,24 @@
 //! reads the IMU and calls `Autopilot::step()` - no async. Embassy runs only
 //! USB I/O.
 
-use super::*;
+use crate::boot::{BOOT_NO_HSE, BOOT_NO_IMAGE, BOOT_OK, FW_CRC, LOOP_HZ, Starter, load_params};
+use crate::commands::core_reset;
+use crate::install::{fits_this_firmware, install_ctrl};
+#[cfg(feature = "nn")]
+use crate::nn;
+#[cfg(oxi_family = "stm32h7")]
+use crate::sensors;
+#[cfg(oxi_family = "stm32h7")]
+use crate::sensors::{setup_baro, setup_imu};
+#[cfg(oxi_family = "stm32f4")]
+use crate::shared::NoSpi;
+use crate::shared::{BARO_NOT_IN_IMAGE, BOOT, HANG_TEST, OVERRUNS, RESET, SKIP_NEXT};
+use crate::target::io::{UsbPeri, io_main};
+#[cfg(oxi_family = "stm32f4")]
+use crate::target::setup::{BaroProbe, setup_baro, setup_imu};
+use crate::target::setup::{clocks, start_loop_timer};
+use crate::telemetry::TextBuf;
+use crate::{battery, bench, control, layout, led, log, mag, osd, ports};
 
 #[cfg(feature = "bench-rescue")]
 mod bench_rescue;
@@ -39,54 +56,18 @@ pub(crate) mod reset;
 mod store_h7;
 pub(crate) mod transport;
 
-use core::cell::UnsafeCell;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::Ordering;
 
-use core_autopilot::{Autopilot, Config};
-use core_math::QuatExt;
-#[cfg(oxi_family = "stm32f4")]
-use core_types::SensorId;
-use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
 use embassy_executor::Spawner;
 use embassy_stm32::pac::interrupt;
-#[cfg(oxi_family = "stm32f4")]
-use embassy_stm32::rcc::{
-    AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllPDiv, PllPreDiv, PllQDiv, PllSource,
-    Sysclk,
-};
-#[cfg(oxi_family = "stm32f4")]
-use embassy_stm32::time::Hertz;
 use embassy_stm32::{bind_interrupts, pac, peripherals, usb};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::pipe::Pipe;
-use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
-use embassy_usb::driver::EndpointError;
 use oxi_board::fwstamp;
-#[cfg(oxi_family = "stm32f4")]
-use oxi_board::image::BusKind;
-use oxi_board::image::{BoardImage, NONE};
-use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-#[cfg(oxi_family = "stm32f4")]
-use oxi_drivers::BusHandle;
-use oxi_drivers::usb::{InWatch, OutState, OutWatch};
-use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
-use oxi_hal::Watchdog as _;
-use oxi_log::download::{Reply, Request};
-use oxi_mavlink::{
-    Attitude, CommandAck, CommandInt, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData,
-    LogEntry, LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, Message,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
-    cmd, encode, mode_flag, result, severity, state,
-};
-#[cfg(oxi_family = "stm32f4")]
-use platform_embassy::gpio::Pin;
+use oxi_board::image::NONE;
+use oxi_drivers::BaroDevice;
+use oxi_mavlink::{Heartbeat, Message};
 use platform_embassy::i2c::I2cBus;
-#[cfg(oxi_family = "stm32f4")]
-use platform_embassy::spi::SpiBus;
-use platform_embassy::spi::SpiDev;
-use static_cell::StaticCell;
 
 bind_interrupts!(struct Irqs {
     OTG_FS => usb::InterruptHandler<peripherals::USB_OTG_FS>;
@@ -104,8 +85,6 @@ pub(crate) type BaroDev = BaroDevice<sensors::BaroSpi, I2cBus>;
 pub(crate) type BaroStart = BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
 pub(crate) type BaroStart = sensors::BaroProbe;
-#[cfg(oxi_family = "stm32h7")]
-use sensors::{setup_baro, setup_imu};
 
 /// The log destinations this family writes (ADR-0028).
 pub(crate) const LOG_DESTS: [u8; 2] = [oxi_board::logdest::FLASH, oxi_board::logdest::USB];
@@ -121,12 +100,9 @@ static FW_STAMP: fwstamp::Stamp = fwstamp::Stamp::PLACEHOLDER;
 include!(concat!(env!("OUT_DIR"), "/placement.rs"));
 // The modules that start tasks, declared after `placement.rs` so its
 // start-list macros are in scope there.
-mod io;
-mod setup;
-mod usb_io;
-pub(crate) use io::*;
-pub(crate) use setup::*;
-pub(crate) use usb_io::*;
+pub(crate) mod io;
+pub(crate) mod setup;
+pub(crate) mod usb_io;
 /// Where this firmware starts in flash (its vector table).
 const FLASH_BASE: usize = layout::APP_START;
 /// Firmware region from there (slot A less the header and the TLV room).
@@ -280,7 +256,7 @@ async fn main(_thread: Spawner) {
     check_firmware();
     bench::run();
     #[cfg(feature = "plain-bench")]
-    plainbench::run();
+    crate::plainbench::run();
 
     // ADR-0033 BC7f: the sensor rails and idle chip selects, before any
     // bus is probed.

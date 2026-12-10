@@ -37,35 +37,6 @@ mod syslink;
 mod telemetry;
 mod version;
 mod vtx;
-use baro::*;
-use boot::*;
-use commands::*;
-use install::*;
-use link::*;
-use shared::*;
-use telemetry::*;
-
-use core::cell::UnsafeCell;
-use core::fmt::Write as _;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
-
-use core_autopilot::{Autopilot, Config};
-use core_math::QuatExt;
-use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
-use oxi_board::image::BoardImage;
-use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
-use oxi_hal::Watchdog as _;
-use oxi_log::download::{Reply, Request};
-use oxi_mavlink::{
-    Attitude, CommandAck, CommandInt, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData,
-    LogEntry, LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
-    cmd, encode, mode_flag, result, severity, state,
-};
-use platform_embassy::i2c::I2cBus;
-use platform_embassy::spi::SpiDev;
-use static_cell::StaticCell;
 
 /// What the firmware reads of its layout (`build.rs`): no parameter slots
 /// yet, the plans' capacities, and no starter of ours.
@@ -85,4 +56,3 @@ mod topic {
 /// This image's own code (`targets/k3/`).
 #[path = "targets/k3/mod.rs"]
 mod target;
-use target::*;

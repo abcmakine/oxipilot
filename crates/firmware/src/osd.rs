@@ -22,14 +22,17 @@
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use core_math::ext::QuatExt as _;
+
 use core_types::{FlightMode, GnssFixType, ParamId, ParamValue as Value};
 use oxi_drivers::osd::Standard;
+
 use oxi_drivers::osd::max7456::{Max7456, OSDM_RESET};
 use oxi_mavlink::{Name16, ParamValue, param_type};
 use oxi_osd::settings::{self, COMPONENT_ID, Video};
 use oxi_osd::{Attitude, Fix, Gnss, Link, Screen, Snapshot};
 use platform_embassy::gpio::Pin;
 use platform_embassy::param_flash;
+
 use platform_embassy::spi::{SpiBus, SpiDev};
 
 /// MAVLink component of the OSD settings (`MAV_COMP_ID_OSD`).
@@ -220,7 +223,7 @@ pub async fn task(s: Setup) -> ! {
                 }
             }
             // Flight time: armed time of the current flight.
-            let o = crate::OUTPUTS.latest();
+            let o = crate::shared::OUTPUTS.latest();
             let armed = o.as_ref().is_some_and(core_types::Outputs::is_armed);
             let now = now_us();
             match (armed, armed_at_us) {
@@ -270,9 +273,9 @@ fn snapshot(o: Option<&core_types::Outputs>, flown_s: u32) -> Snapshot<'static> 
     };
     let warning = if mode == FlightMode::SafetyOverride {
         Some("failsafe")
-    } else if crate::BATTERY_LOW.load(Ordering::Relaxed) {
+    } else if crate::shared::BATTERY_LOW.load(Ordering::Relaxed) {
         Some("low battery")
-    } else if let Some(r) = crate::prearm_refusal() {
+    } else if let Some(r) = crate::telemetry::prearm_refusal() {
         Some(crate::notices::reason(r))
     } else if crate::gnss::port().is_some()
         && o.is_some_and(|o| !o.state.flags.supports_position_control())

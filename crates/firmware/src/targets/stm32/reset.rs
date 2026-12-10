@@ -4,7 +4,11 @@
 //! test. Moved here from `commands.rs` unchanged (ADR-0059 K2); the K3
 //! family's answer is `targets/k3/reset.rs`.
 
-use super::*;
+use embassy_stm32::pac;
+
+use crate::boot::Starter;
+use crate::layout;
+use crate::shared::{TO_BOOTLOADER, TO_ROM_LOADER};
 
 /// The firmware restarts its own core: reboot commands are carried out.
 pub(crate) const RESET_BY_COMMAND: bool = true;

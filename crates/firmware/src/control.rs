@@ -8,7 +8,22 @@
 //! (`platform_embassy::cycles`), the timer and its overrun flag stay with
 //! the interrupt that calls this.
 
-use super::*;
+use core::sync::atomic::Ordering;
+use core_types::{ImuSample, Inputs, Timestamp};
+
+use oxi_drivers::Imu as _;
+use oxi_hal::Watchdog as _;
+
+use crate::boot::{CYCLES_PER_US, loop_hz, power_hold};
+#[cfg(any(oxi_family = "stm32h7", oxi_family = "k3"))]
+use crate::sensors;
+use crate::shared::{
+    BARO, BARO_STEP_MAX_US, BATTERY_LOW, CTRL, EVENT_OUTPUTS, GCS_HEARTBEATS, IMU_ERRORS,
+    IMU_TEMP_DC, LOAD_MAX_PERCENT, LOAD_PERCENT, LOOP_LAST_US, LOOP_MAX_US, OUTPUTS,
+    PLAIN_STEP_MAX_US, PREARM, PREARM_ARMED, PREARM_MS, PREARM_OK, PREARM_REFUSED, WORST, YAW_OSC,
+    YAW_OSC_MAX,
+};
+use crate::{battery, bdshot, escid, gnss, log, mag, notices, params, plans, rc};
 
 /// One control step. Inlined into the timer interrupt, so the step's
 /// machine code is the one it had there (ADR-0026, gate `hotpath`). The

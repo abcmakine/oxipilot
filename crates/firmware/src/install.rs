@@ -2,10 +2,25 @@
 //! Installing the control state the loop runs on, no MCU family's own:
 //! the board image check (classes, loop rate) and the vehicle, the core
 //! with its config, the log feed and the outputs put in [`CTRL`] before
-//! the loop timer starts. Moved here from `setup.rs` unchanged (ADR-0059
-//! K2); `main.rs` re-exports it (`use install::*`).
+//! the loop timer starts (ADR-0059 K2).
 
-use super::*;
+use core::sync::atomic::Ordering;
+use core_autopilot::{Autopilot, Config};
+use core_types::ResetCause;
+
+use oxi_board::image::BoardImage;
+use oxi_board::load::{LoadWindow, steps_in_ms};
+
+use crate::boot::{
+    BOOT_APP_OFFSET, BOOT_CLASS_MULTIROTOR, BOOT_CLASS_PLANE, BOOT_LOOP_RATE, loop_hz,
+    platform_fault,
+};
+#[cfg(feature = "nn")]
+use crate::nn;
+#[cfg(feature = "class-plane")]
+use crate::shared::VEHICLE_MAV_TYPE;
+use crate::shared::{COMMANDS, CTRL, Ctrl, ImuDev, MOTOR_COUNT, YawOsc};
+use crate::{layout, log, motors, params, plans};
 
 /// The vehicle classes this firmware was built with, one `class-*`
 /// feature each (DL71, ADR-0052 section 2).

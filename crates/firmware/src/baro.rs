@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The barometer task: the chip probed by its id, then read at its rate.
 
-use super::*;
+use core::sync::atomic::Ordering;
+#[cfg(oxi_family = "stm32f4")]
+use core_types::SensorId;
+use core_types::Timestamp;
+
+use oxi_drivers::Baro as _;
+#[cfg(oxi_family = "stm32f4")]
+use oxi_drivers::BusHandle;
+
+#[cfg(oxi_family = "stm32f4")]
+use crate::shared::BARO_PROBING;
+use crate::shared::{BARO, BARO_CHIP, BARO_ERRORS, BARO_RUNNING, BARO_STATE};
+use crate::target::{BaroDev, BaroStart};
 
 /// Probes the candidates every 100 ms until one answers by its chip id.
 #[cfg(oxi_family = "stm32f4")]
-pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
+pub(crate) async fn start_baro(p: crate::target::setup::BaroProbe) -> BaroDev {
     let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
         core::array::from_fn(|i| p.candidates[i].as_str());
     let mut bus = BusHandle::I2c(p.bus, p.addr);

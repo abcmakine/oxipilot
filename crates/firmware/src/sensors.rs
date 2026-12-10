@@ -26,24 +26,27 @@
 //! board compass on SPI in every state (`mag_spi::line`).
 
 use core::fmt::Write as _;
+
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use core_types::SensorId;
+
 use oxi_board::bringup::{self, Step};
 use oxi_board::image::{BoardImage, BoardSetup, BusKind, MAX_ALTERNATIVES, NONE, Name, Sensor};
 use oxi_drivers::{BusHandle, DriverError, Imu as _};
 use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
 use oxi_mavlink::{StatusText, Text50, severity};
 use platform_embassy::gpio::Pin;
+
 use platform_embassy::i2c::{I2cBus, I2cSetupError};
 use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
 
 use crate::target::imu_i2c;
-
 use crate::{
-    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER,
-    BARO_NOT_IN_IMAGE, BOOT, BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMU, BOOT_OK,
-    BaroDev, IMU_INIT_DETAIL, ImuDev, TextBuf,
+    boot::BOOT_IMU_BUS, boot::BOOT_IMU_DRIVER, boot::BOOT_IMU_INIT, boot::BOOT_NO_IMU,
+    boot::BOOT_OK, shared::BARO_BAD_INSTANCE, shared::BARO_BAD_PIN, shared::BARO_CHIP,
+    shared::BARO_ERRORS, shared::BARO_NO_BUS, shared::BARO_NO_DRIVER, shared::BARO_NOT_IN_IMAGE,
+    shared::BOOT, shared::IMU_INIT_DETAIL, shared::ImuDev, target::BaroDev, telemetry::TextBuf,
 };
 
 /// IMU samples read by the control loop.

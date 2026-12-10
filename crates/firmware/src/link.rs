@@ -4,9 +4,39 @@
 //! dispatch. The transports are the target's (`targets/stm32/transport.rs`,
 //! `targets/k3/transport.rs`).
 
-use super::*;
+use core::fmt::Write as _;
+use core::sync::atomic::Ordering;
 
-pub(crate) use crate::target::transport::*;
+use oxi_log::download::{Reply, Request};
+use oxi_mavlink::{
+    CommandInt, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry, LogRequestData,
+    LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, ParamRequestList,
+    ParamRequestRead, ParamSet, Parser, SetMode, StatusText, Text50, cmd, encode, result, severity,
+};
+
+#[cfg(oxi_traffic)]
+use crate::adsb;
+use crate::boot::FW_CRC;
+use crate::commands::{handle_command, is_armed, send_ack};
+#[cfg(feature = "nn")]
+use crate::nn;
+#[cfg(any(oxi_family = "stm32h7", oxi_family = "k3"))]
+use crate::sensors;
+use crate::shared::{
+    BARO_STEP_MAX_US, BENCH, GCS_HEARTBEATS, IMU_ERRORS, MAV_TYPE_GCS, MOTOR_COUNT, NO_RID,
+    OUTPUTS, PLAIN_STEP_MAX_US, RADIO_UP_BYTES, RADIO_UP_FRAMES, WANT_DFU, WANT_REBOOT,
+};
+use crate::target::firmware_line;
+use crate::target::reset::reboot;
+use crate::target::transport::{RX_CHUNK, RX_LINES, Transport, WriteError, write};
+use crate::telemetry::{
+    TextBuf, attitude, baro_status, extra_text, heartbeat, height_message, load_text,
+    prearm_refusal, status, sys_status, timing, worst_text, yaw_osc_text,
+};
+use crate::{
+    bdshot, bench, escid, gnss, log, mag, motors, notices, osd, params, plans, ports, rc, syslink,
+    vtx,
+};
 
 pub(crate) const VEHICLE: Endpoint = Endpoint {
     sysid: 1,
@@ -274,17 +304,17 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     #[cfg(oxi_dual_core)]
                     let cores_slot = slots;
                     #[cfg(oxi_dual_core)]
-                    let slots = slots + target::dual_core::LINES;
+                    let slots = slots + crate::target::dual_core::LINES;
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
-                    let slots = slots + plainbench::LINES;
+                    let slots = slots + crate::plainbench::LINES;
                     let turn = if bench { second / 2 } else { second };
                     let slot = turn % slots;
                     let st = match slot {
                         #[cfg(feature = "plain-bench")]
-                        s if s + plainbench::LINES >= slots => {
+                        s if s + crate::plainbench::LINES >= slots => {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
-                            plainbench::text(&mut t, s + plainbench::LINES - slots);
+                            crate::plainbench::text(&mut t, s + crate::plainbench::LINES - slots);
                             StatusText {
                                 severity: severity::INFO,
                                 text: Text50(t.b),
@@ -295,8 +325,10 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                             sensors::text(s - sensors_first)
                         }
                         #[cfg(oxi_dual_core)]
-                        s if s >= cores_slot && s < cores_slot + target::dual_core::LINES => {
-                            target::dual_core::text(s - cores_slot)
+                        s if s >= cores_slot
+                            && s < cores_slot + crate::target::dual_core::LINES =>
+                        {
+                            crate::target::dual_core::text(s - cores_slot)
                         }
                         #[cfg(oxi_traffic)]
                         s if Some(s) == traffic_slot => {

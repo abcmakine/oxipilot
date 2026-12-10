@@ -2,10 +2,14 @@
 //! The boot status no MCU family owns: what starts the firmware, the
 //! boot codes and their texts, the loop rate the board image asks for,
 //! the parameters loaded at boot, and the platform-fault answer arming
-//! and the status texts share. Moved here from `main.rs` unchanged
-//! (ADR-0059 K2); `main.rs` re-exports it (`use boot::*`).
+//! and the status texts share (ADR-0059 K2).
 
-use super::*;
+use core::sync::atomic::{AtomicU8, AtomicU16, Ordering};
+
+use oxi_board::load::DEFAULT_LOOP_HZ;
+
+use crate::shared::{BENCH, BOOT, NO_RID};
+use crate::{osd, params, syslink};
 
 /// Whether external power holds the motor outputs: the power co-processor
 /// reports the vehicle charging or on USB power (ADR-0024 section 8).

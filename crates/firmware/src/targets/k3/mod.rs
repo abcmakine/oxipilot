@@ -9,34 +9,30 @@
 //! the I/O executor with the RPMsg link to Linux (`transport.rs`) and the
 //! log's endpoint (`log_host.rs`).
 
-use super::*;
+use crate::baro::baro_task;
+use crate::boot::{BOOT_LOOP_RATE, BOOT_NO_IMAGE, BOOT_OK, LOOP_HZ, load_params};
+use crate::commands::is_armed;
+use crate::install::{fits_this_firmware, install_ctrl};
+use crate::shared::{
+    BARO_NOT_IN_IMAGE, BARO_STARTING, BARO_STATE, BOOT, HANG_TEST, OVERRUNS, RESET,
+};
+use crate::target::transport::{rpmsg_link, rpmsg_router};
+use crate::telemetry::TextBuf;
+use crate::{bench, control, log, mag, sensors};
 
 pub(crate) mod imu_i2c;
 mod log_host;
 pub(crate) mod reset;
 pub(crate) mod transport;
 
-use core::cell::UnsafeCell;
 use core::fmt::Write as _;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
+use core_types::ResetCause;
 
-use core_autopilot::{Autopilot, Config};
-use core_math::QuatExt;
-use core_types::{FlightMode, ImuSample, Inputs, Outputs, ResetCause, Timestamp};
 use embassy_k3::executor::{Executor, InterruptExecutor, SOFT_IRQ};
 use oxi_board::image::BoardImage;
-use oxi_board::load::{DEFAULT_LOOP_HZ, LoadWindow, OVERLOAD_PERCENT, steps_in_ms};
-use oxi_drivers::{Baro, BaroDevice, Imu, ImuDevice};
-use oxi_hal::Watchdog as _;
-use oxi_log::download::{Reply, Request};
-use oxi_mavlink::{
-    Attitude, CommandAck, CommandInt, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData,
-    LogEntry, LogRequestData, LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl,
-    ParamRequestList, ParamRequestRead, ParamSet, Parser, SetMode, StatusText, SysStatus, Text50,
-    cmd, encode, mode_flag, result, severity, state,
-};
+use oxi_drivers::BaroDevice;
 use platform_embassy::i2c::I2cBus;
-use platform_embassy::spi::SpiDev;
 use static_cell::StaticCell;
 
 /// The board image of the board file the image was built for (`build.rs`).

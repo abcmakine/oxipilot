@@ -5,7 +5,17 @@
 //! reads are reached through [`Transport`]'s methods, so the loop is the
 //! same on every family.
 
-use super::*;
+use core::sync::atomic::Ordering;
+
+use embassy_stm32::{peripherals, usb};
+use embassy_usb::driver::EndpointError;
+use oxi_mavlink::StatusText;
+
+use crate::link::mavlink_link;
+use crate::syslink;
+use crate::target::usb_io::{
+    USB_ABORTS, USB_LINES, USB_PACKET, USB_RX, USB_RX_BYTES, UsbTx, usb_rx_text, write_packet,
+};
 
 /// Bytes the link loop reads at a time: one USB packet.
 pub(crate) const RX_CHUNK: usize = USB_PACKET;

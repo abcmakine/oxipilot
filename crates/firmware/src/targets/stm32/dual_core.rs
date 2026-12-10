@@ -25,13 +25,15 @@
 
 use core::fmt::Write as _;
 use core::mem::MaybeUninit;
+
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use embassy_stm32::SharedData;
-use embassy_stm32::pac;
+use embassy_stm32::{SharedData, pac};
 
-use crate::hal_words;
-use crate::{StatusText, Text50, TextBuf, severity};
+use crate::target::hal_words;
+use crate::telemetry::TextBuf;
+
+use oxi_mavlink::{StatusText, Text50, severity};
 
 /// Embassy's record shared by the two cores' HALs, at the start of the
 /// shared region in both images.
