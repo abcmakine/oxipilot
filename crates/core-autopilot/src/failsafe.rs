@@ -219,9 +219,13 @@ impl Autopilot {
     ///
     /// The return altitude is `RTL_RETURN_ALT` above the home altitude; if the vehicle is already
     /// higher, it returns at the current altitude without descending. The vertical-speed
-    /// integrator is not reset (hover thrust is kept, no sag
-    /// at entry).
+    /// integrator is kept from a height mode (hover thrust is kept, no sag
+    /// at entry) and reset from a manual-throttle one, whose controller
+    /// has not been running.
     pub(crate) fn enter_return(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.manual_throttle() {
+            self.climb_ctrl.reset();
+        }
         let st = self.estimator.state(t);
         self.nav.begin_return(
             t,

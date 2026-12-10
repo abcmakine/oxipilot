@@ -171,3 +171,19 @@ fn an_rc_loss_in_mission_resumes_the_item_it_was_on() {
     assert_eq!(a.mission_index(), 0);
     assert_eq!((a.pos_sp_ne, a.alt_sp), target);
 }
+
+#[test]
+fn return_from_stabilize_starts_with_a_clean_climb_integrator() {
+    use super::tests::flying_with_position;
+    let mut a = flying_with_position(1000);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // An integrator left over from an earlier height mode.
+    let _ = a
+        .climb_ctrl
+        .update(3.0, 0.0, 1.0, core_types::SaturationFlags::default());
+    assert_ne!(a.climb_ctrl, core_control::ClimbRateController::multirotor_default());
+    let mut ev = EventQueue::default();
+    a.enter_return(t(3_003_000), &mut ev);
+    assert_eq!(a.mode(), FlightMode::ReturnToLaunch);
+    assert_eq!(a.climb_ctrl, core_control::ClimbRateController::multirotor_default());
+}
