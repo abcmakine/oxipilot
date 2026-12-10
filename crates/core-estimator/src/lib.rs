@@ -1602,16 +1602,22 @@ impl Estimator {
         let before = self.nav.p;
         // The filter keeps contradicting GNSS: position and velocity are reset to GNSS,
         // the related covariance rows/columns are cleared and rebuilt
-        // with the measurement uncertainty.
-        self.nav.p = y;
-        self.nav.v = g.vel_ned_mps;
-        for i in IV..IP + 3 {
+        // with the measurement uncertainty. A 2D fix has no height: the
+        // down position and velocity, and their rows, are kept.
+        if dims == 3 {
+            self.nav.p = y;
+            self.nav.v = g.vel_ned_mps;
+        } else {
+            self.nav.p = Vec3::new(y.x, y.y, self.nav.p.z);
+            self.nav.v = Vec3::new(g.vel_ned_mps.x, g.vel_ned_mps.y, self.nav.v.z);
+        }
+        for i in (0..dims).flat_map(|a| [IV + a, IP + a]) {
             for j in 0..N {
                 let _ = self.cov.set(i, j, 0.0);
                 let _ = self.cov.set(j, i, 0.0);
             }
         }
-        for i in 0..3 {
+        for i in 0..dims {
             let sd = if i == 2 { pos_sd_v } else { pos_sd_h };
             let _ = self.cov.set(IP + i, IP + i, sd * sd);
             let _ = self.cov.set(IV + i, IV + i, vel_sd * vel_sd);
