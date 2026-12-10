@@ -205,6 +205,12 @@ impl Monitor {
                 continue;
             }
             if v < PRESENT_V {
+                if armed {
+                    // A pack cannot be pulled in flight: a zero is a
+                    // glitch, not a reading (a silence that lasts is the
+                    // timeout below, which keeps the count).
+                    continue;
+                }
                 // No pack: everything starts again with the next one.
                 *self = Self {
                     last_t: Some(s.t),
@@ -701,6 +707,22 @@ mod tests {
         assert_eq!(seen.detected, 0, "{seen:?}");
         assert_eq!(m.cells(), 6);
         assert_eq!(m.level(), Level::Ok);
+    }
+
+    #[test]
+    fn a_zero_reading_in_the_air_does_not_switch_the_low_battery_off() {
+        let mut m = Monitor::new();
+        let _ = feed(&mut m, 0, 3000, |_| 24.0);
+        assert_eq!(m.cells(), 6);
+        // Armed, one sample of 0 V (an ADC glitch), then the pack runs low.
+        let _ = m.update(at(3000), &[sample(3000, 0.0)], TH, true);
+        assert_eq!(m.cells(), 6);
+        let seen = feed_as(&mut m, 3100, 20_000, true, 100, |_| 6.0 * 3.2);
+        assert_eq!(seen.criticals, 1, "{seen:?}");
+        assert!(m.is_critical());
+        // Disarmed, a reading under 2.5 V is still "no pack".
+        let _ = m.update(at(20_000), &[sample(20_000, 0.0)], TH, false);
+        assert_eq!(m.cells(), 0);
     }
 
     #[test]
