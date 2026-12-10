@@ -468,6 +468,10 @@ impl<P: Port> Imu for Bmi088<P> {
         self.port.acc_read(ACC_DATA, &mut a)?;
         let mut g = [0u8; 6];
         self.port.gyr_read(GYRO_DATA, &mut g)?;
+        // The status is read once only, so the data alone decide.
+        if super::stuck_high(&a) && super::stuck_high(&g) {
+            return Err(DriverError::BusStuckHigh);
+        }
         if self.temp_countdown == 0 {
             self.read_temp()?;
             self.temp_countdown = TEMP_EVERY;
@@ -682,5 +686,17 @@ mod tests {
             ACC_POWER_DELAY_NS.div_ceil(I2C_READ_MIN_NS) * I2C_READ_MIN_NS >= ACC_POWER_DELAY_NS
         );
         assert_eq!(ACC_POWER_DELAY_NS.div_ceil(I2C_READ_MIN_NS), 5);
+    }
+
+    #[test]
+    fn data_stuck_at_all_ones_is_a_bus_fault_not_a_sample() {
+        let t = format!(
+            "{}> R 0x03 -> 0x80\n> R 0x12 -> 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF\n> @0x69 R 0x02 -> 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF\n",
+            i2c_boot()
+        );
+        let mut d = Driver::new(TraceI2c::new(&t, 0x18), 0x18, SensorId(0));
+        d.init().unwrap();
+        assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::BusStuckHigh));
+        assert_eq!(d.release().finish(), Ok(()));
     }
 }
