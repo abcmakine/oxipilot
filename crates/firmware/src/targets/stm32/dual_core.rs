@@ -10,7 +10,7 @@
 //! address holds a vector table whose stack pointer lies in RAM: a load
 //! without an M4 image leaves the M4 waiting.
 //!
-//! Stage P8a: the M4 image (`crates/firmware-m4`, `src/main_m4.rs`)
+//! Stage P8a: the M4 image (`crates/firmware-m4`, `src/targets/m4/`)
 //! starts its HAL with `init_secondary` and counts its alive word
 //! (`hal_words`); a status line shows the count. What the option bytes say
 //! (BCM4, BCM7, the M4's boot addresses) is read at boot and shown too.

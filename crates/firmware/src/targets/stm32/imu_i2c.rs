@@ -9,7 +9,7 @@ use platform_embassy::i2c::I2cBus;
 
 /// The bus the control loop reads the IMU on; `None` when it does not
 /// come up.
-pub(super) fn bus(bus: &Bus) -> Option<I2cBus> {
+pub(crate) fn bus(bus: &Bus) -> Option<I2cBus> {
     let i2c = I2cBus::init(bus).ok()?;
     platform_embassy::i2c::share_with_interrupt(
         bus.instance,

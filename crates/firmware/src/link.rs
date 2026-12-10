@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! MAVLink link handling, the same on every transport: the link loop,
 //! the telemetry stream, log download, parameters and the frame
-//! dispatch. The transports are the MCU family's (`link/transport.rs`,
-//! `link/transport_k3.rs`).
+//! dispatch. The transports are the target's (`targets/stm32/transport.rs`,
+//! `targets/k3/transport.rs`).
 
 use super::*;
 
-#[cfg_attr(oxi_family = "k3", path = "link/transport_k3.rs")]
-mod transport;
-pub(crate) use transport::*;
+pub(crate) use crate::target::transport::*;
 
 pub(crate) const VEHICLE: Endpoint = Endpoint {
     sysid: 1,
@@ -276,7 +274,7 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                     #[cfg(oxi_dual_core)]
                     let cores_slot = slots;
                     #[cfg(oxi_dual_core)]
-                    let slots = slots + dual_core::LINES;
+                    let slots = slots + target::dual_core::LINES;
                     // Feature `plain-bench`: the bus lane costs, last.
                     #[cfg(feature = "plain-bench")]
                     let slots = slots + plainbench::LINES;
@@ -297,8 +295,8 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                             sensors::text(s - sensors_first)
                         }
                         #[cfg(oxi_dual_core)]
-                        s if s >= cores_slot && s < cores_slot + dual_core::LINES => {
-                            dual_core::text(s - cores_slot)
+                        s if s >= cores_slot && s < cores_slot + target::dual_core::LINES => {
+                            target::dual_core::text(s - cores_slot)
                         }
                         #[cfg(oxi_traffic)]
                         s if Some(s) == traffic_slot => {

@@ -33,7 +33,7 @@ pub(crate) fn control_tick() {
         // The other image's clock (ADR-0031 P8b): its samples carry this
         // step's time base.
         #[cfg(oxi_shm)]
-        hal_words::write_core_time(t.as_micros());
+        crate::target::hal_words::write_core_time(t.as_micros());
         let mut sample: Option<ImuSample> = None;
         if let Some(imu) = c.imu.as_mut() {
             match imu.read(t) {

@@ -4,9 +4,7 @@
 
 use super::*;
 
-#[cfg_attr(oxi_family = "k3", path = "commands/reset_k3.rs")]
-mod reset;
-pub(crate) use reset::*;
+pub(crate) use crate::target::reset::*;
 
 /// The core command a `COMMAND_LONG` asks for: arm and disarm
 /// (`COMPONENT_ARM_DISARM`, param1 exactly 1 or 0) or a flight mode

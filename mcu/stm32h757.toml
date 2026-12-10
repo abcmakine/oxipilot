@@ -62,7 +62,7 @@ m7 = { io = "*", thread = ["log_writer"] }
 # The region both images map: the first 16 KB of SRAM4 in D3 (metadata
 # memory region). Its first 0x400 bytes (`hal_bytes`) are the HAL's own
 # cross-core record, outside the bus's layout: embassy's `SharedData` at
-# the region's origin and the HAL words (crates/firmware/src/hal_words.rs:
+# the region's origin and the HAL words (crates/firmware/src/targets/stm32/hal_words.rs:
 # the M4 alive count at 0x38000100, the M4's state at 0x38000104, the M7's
 # core time at 0x38000108..0x38000113, the M7's ready word at 0x38000114).
 # The bus's cross-image topics (ADR-0031 P6) follow from 0x38000400. SRAM4

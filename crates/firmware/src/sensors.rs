@@ -19,7 +19,7 @@
 //!    with interrupts held off around each transaction ([`BaroSpi`]), so
 //!    the control step never cuts into it.
 //!
-//! The F4 family keeps its own `setup_imu` and `setup_baro` in `main.rs`,
+//! The F4 family keeps its own `setup_imu` and `setup_baro` in `targets/stm32/setup.rs`,
 //! unchanged (its boards have no S1 data and one IMU each; the F405 binary
 //! stays as it was). [`text`] adds three status lines: the IMU chosen, its
 //! sample count and each probe's result; the barometer chosen; the
@@ -38,9 +38,7 @@ use platform_embassy::gpio::Pin;
 use platform_embassy::i2c::{I2cBus, I2cSetupError};
 use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
 
-#[cfg_attr(oxi_family = "k3", path = "sensors/imu_i2c_k3.rs")]
-#[cfg_attr(not(oxi_family = "k3"), path = "sensors/imu_i2c.rs")]
-mod imu_i2c;
+use crate::target::imu_i2c;
 
 use crate::{
     BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER,
@@ -96,7 +94,7 @@ pub fn count_sample() {
     let _ = IMU_SAMPLES.fetch_add(1, Ordering::Relaxed);
 }
 
-/// What the driver saw, in `IMU_INIT_DETAIL`'s form (as `main.rs`).
+/// What the driver saw, in `IMU_INIT_DETAIL`'s form (as `targets/stm32/setup.rs`).
 fn detail(e: DriverError) -> u32 {
     match e {
         DriverError::WhoAmI { expected, got } => {

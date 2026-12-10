@@ -179,6 +179,6 @@ impl<const N: usize> FrameRing<N> {
 /// all-zero at start: in the MCU table's spare CPU-only region when it has
 /// one (the F405's CCM RAM, DL401; `build.rs`), in `.bss` otherwise.
 // SAFETY: a `.bss`-kind section: the value is all zero (`new`), which the
-// start-up zeroes (`handover.rs`) or cortex-m-rt does (`.bss`).
+// start-up zeroes (`targets/stm32/handover.rs`) or cortex-m-rt does (`.bss`).
 #[unsafe(link_section = ".bss.oxi_cpu.ring")]
 pub static RING: FrameRing<16384> = FrameRing::new();

@@ -2,7 +2,7 @@
 //! Resets by command on the STM32 families: the reboot into the firmware,
 //! the bootloader or the ROM loader, and the USB detach of the replug
 //! test. Moved here from `commands.rs` unchanged (ADR-0059 K2); the K3
-//! family's answer is `commands/reset_k3.rs`.
+//! family's answer is `targets/k3/reset.rs`.
 
 use super::*;
 

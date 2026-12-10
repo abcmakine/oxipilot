@@ -29,7 +29,7 @@
 #
 # Whether a placed task runs is decided at boot from the board image, as before
 # (no GNSS in the image: no GNSS task). Its start code is the matching arm of
-# the `start!` macro in `src/main.rs`.
+# the `start!` macro in `src/targets/stm32/mod.rs` (and `io.rs` beside it).
 #
 # Bus use as of 2026-11-20, read from the code (`publish`, `latest`,
 # `subscribe` per task, including the functions the task calls). Boot code in
@@ -216,7 +216,7 @@ words = 3
 type = "core_types::MagSample"
 depth = 2
 
-[topic.baro]            # BARO (main.rs)
+[topic.baro]            # BARO (shared.rs)
 type = "core_types::BaroSample"
 depth = 2
 
@@ -244,15 +244,15 @@ depth = 4
 type = "crate::vtx::Status"
 depth = 1
 
-[topic.outputs]         # OUTPUTS (main.rs)
+[topic.outputs]         # OUTPUTS (shared.rs)
 type = "core_types::Outputs"
 depth = 2
 
-[topic.event_outputs]   # EVENT_OUTPUTS (main.rs)
+[topic.event_outputs]   # EVENT_OUTPUTS (shared.rs)
 type = "core_types::Outputs"
 depth = 4
 
-[topic.commands]        # COMMANDS (main.rs)
+[topic.commands]        # COMMANDS (shared.rs)
 type = "core_types::StampedCommand"
 depth = 4
 
@@ -285,8 +285,9 @@ when = "nn"
 # that is not a topic (its type is a `crate::topic::` alias) is listed here,
 # once; boardlint scans the two source trees and rejects a static that is not
 # listed, and an entry whose static is gone. Fields of a `[[shared]]`:
-#   statics  `<file module>::<NAME>` (`main.rs` is `main`; a static inside a
-#            function counts as its file's), `platform_embassy::` in front
+#   statics  `<file module>::<NAME>`, the module named by the file's path
+#            (`targets/stm32/mod.rs` is `targets::stm32`, `main.rs` would be
+#            `main`; a static inside a function counts as its file's), `platform_embassy::` in front
 #            for the platform layer
 #   writes   who stores into it (a ring's producer); reads: who only loads
 #            (a ring's consumer). Task names, plus `control` (the control
@@ -563,7 +564,7 @@ writes = ["boot", "mag"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
-# main.rs
+# targets/stm32/mod.rs
 
 [[shared]]
 statics = ["shared::CTRL"]
@@ -604,25 +605,25 @@ reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["dual_core::OPTSR", "dual_core::BOOT4", "dual_core::GCR", "dual_core::RELEASE",
-           "dual_core::SHM"]  # two-core MCUs only (ADR-0031 P7, P8b)
+statics = ["targets::stm32::dual_core::OPTSR", "targets::stm32::dual_core::BOOT4", "targets::stm32::dual_core::GCR", "targets::stm32::dual_core::RELEASE",
+           "targets::stm32::dual_core::SHM"]  # two-core MCUs only (ADR-0031 P7, P8b)
 writes = ["boot"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["dual_core::SHARED_DATA"]  # embassy's record for the second image, in [shared] (SRAM4)
+statics = ["targets::stm32::dual_core::SHARED_DATA"]  # embassy's record for the second image, in [shared] (SRAM4)
 writes = ["boot"]
 reads = []
 share = "image"
 
 [[shared]]
-statics = ["main_m4::EXECUTOR"]  # the M4 image's thread-mode executor (ADR-0031 P8b)
+statics = ["targets::m4::EXECUTOR"]  # the M4 image's thread-mode executor (ADR-0031 P8b)
 writes = ["boot"]
 share = "core"
 
 [[shared]]
-statics = ["main_m4::OXI_SHARED_DATA"]  # the M4 image's view of the same record (a linker symbol, ADR-0031 P8a)
+statics = ["targets::m4::OXI_SHARED_DATA"]  # the M4 image's view of the same record (a linker symbol, ADR-0031 P8a)
 writes = []
 reads = ["boot"]
 share = "image"
@@ -652,12 +653,12 @@ reads = ["control", "mavlink_usb", "radio_link"]
 share = "image"
 
 [[shared]]
-statics = ["main::FW_STAMP"]
+statics = ["targets::stm32::FW_STAMP"]
 share = "const"
 
 [[shared]]
-statics = ["io::EP_OUT", "io::CONFIG_DESC", "io::BOS_DESC", "io::CONTROL_BUF",
-           "io::CDC_STATE", "io::RESET_HOOK"]
+statics = ["targets::stm32::io::EP_OUT", "targets::stm32::io::CONFIG_DESC", "targets::stm32::io::BOS_DESC", "targets::stm32::io::CONTROL_BUF",
+           "targets::stm32::io::CDC_STATE", "targets::stm32::io::RESET_HOOK"]
 writes = ["mavlink_usb"]
 share = "core"
 
@@ -676,20 +677,20 @@ share = "core"
 work = "link state written by both links: one copy per link"
 
 [[shared]]
-statics = ["usb_io::USB_ABORTS"]
+statics = ["targets::stm32::usb_io::USB_ABORTS"]
 writes = ["usb", "mavlink_usb", "radio_link"]
 share = "core"
 work = "counted by the USB device's reset hook and by the links' USB writes: one writer"
 
 [[shared]]
-statics = ["usb_io::USB_RX_BYTES"]
+statics = ["targets::stm32::usb_io::USB_RX_BYTES"]
 writes = ["usb_rx"]
 reads = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "an embassy-sync Pipe (critical section and wakers) from usb_rx to the USB link, which both links' code reaches (only the USB link at run time): one consumer"
 
 [[shared]]
-statics = ["usb_io::USB_RX"]
+statics = ["targets::stm32::usb_io::USB_RX"]
 writes = ["usb_rx", "mavlink_usb", "radio_link"]
 share = "core"
 work = "the USB receive counters: usb_rx's and the USB link's parser fields, which both links' code reaches (only the USB link at run time): one writer per field"
@@ -989,19 +990,19 @@ writes = ["boot"]
 share = "image"
 # Read by the panic handler (`pwm::stop_all`) on whichever core panics.
 
-# --- the K3 family's own (ADR-0059): its root (`main_k3.rs`) and platform
+# --- the K3 family's own (ADR-0059): its own code (`src/targets/k3/`) and platform
 # files (`platform-embassy/src/k3/`). One core runs everything (the MAIN
 # R5F), so nothing here is shared across cores.
 
 [[shared]]
 # The board image, linked into the firmware (no flash slot on the R5F).
-statics = ["main_k3::OXI_BOARD_IMAGE"]
+statics = ["targets::k3::OXI_BOARD_IMAGE"]
 share = "const"
 
 [[shared]]
 # The executors: the I/O one (the RPMsg router and the MAVLink link) and
 # thread mode's (the log writer); started by boot.
-statics = ["main_k3::IO_EXECUTOR", "main_k3::THREAD"]
+statics = ["targets::k3::IO_EXECUTOR", "targets::k3::THREAD"]
 writes = ["boot"]
 share = "core"
 
@@ -1009,7 +1010,7 @@ share = "core"
 # The loop timer (its overrun count) and the arming edge that releases a
 # watchdog trip; the trip handles the watchdog's FIQ reads and the release
 # flag the next output write takes.
-statics = ["main_k3::WAS_ARMED", "platform_embassy::k3::loop_timer::TIMER",
+statics = ["targets::k3::WAS_ARMED", "platform_embassy::k3::loop_timer::TIMER",
            "platform_embassy::k3::pwm::TRIPS", "platform_embassy::k3::pwm::RELEASE"]
 writes = ["boot", "control"]
 share = "core"

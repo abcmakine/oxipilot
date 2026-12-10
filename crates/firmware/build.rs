@@ -19,7 +19,7 @@
 //! linked script is always a copy written to `OUT_DIR`, with the board
 //! image's address as the symbol `__oxi_board_image`.
 //!
-//! `OUT_DIR/layout.rs` gives `main.rs` the vector table's address, the
+//! `OUT_DIR/layout.rs` gives the STM32 target (`src/targets/stm32/mod.rs`) the vector table's address, the
 //! firmware region's length, slot A, the layout's name, what starts the
 //! firmware and the request word that keeps that bootloader on USB, so
 //! the boot CRC, VTOR, the boot text and the reboot command use the
@@ -406,7 +406,7 @@ fn generated_memory_x(
 /// that takes the CPU-only statics (input sections `.bss.oxi_cpu.*`, see
 /// `src/log.rs`). It is inserted before cortex-m-rt's `.bss`, so its
 /// pattern is matched first; cortex-m-rt does not zero it, the start-up
-/// does (`src/handover.rs`, `__soxi_cpu_bss..__eoxi_cpu_bss`). On an MCU
+/// does (`src/targets/stm32/handover.rs`, `__soxi_cpu_bss..__eoxi_cpu_bss`). On an MCU
 /// that offers no spare CPU-only region those statics fall into `.bss`
 /// like any other and the two symbols are equal: nothing to zero.
 fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String {
@@ -438,7 +438,7 @@ fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> St
 /// The region both images of a two-core MCU map (`[shared]`, ADR-0031
 /// P6, ADR-0033 BC8) added to `memory.x`: its MEMORY line and a NOLOAD
 /// output section at its start that takes `.oxi_shared` (embassy's
-/// `SharedData`, `src/dual_core.rs`). The M4 image's link script puts the
+/// `SharedData`, `src/targets/stm32/dual_core.rs`). The M4 image's link script puts the
 /// same section at the same address; the assert keeps it there. An MCU
 /// without `[shared]` gets nothing.
 fn with_shared(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String {
@@ -604,7 +604,7 @@ fn firmware_mcu(dir: &Path) -> String {
         "feature mcu-{name} enables platform-embassy/{family}, mcu/{name}.toml says family = {:?}",
         table.mcu.family
     );
-    // The family as a cfg for the few lines of main.rs that differ by
+    // The family as a cfg for the few lines that differ by
     // family (clock setup, timer clock enable); never a board or chip name.
     println!("cargo::rustc-check-cfg=cfg(oxi_family, values(\"stm32f4\", \"stm32h7\", \"k3\"))");
     println!("cargo::rustc-cfg=oxi_family=\"{family}\"");
@@ -745,9 +745,9 @@ fn write_placement(dir: &Path, out: &Path, board: Option<&BoardDef>, name: &str,
     .expect("write topics.rs");
 }
 
-/// The type that holds a topic crossing images (`src/remote.rs`): the
+/// The type that holds a topic crossing images (`src/targets/stm32/remote.rs`): the
 /// attached view once the region is checked, a detached one before.
-const REMOTE: &str = "crate::remote::Remote";
+const REMOTE: &str = "crate::target::remote::Remote";
 
 /// The cfgs of the topics that cross images (ADR-0031 P8b): `oxi_shm`
 /// when this image has one, and `oxi_shm_topic = "<name>"` per topic, so
@@ -762,7 +762,7 @@ fn shm_cfgs(plan: &placement::Resolved, image: u8, name: &str) {
         .collect();
     println!("cargo::rustc-check-cfg=cfg(oxi_shm)");
     // Set by the second image's build (crates/firmware-m4): its clock is
-    // the control core's time in the shared region (`src/hal_words.rs`).
+    // the control core's time in the shared region (`src/targets/stm32/hal_words.rs`).
     println!("cargo::rustc-check-cfg=cfg(oxi_core_time_shared)");
     println!(
         "cargo::rustc-check-cfg=cfg(oxi_shm_topic, values({}))",
