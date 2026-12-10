@@ -607,6 +607,32 @@ fn a_breach_found_during_a_landing_does_not_start_return() {
 }
 
 #[test]
+fn a_breach_after_the_pilot_left_the_battery_action_is_acted_on() {
+    let breach = |a: &mut Autopilot| {
+        a.fence_step = StepResult {
+            breached: Some(0),
+            ..StepResult::default()
+        };
+        a.supervise_fence(t(3_000_000), &mut EventQueue::default());
+    };
+    // The battery's Return in force: the fence does not replace it.
+    let mut a = flying();
+    a.nav.home_ne = Some([0.0, 0.0]);
+    a.bat_forced = true;
+    a.enter_return(t(3_000_000), &mut EventQueue::default());
+    breach(&mut a);
+    assert_eq!(a.mode, FlightMode::ReturnToLaunch);
+    // The pilot took the vehicle back from the battery's action (still
+    // Stabilize here): a later breach forces the fence's action.
+    let mut a = flying();
+    a.nav.home_ne = Some([0.0, 0.0]);
+    a.bat_forced = true;
+    breach(&mut a);
+    assert!(a.fence_forced);
+    assert_ne!(a.mode, FlightMode::Stabilize);
+}
+
+#[test]
 fn a_return_that_gets_no_closer_for_20_seconds_stalls() {
     let mut a = forced_return();
     a.fence_forced = false;

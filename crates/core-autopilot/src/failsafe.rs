@@ -62,7 +62,10 @@ impl Autopilot {
             || (!self.fence_forced && self.fence_step.verdict.geofence.is_outside());
         if unacted && !self.landed && action != FenceAction::Warn {
             self.fence_forced = true;
-            if self.bat_forced || self.landing_now() {
+            // The battery's action is in force while its mode is flown:
+            // a pilot who left it has the fence's action instead.
+            let battery = self.bat_forced && self.mode == FlightMode::ReturnToLaunch;
+            if battery || self.landing_now() {
                 // A battery action in force is not replaced: it brings
                 // the vehicle down (or home) on a pack that cannot
                 // wait. A landing under way is not replaced by Return
