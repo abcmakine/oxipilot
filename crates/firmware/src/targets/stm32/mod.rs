@@ -85,6 +85,11 @@ pub(crate) type BaroDev = BaroDevice<sensors::BaroSpi, I2cBus>;
 pub(crate) type BaroStart = BaroProbe;
 #[cfg(oxi_family = "stm32h7")]
 pub(crate) type BaroStart = sensors::BaroProbe;
+/// Finds the barometer chip of a [`BaroStart`] (the baro task's first step).
+#[cfg(oxi_family = "stm32h7")]
+pub(crate) use crate::sensors::start_baro;
+#[cfg(oxi_family = "stm32f4")]
+pub(crate) use crate::target::setup::start_baro;
 
 /// The log destinations this family writes (ADR-0028).
 pub(crate) const LOG_DESTS: [u8; 2] = [oxi_board::logdest::FLASH, oxi_board::logdest::USB];

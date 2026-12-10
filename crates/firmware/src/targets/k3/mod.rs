@@ -44,6 +44,8 @@ mod board_image {
 pub(crate) type BaroDev = BaroDevice<sensors::BaroSpi, I2cBus>;
 /// What the barometer task starts from: the barometer `sensors` chose.
 pub(crate) type BaroStart = sensors::BaroProbe;
+/// Finds the barometer chip of a [`BaroStart`] (the baro task's first step).
+pub(crate) use crate::sensors::start_baro;
 
 /// The log destinations this family writes (ADR-0028): the host's file
 /// over the log's RPMsg endpoint (`log_host.rs`).

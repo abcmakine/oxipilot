@@ -34,8 +34,8 @@ use platform_embassy::spi::SpiBus;
 use crate::boot::{BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMU};
 #[cfg(oxi_family = "stm32f4")]
 use crate::shared::{
-    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_BUS, BARO_NO_BUS, BARO_NO_DRIVER, BARO_NOT_IN_IMAGE,
-    IMU_INIT_DETAIL, ImuDev,
+    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_BUS, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER,
+    BARO_NOT_IN_IMAGE, BARO_PROBING, BARO_STATE, IMU_INIT_DETAIL, ImuDev,
 };
 #[cfg(oxi_family = "stm32f4")]
 use crate::target::BaroDev;
@@ -211,6 +211,23 @@ pub(crate) fn setup_baro(b: &BoardImage) -> Result<BaroProbe, u8> {
         addr: s.addr,
         candidates,
     })
+}
+
+/// Probes the candidates every 100 ms until one answers by its chip id.
+#[cfg(oxi_family = "stm32f4")]
+pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
+    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
+        core::array::from_fn(|i| p.candidates[i].as_str());
+    let mut bus = BusHandle::I2c(p.bus, p.addr);
+    loop {
+        match oxi_drivers::baro::probe(bus, &names, SensorId(0)) {
+            Ok(d) => return d,
+            Err(b) => bus = b,
+        }
+        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+        BARO_STATE.store(BARO_PROBING, Ordering::Relaxed);
+        embassy_time::Timer::after_millis(100).await;
+    }
 }
 
 /// TIM6 update interrupt at `loop_hz` ([`LOOP_HZ`]; APB1 timer clock

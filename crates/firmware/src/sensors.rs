@@ -222,10 +222,26 @@ impl SpiDevice for BaroSpi {
 
 /// The barometer's bus and the chips that may sit there (its `type`, then
 /// its `alternatives`), probed by the I/O task: the chip may still be
-/// booting (`setup::start_baro`).
+/// booting ([`start_baro`]).
 pub struct BaroProbe {
     pub(crate) bus: BusHandle<BaroSpi, I2cBus>,
     pub(crate) candidates: Candidates,
+}
+
+/// Probes the candidates every 100 ms until one answers by its chip id
+/// (the F4's probe, `targets/stm32/setup.rs`; the bus may be SPI here).
+pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
+    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
+        core::array::from_fn(|i| p.candidates[i].as_str());
+    let mut bus = p.bus;
+    loop {
+        match oxi_drivers::baro::probe(bus, &names, core_types::SensorId(0)) {
+            Ok(d) => return d,
+            Err(b) => bus = b,
+        }
+        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+        embassy_time::Timer::after_millis(100).await;
+    }
 }
 
 fn try_baro(
