@@ -28,7 +28,7 @@ None of these refuses an arm or triggers anything.
 
 A pack that goes away (under 2.5 V) and comes back starts again: counted,
 levels re-armed. Only disarmed: armed, a reading under 2.5 V is a glitch
-and is ignored, since a pack cannot be pulled in flight (before DL-new-batzero
+and is ignored, since a pack cannot be pulled in flight (before DL463
 one such sample set the count to 0 and turned the low and critical levels
 off until disarm). NaN and negative readings are ignored. A sensor that goes
 quiet for 1 s makes the battery unknown; disarmed it is counted again when

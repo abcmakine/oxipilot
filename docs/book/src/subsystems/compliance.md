@@ -61,7 +61,7 @@ ceiling at all (review item F1).
 `Compliance::evaluate` remembers, for each zone slot (radius, ceiling,
 plan), the zone last found outside there (`held`); each is cleared only
 when its own zone is evaluated inside again, so one breach ending does not
-end another that cannot be checked (DL-new-heldzones: with one slot, a
+end another that cannot be checked (DL468: with one slot, a
 plan breach, then a ceiling breach, then the plan distance lost back under
 the ceiling declared the fence restored). While
 a held zone cannot be evaluated (a GNSS dropout outside) the verdict stays

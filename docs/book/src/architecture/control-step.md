@@ -118,7 +118,7 @@ of `Autopilot` unless a crate is named.
    |                            actuators held (armed) or safe; return
    |           the TIME_REANCHOR_STEPS-th (20) such step in a row: TimeRegression,
    |                            kept times after t pulled back to t (the estimator,
-   |                            compliance and plane timers too, DL-new-reanchor), step accepted
+   |                            compliance and plane timers too, DL471), step accepted
    |                            (a forward jump of the clock: clock.rs)
    |           bench profile armed for BENCH_ARM_LIMIT -> set_mode(Disarmed)
  2 sensors     each IMU sample: plausible -> imu_ok_t, GyroCal::add, AccelCal::add
