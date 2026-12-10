@@ -663,7 +663,7 @@ impl FoundStatic {
 /// Every `static` item of a Rust source file (`pub`, `pub(..)`, `mut`, at
 /// any indentation, inside a function too), with comments, string and
 /// character literals left out. `module` is the path the manifest uses for
-/// the file (`main`, `platform_embassy::bdshot`).
+/// the file (`main`, `platform_embassy::f4::bdshot`).
 ///
 /// A text scan, not a parser: it sees every `static` written in the file,
 /// whatever its type (a new wrapper type cannot hide one), but not statics

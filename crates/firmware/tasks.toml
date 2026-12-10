@@ -917,13 +917,13 @@ work = "the links' status text: one copy per link"
 # platform-embassy (the platform layer's own statics)
 
 [[shared]]
-statics = ["platform_embassy::bdshot::BUFFERS", "platform_embassy::bdshot::STATE",
-           "platform_embassy::bdshot::LAYOUT"]
+statics = ["platform_embassy::f4::bdshot::BUFFERS", "platform_embassy::f4::bdshot::STATE",
+           "platform_embassy::f4::bdshot::LAYOUT"]
 writes = ["boot", "control", "bdshot"]
 share = "core"
 
 [[shared]]
-statics = ["platform_embassy::bdshot::SKIPPED", "platform_embassy::bdshot::CUT"]
+statics = ["platform_embassy::f4::bdshot::SKIPPED", "platform_embassy::f4::bdshot::CUT"]
 writes = ["control"]
 reads = ["mavlink_usb", "radio_link"]
 share = "image"
@@ -942,8 +942,8 @@ share = "const"
 # The H7 I2C file (`h7/i2c.rs`, ADR-0033 BC7d) keeps the same pair; one
 # family is built at a time, so the two pairs never exist together.
 statics = [
-    "platform_embassy::i2c::LOOP_BUSES",
-    "platform_embassy::i2c::LOOP_IRQ",
+    "platform_embassy::f4::i2c::LOOP_BUSES",
+    "platform_embassy::f4::i2c::LOOP_IRQ",
     "platform_embassy::h7::i2c::LOOP_BUSES",
     "platform_embassy::h7::i2c::LOOP_IRQ",
 ]
@@ -970,7 +970,7 @@ share = "core"
 # The H7 file (`h7/param_flash.rs`, the FRAM store) keeps the same
 # buffer, and its save writes the FRAM and STORE (the FRAM, its state and
 # the RAM copy of both slots; written at boot too) from the same tasks.
-statics = ["platform_embassy::param_flash::PENDING",
+statics = ["platform_embassy::f4::param_flash::PENDING",
            "platform_embassy::h7::param_flash::PENDING",
            "platform_embassy::h7::param_flash::STORE"]
 writes = ["hover_save", "mavlink_usb", "radio_link"]
@@ -979,7 +979,7 @@ share = "core"
 work = "a static mut (reset-surviving save request, oxi_params::store::Carry with its CRC) filled through one &mut by hover_save or the links; its SAFETY note assumes one I/O executor: one writer task"
 
 [[shared]]
-statics = ["platform_embassy::param_flash::CURRENT"]   # the store slot chosen at boot and its record places (ADR-0034)
+statics = ["platform_embassy::f4::param_flash::CURRENT"]   # the store slot chosen at boot and its record places (ADR-0034)
 writes = ["boot"]
 share = "image"
 

@@ -25,9 +25,6 @@
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
-#[cfg(feature = "stm32f4")]
-use embassy_stm32::pac;
-
 use crate::gpio::Pin;
 
 /// Most PWM outputs on one board.
@@ -81,98 +78,14 @@ static PIN_CODE: [AtomicU8; MAX_OUTPUTS] =
     [const { AtomicU8::new(oxi_board::image::NONE) }; MAX_OUTPUTS];
 
 /// Base address of a timer with output channels; `None` for the timers
-/// this platform keeps for itself or that have no channels.
-#[cfg(feature = "stm32f4")]
-pub(crate) const fn base(timer: u8) -> Option<usize> {
-    Some(match timer {
-        1 => 0x4001_0000,
-        2 => 0x4000_0000,
-        3 => 0x4000_0400,
-        4 => 0x4000_0800,
-        8 => 0x4001_0400,
-        9 => 0x4001_4000,
-        10 => 0x4001_4400,
-        11 => 0x4001_4800,
-        12 => 0x4000_1800,
-        13 => 0x4000_1C00,
-        14 => 0x4000_2000,
-        _ => return None,
-    })
-}
-
-/// Base address of a timer with output channels (`[periph.timN]` of the
-/// MCU table); `None` for the timers this platform keeps for itself
-/// (TIM5 the time driver, TIM6 the control loop, TIM7 the 1-wire tick)
-/// or that the table does not list.
-#[cfg(feature = "stm32h7")]
-pub(crate) const fn base(timer: u8) -> Option<usize> {
-    match timer_instance(timer) {
-        Some(t) => Some(t.base),
-        None => None,
-    }
-}
-
-#[cfg(feature = "stm32h7")]
-const fn timer_instance(timer: u8) -> Option<crate::family::Instance> {
-    let k = timer as usize;
-    if matches!(timer, 5..=7) || k >= crate::family::TIM.len() {
-        None
-    } else {
-        crate::family::TIM[k]
-    }
-}
-
-/// Counter clock of a timer (its kernel clock from the MCU table).
-#[cfg(feature = "stm32h7")]
-#[must_use]
-pub const fn timer_clock_hz(timer: u8) -> Option<u32> {
-    match timer_instance(timer) {
-        Some(t) => Some(t.clock_hz),
-        None => None,
-    }
-}
-
-/// Counter clock of a timer as `embassy_stm32::init` sets the clocks up
-/// (168 MHz core): timers on APB2 (TIM1, TIM8..TIM11) run at 168 MHz,
-/// timers on APB1 at 84 MHz. `None` for a timer [`TimerPwm`] does not
-/// drive.
-#[cfg(feature = "stm32f4")]
-#[must_use]
-pub const fn timer_clock_hz(timer: u8) -> Option<u32> {
-    match timer {
-        1 | 8..=11 => Some(crate::SYSCLK_HZ),
-        2..=4 | 12..=14 => Some(crate::SYSCLK_HZ / 2),
-        _ => None,
-    }
-}
-
-#[cfg(feature = "stm32f4")]
-pub(crate) fn enable_clock(timer: u8) {
-    match timer {
-        1 => pac::RCC.apb2enr().modify(|w| w.set_tim1en(true)),
-        8 => pac::RCC.apb2enr().modify(|w| w.set_tim8en(true)),
-        9 => pac::RCC.apb2enr().modify(|w| w.set_tim9en(true)),
-        10 => pac::RCC.apb2enr().modify(|w| w.set_tim10en(true)),
-        11 => pac::RCC.apb2enr().modify(|w| w.set_tim11en(true)),
-        2 => pac::RCC.apb1enr().modify(|w| w.set_tim2en(true)),
-        3 => pac::RCC.apb1enr().modify(|w| w.set_tim3en(true)),
-        4 => pac::RCC.apb1enr().modify(|w| w.set_tim4en(true)),
-        12 => pac::RCC.apb1enr().modify(|w| w.set_tim12en(true)),
-        13 => pac::RCC.apb1enr().modify(|w| w.set_tim13en(true)),
-        14 => pac::RCC.apb1enr().modify(|w| w.set_tim14en(true)),
-        _ => {}
-    }
-}
-
-/// The timer's clock enable bit (`[periph.timN] enable`).
-#[cfg(feature = "stm32h7")]
-pub(crate) fn enable_clock(timer: u8) {
-    if let Some(t) = timer_instance(timer) {
-        // SAFETY: the RCC enable register and bit of this timer (MCU
-        // table); read-modify-write of that bit only, at boot.
-        unsafe { crate::periph::set_bit(t.enable, u32::from(t.bit)) };
-    }
-}
+/// this platform keeps for itself or that have no channels (the family's
+/// `rcc`).
+pub(crate) use crate::rcc::timer_base as base;
+/// Counter clock of a timer; `None` for a timer [`TimerPwm`] does not
+/// drive (the family's `rcc`).
+pub use crate::rcc::timer_clock_hz;
+/// Turns on a timer's clock (the family's `rcc`).
+pub(crate) use crate::rcc::timer_enable as enable_clock;
 
 /// # Safety
 /// `addr` must be a peripheral register of this MCU.

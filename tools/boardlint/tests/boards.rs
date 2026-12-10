@@ -404,7 +404,7 @@ fn statics_outside_the_bus_keep_the_two_image_example_from_passing() {
     assert_eq!(code, 1, "{output}");
     for want in [
         "static shared::PREARM, shared::PREARM_MS, shared::BATTERY_LOW is touched by tasks of more than one image",
-        "static platform_embassy::i2c::LOOP_BUSES, platform_embassy::i2c::LOOP_IRQ, platform_embassy::h7::i2c::LOOP_BUSES, platform_embassy::h7::i2c::LOOP_IRQ is touched by tasks of more than one image",
+        "static platform_embassy::f4::i2c::LOOP_BUSES, platform_embassy::f4::i2c::LOOP_IRQ, platform_embassy::h7::i2c::LOOP_BUSES, platform_embassy::h7::i2c::LOOP_IRQ is touched by tasks of more than one image",
         "each image has its own copy, so it must become a topic first (ADR-0031 P5)",
     ] {
         assert!(output.contains(want), "missing '{want}'\n{output}");
@@ -422,7 +422,7 @@ fn a_single_core_static_touched_from_two_cores_of_one_image_is_rejected() {
     for want in [
         "static params::HOVER_AT_MS is single-core (share = \"core\") but is touched on c0 (image 0: control) and c1 (image 0: hover_save): set by the control interrupt, cleared by hover_save",
         "static escid::SAVE_PENDING is single-core",
-        "static platform_embassy::param_flash::PENDING, platform_embassy::h7::param_flash::PENDING, platform_embassy::h7::param_flash::STORE is single-core",
+        "static platform_embassy::f4::param_flash::PENDING, platform_embassy::h7::param_flash::PENDING, platform_embassy::h7::param_flash::STORE is single-core",
     ] {
         assert!(output.contains(want), "missing '{want}'\n{output}");
     }

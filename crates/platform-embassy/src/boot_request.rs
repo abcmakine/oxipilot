@@ -20,16 +20,7 @@ use oxi_board::boot_request::Request;
 /// Opens the backup domain for writing (PWR's DBP bit; on the F4 the PWR
 /// clock first, on the H7 the RTC's APB clock).
 fn unlock() {
-    #[cfg(feature = "stm32f4")]
-    {
-        pac::RCC.apb1enr().modify(|w| w.set_pwren(true));
-        pac::PWR.cr1().modify(|w| w.set_dbp(true));
-    }
-    #[cfg(feature = "stm32h7")]
-    {
-        pac::PWR.cr1().modify(|w| w.set_dbp(true));
-        pac::RCC.apb4enr().modify(|w| w.set_rtcapben(true));
-    }
+    crate::rcc::backup_write_enable();
     // The write takes effect a few APB cycles later; read it back.
     let _ = pac::PWR.cr1().read();
 }
@@ -37,8 +28,7 @@ fn unlock() {
 /// The word as it is now.
 #[must_use]
 pub fn read() -> u32 {
-    #[cfg(feature = "stm32h7")]
-    pac::RCC.apb4enr().modify(|w| w.set_rtcapben(true));
+    crate::rcc::rtc_read_enable();
     pac::RTC.bkpr(0).read().bkp()
 }
 
