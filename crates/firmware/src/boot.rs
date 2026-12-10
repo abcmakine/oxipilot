@@ -105,6 +105,9 @@ pub(crate) const BOOT_APP_OFFSET: u8 = 7;
 pub(crate) const BOOT_LOOP_RATE: u8 = 8;
 pub(crate) const BOOT_CLASS_MULTIROTOR: u8 = 9;
 pub(crate) const BOOT_CLASS_PLANE: u8 = 10;
+/// The control loop's watchdog did not start (the K3's RTI): the loop
+/// would run with nothing to cut the outputs if it stalled.
+pub(crate) const BOOT_NO_WATCHDOG: u8 = 11;
 
 /// The boot line before its reset cause: at most 33 characters, so
 /// "; reset: BROWNOUT" still fits the 50 of a STATUSTEXT; each starts with
@@ -122,6 +125,7 @@ pub(crate) fn boot_text(code: u8) -> &'static str {
         BOOT_LOOP_RATE => "board image loop_hz unsupported",
         BOOT_CLASS_MULTIROTOR => "board image needs multirotor",
         BOOT_CLASS_PLANE => "board image needs plane",
+        BOOT_NO_WATCHDOG => "Oxipilot watchdog did not start",
         _ => "Oxipilot ready",
     }
 }

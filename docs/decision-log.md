@@ -526,3 +526,4 @@ marked "not used" was not used on `main` when the log was split
 | DL461 | 2026-12-09 | Coordinator | The Gemstone O1 starts oxipilot and `k3-bridge` at boot through a systemd user unit |
 | DL-new-imustuck | 2026-12-11 | Worker | An all-ones IMU read (SPI MISO stuck high) is `BusStuckHigh`, not a sample |
 | DL-new-h7uart | 2026-12-11 | Worker | H7 USART with `OVRDIS`; H7 DMA stream flags cleared before `EN` |
+| DL-new-k3wdt | 2026-12-11 | Worker | A K3 RTI watchdog that does not start is a boot fault: arming refused |
