@@ -138,7 +138,7 @@ pub fn transition<const N: usize>(x: &Nominal<N>, d: &ImuDelta) -> Transition {
 }
 
 /// The nominal prediction (ADR-0041 part 5): `q+ = q dq(dtheta - b_g dt)`,
-/// `v+ = v + R (dv - b_a dt) + g dt`, `p+ = p + v dt`; every other state
+/// `v+ = v + R(q+) (dv - b_a dt) + g dt`, `p+ = p + v dt`; every other state
 /// unchanged.
 #[must_use]
 pub fn predict_state<const N: usize>(x: &Nominal<N>, d: &ImuDelta) -> Nominal<N> {
@@ -155,11 +155,13 @@ pub fn predict_state<const N: usize>(x: &Nominal<N>, d: &ImuDelta) -> Nominal<N>
         d.dvel_mps.y - ba.y * dt,
         d.dvel_mps.z - ba.z * dt,
     );
-    let ru = x.q.rotate(u);
     let v = x.vel_ned_mps();
     let p = x.pos_ned_m();
     let mut out = *x;
     out.q = x.q.compose(Quat::from_rotvec(dth)).normalize();
+    // The down-sampler gives `dv` in the period's end frame: it is rotated
+    // with the updated attitude (EKF2 updates the quaternion first).
+    let ru = out.q.rotate(u);
     out.set_v3(
         VEL,
         Vec3::new(v.x + ru.x, v.y + ru.y, v.z + ru.z + GRAVITY_MPS2 * dt),
