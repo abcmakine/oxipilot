@@ -3,9 +3,9 @@
 //! contract: one test per refusal, and the hobby profile, a port in
 //! shadow and the door off never refuse.
 
-use super::*;
+use super::nn::{HASH, rc8, result, set, step};
 use crate::nn::{NnPlatform, NnRunner};
-use crate::tests_nn::{HASH, rc8, result, set, step};
+use crate::*;
 use core_types::nn::NnPort;
 
 /// The runner of an image whose model is `HASH`.

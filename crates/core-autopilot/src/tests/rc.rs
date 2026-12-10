@@ -4,8 +4,8 @@
 
 extern crate std;
 
-use super::tests::{cmd, events, gcs_arm, imu, rc_gnss_step, rc_step, rc8, refused, run_still, t};
-use super::*;
+use super::{cmd, events, gcs_arm, imu, rc_gnss_step, rc_step, rc8, refused, run_still, t};
+use crate::*;
 use core_types::{ParamId, ParamValue, RcInput, Vec3};
 
 #[test]

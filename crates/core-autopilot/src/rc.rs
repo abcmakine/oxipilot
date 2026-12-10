@@ -225,3 +225,31 @@ impl Autopilot {
         }
     }
 }
+
+/// Stick expo as in PX4: `(1 - e) x + e x^3`, so the full stick still
+/// gives the full rate while the centre is softer. `e` outside 0..=1 is
+/// clamped.
+pub(crate) fn expo(x: f32, e: f32) -> f32 {
+    let e = if e.is_finite() {
+        e.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let x = x.clamp(-1.0, 1.0);
+    (1.0 - e) * x + e * x * x * x
+}
+
+/// Position 0..=5 of a six-position mode switch. The boundaries are the
+/// midpoints between the pulse widths six-position switches commonly send
+/// (1165, 1295, 1425, 1555, 1685, 1815 us), so a 3-position switch lands
+/// on 0, 3 and 5.
+pub(crate) const fn mode_switch_position(us: u16) -> usize {
+    match us {
+        0..1230 => 0,
+        1230..1360 => 1,
+        1360..1490 => 2,
+        1490..1620 => 3,
+        1620..1750 => 4,
+        _ => 5,
+    }
+}

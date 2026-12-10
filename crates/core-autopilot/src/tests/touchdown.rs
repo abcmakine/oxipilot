@@ -9,7 +9,7 @@
 //! (`land_touchdown_in_wind`, `poshold_touch_and_go`, `rc_loss_no_height`,
 //! `althold_stick_baro_wash`, `thrust_hop_touchdown_torque`).
 
-use super::*;
+use crate::*;
 use core_types::{GnssFix, GnssFixType, ImuSample, MagSample, RcInput, SensorId};
 
 const G: f32 = 9.806_65;

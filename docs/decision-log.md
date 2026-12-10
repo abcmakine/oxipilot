@@ -534,3 +534,4 @@ marked "not used" was not used on `main` when the log was split
 | DL469 | 2026-12-11 | Worker | EKF delta velocity rotated with the updated attitude |
 | DL470 | 2026-12-11 | Worker | Saturated horizontal velocity integrator may unwind |
 | DL471 | 2026-12-11 | Worker | Re-anchor reaches the estimator, Remote ID, gyro calibration and plane timers |
+| DL-new | 2026-12-11 | Coordinator | Core layout: `step()` tests in `tests/`, the multirotor control step in `multirotor/`, `core-control` and `core-estimator` roots split by topic (code moved only) |

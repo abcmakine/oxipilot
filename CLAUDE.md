@@ -23,16 +23,18 @@ Context is the cost: every turn re-reads the whole session. So:
 3. **Two sessions never write the same files.** The `Autopilot` methods
    are split by topic in `core-autopilot/src/` (`lib.rs` holds the types,
    constants and `step`; at the root topics such as `supervise`,
-   `failsafe`, `control`, `rc`, `commands`, `mission`, `arming`,
-   `battery`, `fence/`, `navigator/`; multirotor-only code in
-   `multirotor/`, plane code in `plane/`), the firmware's in
+   `failsafe`, `rc`, `commands`, `mission`, `arming`, `mixer`,
+   `battery`, `fence/`, `navigator/`; multirotor-only code, the control
+   step among it, in `multirotor/`, plane code in `plane/`, the `step()`
+   tests in `tests/`, one file per topic), the firmware's in
    `firmware/src/` (`main.rs` holds the statics, the loop interrupt and
    `main`; topics such as `setup`, `io`, `link`, `commands`, `telemetry`,
    `log`, `motors`). One file per topic: `ls` the folder, it is the list.
    One writer per file at a time (DL354).
 4. **Read narrowly.** Search first, then read the lines around the hit.
-   Never read whole: `crates/core-autopilot/src/lib.rs` (1400 lines) and
-   `tests.rs` (4300), `crates/firmware/src/main.rs` (1100), `log.rs`
+   Never read whole: `crates/core-autopilot/src/lib.rs` (1150 lines),
+   `crates/core-estimator/src/lib.rs` (1250) and its `tests.rs` (1500),
+   `crates/firmware/src/main.rs` (1100), `log.rs`
    (1400) and `link.rs` (900), `docs/work-packages.md` (4250),
    `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
    0033, 0041, 0042: read the section the brief names, found by its

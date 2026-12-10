@@ -4,8 +4,8 @@
 
 extern crate std;
 
-use super::tests::{ap, idle_disarm_after_5_s, imu, rc8, run_still, t};
-use super::*;
+use super::{ap, idle_disarm_after_5_s, imu, rc8, run_still, t};
+use crate::*;
 use core_types::{RcInput, SensorId, Vec3};
 
 #[test]

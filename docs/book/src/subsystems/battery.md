@@ -128,7 +128,7 @@ Crazyflie 2.1+ (2026-11-19): the battery state arrives over syslink
 levels on a real discharge are not verified there either.
 
 Tests: `crates/core-autopilot/src/battery.rs` (the monitor),
-`crates/core-autopilot/src/tests_battery.rs` (arming, USB power, the
+`crates/core-autopilot/src/tests/battery.rs` (arming, USB power, the
 ground, the air), `sim/runner/src/tests_battery.rs`, the three
 scenarios in `scenarios/battery/`, `oxi_mavlink` (`SYS_STATUS`),
 `oxi_board` lint (`adc` pins).

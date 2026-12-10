@@ -3,10 +3,8 @@
 
 extern crate std;
 
-use super::tests::{
-    ap, cmd, events, flying_with_position, imu, rc_gnss_step, rc_step, rc8, run_still, t,
-};
-use super::*;
+use super::{ap, cmd, events, flying_with_position, imu, rc_gnss_step, rc_step, rc8, run_still, t};
+use crate::*;
 use core_types::Vec3;
 
 fn land_cmd(source: CommandSource) -> [StampedCommand; 2] {

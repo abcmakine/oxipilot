@@ -238,7 +238,7 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
 - Tests: `takeoff_is_refused_with_the_reason_that_applies`,
   `takeoff_is_refused_without_a_height_estimate`,
   `takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped`
-  (`crates/core-autopilot/src/tests_gcs.rs`); SITL
+  (`crates/core-autopilot/src/tests/gcs.rs`); SITL
   `nano_takes_off_by_command_hovers_and_lands_without_any_rc`; scenario
   `scenarios/gcs/commanded_hop_and_land.toml`.
 
@@ -312,7 +312,7 @@ Crazyflie).
   ramping down`, `thrust hop ended: disarmed`.
 - **Bench profile**: allocated within the cap and handed to the squeeze
   through its exact inverse ([compliance](compliance.md#bench-profile)).
-- Tests: `crates/core-autopilot/src/tests_hop.rs`, `multirotor/hop.rs`; SITL
+- Tests: `crates/core-autopilot/src/tests/hop.rs`, `multirotor/hop.rs`; SITL
   `a_thrust_hop_is_acknowledged_said_and_ends_by_itself`; scenarios
   `scenarios/gcs/thrust_hop.toml` (nano: ceiling 0.72, the plant hovers at
   0.70; up 3 cm, level, Land, touchdown 0.4 m/s, disarmed by itself),
@@ -430,7 +430,7 @@ option B: commanded flight from the computer, no sticks streamed):
 - **RC still supervises when it was used**: a transmitter whose frames
   came while armed is supervised as with `RC_NEED` 1 (its loss is the RC
   failsafe); one never seen in this flight is not missed.
-- Tests: `crates/core-autopilot/src/tests_gcs.rs`; SITL
+- Tests: `crates/core-autopilot/src/tests/gcs.rs`; SITL
   `sim/runner/src/tests_nano.rs`; scenarios `scenarios/gcs/`.
 
 ### From the transmitter (ADR-0015)
@@ -552,7 +552,7 @@ a stick (roll, pitch or yaw) deflected at least 15 %, or at least 0.4
 alone, with every axis' torque under 0.1; from 0.75 the time counts
 double. It never touches the integrator, and it sets no arming block: the
 next arm is the normal one. Tests (`multirotor/guards/tests.rs`,
-`tests_crash.rs`): `a_saturated_axis_that_turns_for_75_ms_is_a_runaway`,
+`tests/crash.rs`): `a_saturated_axis_that_turns_for_75_ms_is_a_runaway`,
 `a_bench_without_propellers_never_trips_the_runaway_guard`,
 `a_bench_without_propellers_holding_full_sticks_stays_armed`,
 `a_vehicle_that_turns_against_full_torque_after_arming_is_disarmed`,
@@ -736,8 +736,8 @@ Tests: `a_silent_imu_in_the_air_keeps_the_mode_without_torque_then_disarms_at_a_
 `a_moved_mode_switch_takes_the_vehicle_back_from_the_failsafe_once_the_mode_can_fly`,
 `a_late_step_that_brings_good_samples_is_flown_on_them_and_reports_the_gap_first`,
 `the_rate_loop_takes_the_first_sample_back_as_its_start_not_as_a_jump`,
-`tests_hop::a_hop_rides_out_a_short_imu_gap_and_stops_at_a_second_of_silence`,
-`tests_touchdown::one_bad_sample_does_not_restart_a_blind_landing`,
+`tests::hop::a_hop_rides_out_a_short_imu_gap_and_stops_at_a_second_of_silence`,
+`tests::touchdown::one_bad_sample_does_not_restart_a_blind_landing`,
 `blind::without_a_measurement_nothing_reads_as_the_ground`; scenarios
 `imu-loss-in-hover-comes-back.toml` (0.2 s: the hover goes on),
 `imu-loss-in-hover-long-gap.toml` (0.6 s: the failsafe on the return),
@@ -776,7 +776,7 @@ an edge and the verdict stays outside, so at take-off, still outside,
 the configured action is forced as on a fresh breach in the air (and the
 backup fence escalates it from then on); with the action Warn nothing is
 forced. Tests: `a_breach_first_seen_on_the_ground_is_acted_on_at_take_off`,
-`a_warn_only_fence_does_not_act_at_take_off_either` (`tests_fence.rs`).
+`a_warn_only_fence_does_not_act_at_take_off_either` (`tests/fence.rs`).
 
 **When the action does not bring the vehicle back** (ADR-0035
 amendment D7c, review item F2). At the breach the compliance module sets
@@ -834,7 +834,7 @@ action:
 
 The yaw stick turns the vehicle in all of them. A suspected touchdown
 (the landing's confirm time running, `landing_since`) ends the nudge: it
-yields to the touchdown handling. Tests (`tests_fence.rs`):
+yields to the touchdown handling. Tests (`tests/fence.rs`):
 `a_forced_landing_can_be_nudged_sideways_but_not_further_out`,
 `the_nudge_yields_to_a_suspected_touchdown_and_needs_the_transmitter`,
 `return_is_nudged_in_its_descent_and_sideways_only_in_a_forced_cruise`;

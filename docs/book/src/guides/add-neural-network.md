@@ -163,11 +163,11 @@ rate.
 
 Where each acts (`crates/core-autopilot/src/multirotor/nn/`, one file
 per port, its envelope one `PortSpec` constant): the rate feedforward is
-added to the torque after the rate PID (`control.rs`), the rate
+added to the torque after the rate PID (`multirotor/control.rs`), the rate
 set-point residual to every rate target (`core-control`), the
 acceleration residual to the horizontal acceleration before the tilt
 (`flight.rs`) and to the vertical one before the collective
-(`control.rs`; components north, east, up), the hover-thrust correction
+(`multirotor/control.rs`; components north, east, up), the hover-thrust correction
 to the hover estimate the step uses. A port that is not acting adds
 nothing at all, not a zero, so the loop's numbers are those of a build
 without the door.
@@ -645,7 +645,7 @@ logged result). Everything else is extended by a declaration
   bound and the gain, the slew, the ramp-in, the 0.1 s ramp-out of a lost
   source, the latch until disarm, a NaN, a stale and a future result,
   another model, off and shadow never acting, nothing on the ground.
-- At the `step()` contract (`core-autopilot/src/tests_nn.rs`, with
+- At the `step()` contract (`core-autopilot/src/tests/nn.rs`, with
   `--features nn`): with `NN_ENABLE` 0 every port is off; with every
   port off a result changes nothing, bit for bit; shadow logs and adds
   nothing; an active port adds exactly its bounded term; a stale result
