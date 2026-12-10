@@ -622,7 +622,12 @@ nothing of it has run on a board yet.**
   samples at 4 per reply bit (`platform_embassy::bdshot`). The stream,
   timer request and channel come from the board image's capture record
   (boardlint, [Board image](board-image.md#bidirectional-dshot-capture));
-  a board without one keeps plain DShot and says so.
+  a board without one keeps plain DShot and says so. The capture exists
+  only in an image whose MCU table names a DMA that reaches the GPIO
+  ports (`gpio_dma`, today the F405's DMA2): the build sets
+  `oxi_dshot_capture` from it, and without it the capture module, the
+  bidirectional frames and the reply task are not compiled at all
+  (DL-new); `MOT_BIDIR` 1 then reports "no reply capture".
 - **Decoding outside the control interrupt:** an I/O task
   (`firmware/src/bdshot.rs`) decodes each finished capture with the pure,
   host-tested `oxi_drivers::esc::bdshot::decode_reply` (run lengths

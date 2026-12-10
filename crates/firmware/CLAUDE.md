@@ -79,9 +79,20 @@ up to the main checkout's workspace and refuses the build.
 - **Family-dependent lines** in `main.rs`, `setup.rs` and `link.rs` are under
   `cfg(oxi_family = "...")`, set by `build.rs` from the MCU table; never
   branch on a board or chip name. A change to an F4 file must keep the
-  F405's control step and function set (DL66). A static in
-  `platform-embassy/src/h7/` is listed in `tasks.toml` as
-  `platform_embassy::h7::<module>::<NAME>`.
+  F405's control step and function set (DL66).
+- **The platform layer has one folder per MCU family** (DL-new):
+  `platform-embassy/src/f4/`, `h7/`, `k3/`, picked in `lib.rs` by
+  `#[path]` the same way for all three. The root holds only code more than
+  one family shares, with no register address and no family branch (an
+  STM32 clock enable or timer base goes in the family's `rcc.rs`). A static
+  in a family folder is listed in `tasks.toml` as
+  `platform_embassy::<folder>::<module>::<NAME>`.
+- **A capability the MCU lacks is absent, not a stub.** It is a cfg set by
+  `build.rs` from the MCU table, never from a board or chip name:
+  `oxi_dshot_capture` (the table's `gpio_dma` is not empty) builds
+  `platform_embassy::bdshot`, `Dshot::enable_bidirectional` and the reply
+  path of `src/bdshot.rs`; the platform layer's `build.rs` sets the same
+  cfg from the same key.
 
 ## Hardware
 

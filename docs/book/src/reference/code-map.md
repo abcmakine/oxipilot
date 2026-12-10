@@ -39,7 +39,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Motor commands from torque and thrust | `crates/core-allocation` `Mixer::new`, `Mixer::allocate` (ADR-0019, ADR-0030) |
 | Frame geometry | `crates/core-vehicle` `Frame::geometry`; simulator copy `sim_vehicles::frames` |
 | Which output drives which motor | `params::motor_outputs`, `params::motor_outputs_valid` (arm check), `default_out` |
-| Battery monitor (voltage filter, cells, levels) | `crates/core-autopilot/src/battery.rs` (`Monitor`, `count_cells`); in `step` phase 3c, arming `BatteryLow`, action `supervise_battery`; board read `crates/firmware/src/battery.rs`, `crates/platform-embassy/src/adc.rs`; sim pack `sim/vehicles/src/battery.rs` |
+| Battery monitor (voltage filter, cells, levels) | `crates/core-autopilot/src/battery.rs` (`Monitor`, `count_cells`); in `step` phase 3c, arming `BatteryLow`, action `supervise_battery`; board read `crates/firmware/src/battery.rs`, `crates/platform-embassy/src/f4/adc.rs`; sim pack `sim/vehicles/src/battery.rs` |
 | Gyro calibration | lib.rs `GyroCal` (`GYRO_CAL_*`), commands.rs `handle_command` `CalibrateGyro`, end in `step` phase 2; `Estimator::set_gyro_bias` |
 | Accelerometer calibration | `crates/core-autopilot/src/accel_cal.rs` `AccelCal::add`, `side_of`, `result`; commands.rs `accel_cal_progress`; `Estimator::set_accel_cal` |
 | Compass calibration | `crates/core-autopilot/src/mag_cal.rs` `MagCal::add`, `result`, `solve6`; commands.rs `mag_cal_progress`; `Estimator::set_mag_cal`; firmware `notices.rs` (`MAG_OCTANT`, `MAG_CAL`) |

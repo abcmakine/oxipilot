@@ -524,3 +524,4 @@ marked "not used" was not used on `main` when the log was split
 | DL459 | 2026-12-09 | Worker | P8b: the Cube Orange+'s GNSS task on the M4, its four topics over the `Shm` lane; `gnss_health` replaces four statics on every board; the M7 formats the region, publishes its core time, says when its pins are set up |
 | DL460 | 2026-12-09 | Coordinator | `k3-bridge` sends a first non-MAVLink message up so a listening ground station gets frames |
 | DL461 | 2026-12-09 | Coordinator | The Gemstone O1 starts oxipilot and `k3-bridge` at boot through a systemd user unit |
+| DL-new | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
