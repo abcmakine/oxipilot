@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	48532 insns	154920 bytes	208 functions
+# total	48531 insns	154858 bytes	207 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -21,7 +21,7 @@ fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::G
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
 fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+fn	39	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 fn	34	130	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 fn	18	56	0	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate_inv
@@ -34,7 +34,7 @@ fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver
 fn	116	312	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2504	7632	0	TIM6_DAC
+fn	2504	7584	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -74,7 +74,6 @@ fn	16	40	0	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
 fn	10	24	0	core::cell::RefCell<T>::borrow_mut
 fn	18	38	0	core::iter::range::_<impl core::iter::traits::iterator::Iterator for core::ops::range::RangeInclusive<A>>::next
 fn	43	102	0	core::ops::range::RangeInclusive<Idx>::contains
-fn	19	48	0	core::ptr::drop_in_place<embassy_sync::mutex::MutexGuard<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,core::option::Option<firmware::plans::Plans>>>
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
 fn	7820	24824	0	core_autopilot::Autopilot::step
@@ -164,7 +163,6 @@ fn	8	28	0	core_vehicle::Frame::geometry
 fn	58	136	0	core_vehicle::Vehicle::safe_state
 fn	84	222	0	critical_section::mutex::Mutex<core::cell::RefCell<T>>::borrow_ref
 fn	19	48	0	embassy_sync::mutex::Mutex<M,T>::try_lock
-fn	11	26	1	embassy_sync::waitqueue::waker_registration::WakerRegistration::wake
 fn	10	32	0	firmware::log::feed::Feed::flush
 fn	75	216	0	firmware::log::ring::FrameRing<_>::push
 fn	11	30	0	firmware::log::ring::FrameRing<_>::used
@@ -197,8 +195,9 @@ fn	9	26	0	oxi_drivers::esc::dshot::frame
 fn	38	136	0	oxi_drivers::esc::dshot::throttle
 fn	19	44	0	oxi_drivers::imu::clipped
 fn	22	58	0	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
-fn	143	464	0	oxi_drivers::imu::mpu_map::Core<B>::read
+fn	158	496	0	oxi_drivers::imu::mpu_map::Core<B>::read
 fn	22	58	0	oxi_drivers::imu::mpu_map::Core<B>::read_regs
+fn	14	32	0	oxi_drivers::imu::stuck_high
 fn	58	172	0	oxi_log::block::BlockWriter<_>::finish
 fn	2162	6074	0	oxi_log::block::BlockWriter<_>::push
 fn	63	174	0	oxi_log::block::put_varint
@@ -254,7 +253,6 @@ call	1	TIM6_DAC	__aeabi_memcpy4
 call	6	TIM6_DAC	__aeabi_memcpy8
 call	4	TIM6_DAC	__aeabi_uldivmod
 call	2	TIM6_DAC	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index
-call	1	TIM6_DAC	core::ptr::drop_in_place<embassy_sync::mutex::MutexGuard<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,core::option::Option<firmware::plans::Plans>>>
 call	1	TIM6_DAC	core_autopilot::Autopilot::step
 call	1	TIM6_DAC	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
 call	1	TIM6_DAC	core_mission::Mission::get
@@ -271,6 +269,7 @@ call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
 call	2	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 call	1	TIM6_DAC	oxi_drivers::imu::mpu_map::Core<B>::read
+call	1	TIM6_DAC	oxi_drivers::imu::stuck_high
 call	2	TIM6_DAC	oxi_log::block::BlockWriter<_>::push
 call	1	TIM6_DAC	oxi_log::write_outputs
 call	1	TIM6_DAC	oxi_report::plans::List<T>::items
@@ -290,8 +289,6 @@ call	1	__divmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	1	__udivmoddi4	compiler_builtins::int::specialized_div_rem::u64_div_rem
 call	2	core::array::_<impl core::ops::index::Index<I> for [T; N]>::index	(cold path)
 call	1	core::cell::RefCell<T>::borrow_mut	(cold path)
-call	1	core::ptr::drop_in_place<embassy_sync::mutex::MutexGuard<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,core::option::Option<firmware::plans::Plans>>>	(cold path)
-call	1	core::ptr::drop_in_place<embassy_sync::mutex::MutexGuard<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,core::option::Option<firmware::plans::Plans>>>	embassy_sync::waitqueue::waker_registration::WakerRegistration::wake
 call	8	core_allocation::desaturate	fmaxf
 call	2	core_allocation::desaturate	fminf
 call	2	core_autopilot::Autopilot::step	(cold path)
@@ -750,6 +747,7 @@ call	1	oxi_drivers::esc::dshot::throttle	(cold path)
 call	1	oxi_drivers::imu::icm42688p::Driver<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 call	2	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::clipped
 call	2	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::mpu_map::Core<B>::read_regs
+call	1	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::stuck_high
 call	1	oxi_drivers::imu::mpu_map::Core<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 call	2	oxi_log::block::BlockWriter<_>::finish	(cold path)
 call	2	oxi_log::block::BlockWriter<_>::push	(cold path)
