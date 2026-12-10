@@ -57,6 +57,11 @@ impl Circle {
         Self { since: None }
     }
 
+    /// Pulls its time back to `t` after the step clock was re-anchored.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        crate::clock::not_after(&mut self.since, t);
+    }
+
     /// Forgets the circle (the plane left the failsafe's modes).
     pub(crate) fn reset(&mut self) {
         self.since = None;

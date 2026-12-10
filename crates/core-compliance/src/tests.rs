@@ -511,3 +511,24 @@ fn the_stop_distance_is_the_inverse_of_the_approach_speed() {
     assert_eq!(stop_distance_m(0.0, 3.0, 5.0), 0.0);
     assert_eq!(stop_distance_m(8.0, 3.0, f32::NAN), 0.0);
 }
+
+#[test]
+fn a_remote_id_loss_after_a_re_anchored_clock_is_not_hidden() {
+    let mut c = Compliance::new(ComplianceConfig {
+        remote_id_required: true,
+        ..small()
+    });
+    let ok = Some(RemoteIdReport { healthy: true });
+    // The last good report came in a step stamped 100 s ahead.
+    let _ = c.evaluate(at(100_000), &fence(0.0, 0.0, 5.0), ok);
+    // The caller's clock is re-anchored at 1 s; the transmitter is quiet.
+    c.reanchor(at(1000));
+    let mut failed_at = None;
+    for ms in (1000..10_000).step_by(100) {
+        if c.evaluate(at(ms), &fence(0.0, 0.0, 5.0), None).remote_id_failed {
+            failed_at = Some(ms);
+            break;
+        }
+    }
+    assert!(failed_at.is_some_and(|ms| ms < 5000), "{failed_at:?}");
+}

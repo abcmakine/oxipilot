@@ -235,3 +235,36 @@ fn a_compass_calibration_started_in_the_jumped_step_times_out_on_its_own_time() 
         "ended at {k} ms"
     );
 }
+
+#[test]
+fn an_imu_that_goes_quiet_right_after_a_re_anchor_is_seen_at_once() {
+    let (mut a, k0) = flying();
+    // One step stamped 10 s ahead takes an IMU sample: the estimator's
+    // "last seen" is 10 s ahead too.
+    let _ = step(&mut a, k0 * 1000 + 10_000_000, k0 * 1000, Some(2000), &[]);
+    // The clock comes back and the IMU goes quiet at the same time.
+    let mut r = RcInput::default();
+    r.channels[..4].copy_from_slice(&[1500, 1500, 2000, 1500]);
+    r.channel_count = 4;
+    let mut reported_after_ms = None;
+    for k in k0 + 1..k0 + 3000 {
+        let o = a.step(
+            t(k * 1000),
+            &Inputs {
+                rc: Some(r),
+                ..Inputs::empty()
+            },
+        );
+        if events(&o).any(|e| {
+            e == Event::SensorTimeout {
+                id: SensorId(0),
+                kind: SensorKind::Imu,
+            }
+        }) {
+            reported_after_ms = Some(k - k0);
+            break;
+        }
+    }
+    let ms = reported_after_ms.expect("the quiet IMU is reported");
+    assert!(ms < 500, "reported {ms} ms after the jump, not when the clock caught up");
+}

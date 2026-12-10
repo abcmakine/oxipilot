@@ -325,6 +325,15 @@ impl Compliance {
         before != RemoteIdStatus::Failed && self.remote_id == RemoteIdStatus::Failed
     }
 
+    /// Pulls the last Remote ID report's time back to `t` (the autopilot's
+    /// step clock was re-anchored after a jump): a loss right after the
+    /// jump is timed from now, not hidden until the clock catches up.
+    pub fn reanchor(&mut self, t: Timestamp) {
+        if let Some(ok) = self.remote_id_ok_at.as_mut() {
+            *ok = (*ok).min(t);
+        }
+    }
+
     /// Forgets a held breach (the autopilot calls it at the disarm): on the
     /// ground the next evaluation starts from what it can see.
     pub fn clear_breach(&mut self) {
