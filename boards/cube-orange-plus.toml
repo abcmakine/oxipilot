@@ -2,14 +2,10 @@
 #
 # CubePilot Cube Orange+ (STM32H757, M7 + M4; ADR-0033 stages BC7a, BC7b).
 #
-# NOT THE COMPLETED TARGET (2026-11-21): the owner's bench board turned out
-# to be a Cube Orange (STM32H743, boards/cube-orange.toml), which BC7c..BC7f
-# serve first. This file stays valid under schema S1 for the dual-core work
-# (BC8), which has no board on the bench; nothing here was read from a real
-# Orange+.
-#
-# Built since 2026-12-09 (stage P7: everything on the M7, the M4 not
-# released); bench rows in docs/bench/cube-orange.md.
+# On the owner's bench since 2026-12-09 (USB only; bench rows CP* in
+# docs/bench/cube-orange.md): the M7 runs the control step, the M4 the
+# GNSS task (stage P8b, `[placement]` below). The board is away from the
+# bench from 2026-12-11; stage P8c (the compass on the M4) waits for it.
 #
 # Source of the wiring: ArduPilot's hwdef for this board (CubeOrangePlus
 # hwdef.dat including CubeOrange/hwdef.inc and sdcard.inc; GPL-3.0), read
@@ -22,10 +18,11 @@
 #
 # The first two IMUs: an ICM-42688-P at each select on older units, an
 # ICM-45686 on newer ones (ADR-0033 open question 8): `alternatives` says
-# so, and the firmware decides by the identity register at boot; there is
-# no ICM-45686 driver yet (boardlint warns).
+# so, and the firmware decides by the identity register at boot (the
+# owner's unit has the ICM-45686, read on the bench, CP3).
 #
-# Expressed here but not driven yet: the FRAM, the heater on the IO co-processor.
+# The FRAM holds the parameters (CP*); expressed here but not driven yet:
+# the heater on the IO co-processor.
 #
 # Not here:
 # - The third IMU on SPI1 (ICM-20649 at PC2 or ICM-45686 at PG1, two
