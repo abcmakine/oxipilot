@@ -80,14 +80,14 @@ up to the main checkout's workspace and refuses the build.
   `cfg(oxi_family = "...")`, set by `build.rs` from the MCU table; never
   branch on a board or chip name. A change to an F4 file must keep the
   F405's control step and function set (DL66).
-- **The platform layer has one folder per MCU family** (DL-new-layering):
+- **The platform layer has one folder per MCU family** (DL476):
   `platform-embassy/src/f4/`, `h7/`, `k3/`, picked in `lib.rs` by
   `#[path]` the same way for all three. The root holds only code more than
   one family shares, with no register address and no family branch (an
   STM32 clock enable or timer base goes in the family's `rcc.rs`). A static
   in a family folder is listed in `tasks.toml` as
   `platform_embassy::<folder>::<module>::<NAME>`.
-- **The platform layer never depends on the drivers** (DL-new-nodrivers):
+- **The platform layer never depends on the drivers** (DL477):
   it gives buses, pins, timers and the MCU's own flash; a device on a bus
   is composed here. The H7's FRAM parameter store is `src/param_fram.rs`,
   the firmware's `param_flash` on that family (`main.rs`).

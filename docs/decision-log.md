@@ -538,5 +538,5 @@ marked "not used" was not used on `main` when the log was split
 | DL473 | 2026-12-11 | Worker | H7 USART with `OVRDIS`; H7 DMA stream flags cleared before `EN` |
 | DL474 | 2026-12-11 | Worker | A K3 RTI watchdog that does not start is a boot fault: arming refused |
 | DL475 | 2026-12-11 | Coordinator | Core layout: `step()` tests in `tests/`, the multirotor control step in `multirotor/`, `core-control` and `core-estimator` roots split by topic (code moved only) |
-| DL-new-layering | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
-| DL-new-nodrivers | 2026-12-11 | Worker | The platform layer never depends on `oxi-drivers`: the H7 FRAM parameter store moves to the firmware (`param_fram.rs`) |
+| DL476 | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
+| DL477 | 2026-12-11 | Worker | The platform layer never depends on `oxi-drivers`: the H7 FRAM parameter store moves to the firmware (`param_fram.rs`) |

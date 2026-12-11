@@ -15,7 +15,7 @@
 //!
 //! The reply path (the capture, [`task`], the decoder, the counts) is built
 //! only for an MCU with reply capture (`oxi_dshot_capture`, from the MCU
-//! table's `gpio_dma` in `build.rs`; DL-new-layering). Without it `MOT_BIDIR` 1 only
+//! table's `gpio_dma` in `build.rs`; DL476). Without it `MOT_BIDIR` 1 only
 //! says so ("no reply capture"), and the output stays plain DShot.
 
 use core::sync::atomic::{AtomicU8, Ordering};

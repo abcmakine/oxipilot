@@ -46,7 +46,7 @@ mod notices;
 mod osd;
 /// The parameter store: on the H7 the board's FRAM, composed here from the
 /// FRAM driver on the platform layer's SPI (`param_fram.rs`); elsewhere the
-/// MCU's flash in the platform layer (DL-new-nodrivers).
+/// MCU's flash in the platform layer (DL477).
 #[cfg(oxi_family = "stm32h7")]
 #[path = "param_fram.rs"]
 mod param_flash;

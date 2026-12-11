@@ -618,7 +618,7 @@ fn firmware_mcu(dir: &Path) -> String {
     // Bidirectional DShot capture (ADR-0025): only an MCU whose table
     // names a DMA that reaches the GPIO ports (`gpio_dma`); the platform
     // layer's build.rs reads the same key, and without it the capture
-    // module and the reply path are not built (DL-new-layering).
+    // module and the reply path are not built (DL476).
     println!("cargo::rustc-check-cfg=cfg(oxi_dshot_capture)");
     if !table.mcu.gpio_dma.is_empty() {
         println!("cargo::rustc-cfg=oxi_dshot_capture");

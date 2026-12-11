@@ -3,7 +3,7 @@
 //!
 //! It lives in the firmware, not in the platform layer: it composes the
 //! FRAM device driver (`oxi_drivers::fram`) on the platform layer's SPI
-//! bus, and the platform layer never depends on the drivers (DL-new-nodrivers).
+//! bus, and the platform layer never depends on the drivers (DL477).
 //! The firmware's `param_flash` is this module on the H7 and
 //! `platform_embassy::param_flash` (the MCU's own flash) elsewhere.
 //!

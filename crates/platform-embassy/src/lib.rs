@@ -12,7 +12,7 @@
 //!
 //! The MCU family is a feature (`stm32f4`, `stm32h7`, `k3`), chosen by the
 //! firmware's `mcu-*` feature (ADR-0033 Decision 1, ADR-0059). One family
-//! per folder (DL-new-layering): a module whose IP differs between the families has
+//! per folder (DL476): a module whose IP differs between the families has
 //! a file in each family's folder, `src/f4/<module>.rs`,
 //! `src/h7/<module>.rs`, `src/k3/<module>.rs`, chosen by `#[path]` the same
 //! way for all three, so every module path (and every symbol) is the same
@@ -22,7 +22,7 @@
 //! tables) and its clock enables and timer bases from the family's `rcc`.
 //!
 //! A capability the MCU cannot carry is absent from the build, not a stub
-//! (DL-new-layering): `build.rs` sets `oxi_dshot_capture` only when the MCU tables'
+//! (DL476): `build.rs` sets `oxi_dshot_capture` only when the MCU tables'
 //! `gpio_dma` names a DMA that reaches the GPIO ports, and without it there
 //! is no `bdshot` module and no bidirectional mode in `dshot`.
 //!
@@ -95,7 +95,7 @@ pub mod onewire;
 pub mod loop_timer;
 // The H7 keeps its parameters in the board's FRAM, a device on a bus: the
 // firmware composes that store (`firmware/src/param_fram.rs`), since this
-// layer never depends on the drivers (DL-new-nodrivers).
+// layer never depends on the drivers (DL477).
 #[cfg(not(feature = "stm32h7"))]
 #[cfg_attr(feature = "stm32f4", path = "f4/param_flash.rs")]
 #[cfg_attr(feature = "k3", path = "k3/param_flash.rs")]
