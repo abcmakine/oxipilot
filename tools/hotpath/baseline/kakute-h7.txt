@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	48901 insns	156218 bytes	206 functions
+# total	48939 insns	156306 bytes	207 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -34,7 +34,7 @@ fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver
 fn	116	312	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2495	7560	0	TIM6_DAC
+fn	2504	7584	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -195,8 +195,9 @@ fn	9	26	0	oxi_drivers::esc::dshot::frame
 fn	38	136	0	oxi_drivers::esc::dshot::throttle
 fn	19	44	0	oxi_drivers::imu::clipped
 fn	22	58	0	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
-fn	143	464	0	oxi_drivers::imu::mpu_map::Core<B>::read
+fn	158	496	0	oxi_drivers::imu::mpu_map::Core<B>::read
 fn	22	58	0	oxi_drivers::imu::mpu_map::Core<B>::read_regs
+fn	14	32	0	oxi_drivers::imu::stuck_high
 fn	58	172	0	oxi_log::block::BlockWriter<_>::finish
 fn	2162	6074	0	oxi_log::block::BlockWriter<_>::push
 fn	63	174	0	oxi_log::block::put_varint
@@ -268,6 +269,7 @@ call	1	TIM6_DAC	oxi_bus::Topic<T,_>::publish
 call	2	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 call	1	TIM6_DAC	oxi_drivers::imu::mpu_map::Core<B>::read
+call	1	TIM6_DAC	oxi_drivers::imu::stuck_high
 call	2	TIM6_DAC	oxi_log::block::BlockWriter<_>::push
 call	1	TIM6_DAC	oxi_log::write_outputs
 call	1	TIM6_DAC	oxi_report::plans::List<T>::items
@@ -746,6 +748,7 @@ call	1	oxi_drivers::esc::dshot::throttle	(cold path)
 call	1	oxi_drivers::imu::icm42688p::Driver<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 call	2	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::clipped
 call	2	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::mpu_map::Core<B>::read_regs
+call	1	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::stuck_high
 call	1	oxi_drivers::imu::mpu_map::Core<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 call	2	oxi_log::block::BlockWriter<_>::finish	(cold path)
 call	2	oxi_log::block::BlockWriter<_>::push	(cold path)

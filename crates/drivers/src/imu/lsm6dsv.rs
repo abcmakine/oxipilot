@@ -221,11 +221,15 @@ impl<B: SpiDevice> Imu for Driver<B> {
         let Some(v) = self.variant else {
             return Err(DriverError::NotInitialized);
         };
-        if self.read_reg(STATUS_REG)? & GDA == 0 {
+        let status = self.read_reg(STATUS_REG)?;
+        if status & GDA == 0 {
             return Err(DriverError::DataNotReady);
         }
         let mut b = [0u8; 14];
         self.read_regs(OUT_TEMP_L, &mut b)?;
+        if status == 0xFF && super::stuck_high(&b) {
+            return Err(DriverError::BusStuckHigh);
+        }
         let raw = |i: usize| i16::from_le_bytes([b[2 * i], b[2 * i + 1]]);
         let f = |i: usize| f32::from(raw(i));
         let gyro = v.gyro_dps_per_lsb().to_radians();
@@ -333,6 +337,18 @@ mod tests {
         let mut d = Driver::new(TraceSpi::new(&t, READ), SensorId(0));
         d.init().unwrap();
         assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+        assert_eq!(d.release().finish(), Ok(()));
+    }
+
+    #[test]
+    fn a_line_stuck_high_is_a_bus_fault_not_a_sample() {
+        let t = format!(
+            "{}> R 0x1E -> 0xFF\n> R 0x20 -> 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF\n",
+            boot(0x00, 0x04, 0x03)
+        );
+        let mut d = Driver::new(TraceSpi::new(&t, READ), SensorId(0));
+        d.init().unwrap();
+        assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::BusStuckHigh));
         assert_eq!(d.release().finish(), Ok(()));
     }
 }

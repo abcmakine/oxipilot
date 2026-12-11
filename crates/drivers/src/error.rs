@@ -42,6 +42,10 @@ pub enum DriverError {
     BusMismatch,
     /// An address or length outside the chip (a storage chip).
     OutOfRange,
+    /// Every byte of a status or data read was `0xFF`: what an SPI read
+    /// returns when MISO is stuck high (a broken line, a chip without
+    /// power). Not a sample: the bus counts as failed for this read.
+    BusStuckHigh,
 }
 
 impl DriverError {

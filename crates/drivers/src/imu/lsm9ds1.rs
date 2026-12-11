@@ -147,6 +147,9 @@ impl<B: SpiDevice> Imu for Driver<B> {
         }
         let mut a = [0u8; 6];
         self.read_regs(OUT_X_L_XL, &mut a)?;
+        if super::stuck_high(&g) && super::stuck_high(&a) {
+            return Err(DriverError::BusStuckHigh);
+        }
         let gw = |i: usize| i16::from_le_bytes([g[3 + 2 * i], g[4 + 2 * i]]);
         let aw = |i: usize| i16::from_le_bytes([a[2 * i], a[2 * i + 1]]);
         let temp = i16::from_le_bytes([g[0], g[1]]);

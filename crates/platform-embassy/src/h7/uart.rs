@@ -29,6 +29,12 @@ const CR1_TE: u32 = 1 << 3;
 const CR2_STOP_2: u32 = 0b10 << 12;
 const CR3_HDSEL: u32 = 1 << 3;
 const CR3_DMAR: u32 = 1 << 6;
+/// Overrun disable: a byte that arrives while RDR is still full replaces
+/// it and sets no ORE (RM0433 USART CR3 bit 12, written while UE = 0).
+/// Reception is circular DMA, which has no use for the old byte, and an
+/// ORE left set from before the DMA started (bytes between `init` and
+/// `start_rx_dma`) would never be cleared: nothing services the USART.
+const CR3_OVRDIS: u32 = 1 << 12;
 const ISR_TC: u32 = 1 << 6;
 const ISR_TXE: u32 = 1 << 7;
 /// Overrun, noise, framing, parity: cleared so reception never stalls.
@@ -108,7 +114,8 @@ impl Uart {
         let s = Self { base: inst.base };
         s.wr(CR1, 0);
         s.wr(CR2, if opt.two_stop_bits { CR2_STOP_2 } else { 0 });
-        s.wr(CR3, if opt.half_duplex { CR3_HDSEL } else { 0 });
+        let hdsel = if opt.half_duplex { CR3_HDSEL } else { 0 };
+        s.wr(CR3, hdsel | CR3_OVRDIS);
         s.wr(BRR, brr(inst.clock_hz, baud));
         s.wr(ICR, ICR_ERRORS);
         s.wr(CR1, CR1_UE | CR1_TE | CR1_RE);
@@ -148,6 +155,8 @@ impl Uart {
                 len,
             )
         }?;
+        // Noise, framing or parity flags of bytes before the DMA ran.
+        self.wr(ICR, ICR_ERRORS);
         self.wr(CR3, self.rd(CR3) | CR3_DMAR);
         Some(DmaRx {
             stream,

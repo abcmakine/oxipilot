@@ -171,6 +171,9 @@ impl<B: SpiDevice> Imu for Driver<B> {
         }
         let mut b = [0u8; 14];
         self.read_regs(DATA_START, &mut b)?;
+        if status[0] == 0xFF && super::stuck_high(&b) {
+            return Err(DriverError::BusStuckHigh);
+        }
         // Words: accel x, y, z, gyro x, y, z, temperature; low byte first.
         let raw = |i: usize| i16::from_le_bytes([b[2 * i], b[2 * i + 1]]);
         // The gyro starts ~30 ms after power-on; until then the registers
