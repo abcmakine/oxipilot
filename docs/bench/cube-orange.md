@@ -5,9 +5,9 @@ Board file `boards/cube-orange.toml` (STM32H743, one core; ICM-20602, ICM-20948 
 MS5611 on SPI4; ICM-20649 and a second MS5611 on SPI1). The
 second target of the roadmap after the GEPRC (DL296). What has run is in
 [`../hardware-status.md`](../hardware-status.md). The Orange+
-(`boards/cube-orange-plus.toml`, STM32H757) is not on the bench; its
-file is data for the dual-core work (ADR-0033 BC8) and has no checks
-here.
+(`boards/cube-orange-plus.toml`, STM32H757) has its own section below
+(rows CP*); it was on the bench from 2026-12-09 and is away from
+2026-12-11.
 
 Every check: USB only, no battery, no RC, nothing on the outputs, no arm
 command, unless the row says otherwise. **WRITES** marks a check that
