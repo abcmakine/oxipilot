@@ -41,6 +41,19 @@ pub fn clipped(raw: [i16; 3]) -> bool {
     raw.iter().any(|r| r.unsigned_abs() >= CLIP_COUNTS)
 }
 
+/// Whether every byte of a read is `0xFF`, the pattern of an SPI line
+/// whose MISO is stuck high. A status register then shows its data-ready
+/// bit set and every data word reads -1, which would pass as a sample of a
+/// sensor in free fall at rest: a driver returns
+/// [`DriverError::BusStuckHigh`] instead, so the read counts as an IMU
+/// error and no sample reaches the step (the step's silent-IMU detection
+/// takes over). A real sample is never all ones: the accelerometer reads
+/// gravity.
+#[must_use]
+pub fn stuck_high(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&b| b == 0xFF)
+}
+
 /// The capabilities of an IMU: the estimator and the filter tuning are set according to them.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ImuCaps {

@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	52884 insns	168064 bytes	226 functions
+# total	52928 insns	168160 bytes	227 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	11	24	0	<core::ops::range::RangeTo<usize> as core::slice::index::SliceIndex<[T]>>::index_mut
@@ -212,10 +212,11 @@ fn	5	14	0	oxi_drivers::esc::dshot::command_frame
 fn	9	26	0	oxi_drivers::esc::dshot::frame
 fn	38	136	0	oxi_drivers::esc::dshot::throttle
 fn	19	44	0	oxi_drivers::imu::clipped
-fn	138	452	0	oxi_drivers::imu::icm_bank_map::Core<B>::read
+fn	153	484	0	oxi_drivers::imu::icm_bank_map::Core<B>::read
 fn	22	58	0	oxi_drivers::imu::icm_bank_map::Core<B>::read_regs
-fn	143	464	0	oxi_drivers::imu::mpu_map::Core<B>::read
+fn	158	496	0	oxi_drivers::imu::mpu_map::Core<B>::read
 fn	22	58	0	oxi_drivers::imu::mpu_map::Core<B>::read_regs
+fn	14	32	0	oxi_drivers::imu::stuck_high
 fn	58	172	0	oxi_log::block::BlockWriter<_>::finish
 fn	1150	3198	0	oxi_log::block::BlockWriter<_>::push
 fn	63	174	0	oxi_log::block::put_varint
@@ -815,9 +816,11 @@ call	1	oxi_drivers::esc::dshot::command_frame	oxi_drivers::esc::dshot::frame
 call	1	oxi_drivers::esc::dshot::throttle	(cold path)
 call	2	oxi_drivers::imu::icm_bank_map::Core<B>::read	oxi_drivers::imu::clipped
 call	2	oxi_drivers::imu::icm_bank_map::Core<B>::read	oxi_drivers::imu::icm_bank_map::Core<B>::read_regs
+call	1	oxi_drivers::imu::icm_bank_map::Core<B>::read	oxi_drivers::imu::stuck_high
 call	1	oxi_drivers::imu::icm_bank_map::Core<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 call	2	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::clipped
 call	2	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::mpu_map::Core<B>::read_regs
+call	1	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::stuck_high
 call	1	oxi_drivers::imu::mpu_map::Core<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 call	2	oxi_log::block::BlockWriter<_>::finish	(cold path)
 call	2	oxi_log::block::BlockWriter<_>::push	(cold path)

@@ -16,6 +16,18 @@ const CR_MINC: u32 = 1 << 10;
 /// Polls of `EN` reading back clear before the stream counts as stuck (a
 /// running stream stops within one item: a few bus cycles).
 const DISABLE_SPIN_LIMIT: u32 = 100_000;
+/// A stream's flags in its interrupt flag clear register: FEIF, DMEIF,
+/// TEIF, HTIF, TCIF (bit 1 is reserved).
+const STREAM_FLAGS: u32 = 0b11_1101;
+
+/// The flag clear register (`LIFCR` for streams 0..3, `HIFCR` for 4..7)
+/// of `stream` on the controller at `controller_base`, and the shift of
+/// the stream's flags in it (0, 6, 16, 22).
+fn flag_clear(controller_base: usize, stream: u8) -> (usize, u32) {
+    let s = usize::from(stream % 8);
+    let ifcr = controller_base + if s < 4 { 0x08 } else { 0x0C };
+    (ifcr, [0u32, 6, 16, 22][s % 4])
+}
 
 /// A stream's register block (`SxCR`); `None` for a controller or
 /// stream the table does not have.
@@ -45,7 +57,7 @@ pub(crate) unsafe fn start_circular_rx(
     len: u32,
 ) -> Option<usize> {
     let s = stream_base(controller, stream)?;
-    let (_, enable, bit) = if controller == 1 {
+    let (controller_base, enable, bit) = if controller == 1 {
         family::DMA1
     } else {
         family::DMA2
@@ -56,8 +68,9 @@ pub(crate) unsafe fn start_circular_rx(
         .flatten()?;
     let ccr = family::DMAMUX1_BASE + 4 * (usize::from(ch0) + usize::from(stream));
     // SAFETY: the caller's contract; the controller's clock bit, the
-    // multiplexer channel of this stream and the stream's registers,
-    // configured while the stream is disabled.
+    // multiplexer channel of this stream, the stream's registers,
+    // configured while the stream is disabled, and its controller's flag
+    // clear register (write-one-to-clear: only this stream's bits).
     unsafe {
         set_bit(enable, u32::from(bit));
         wr(s, 0);
@@ -72,6 +85,11 @@ pub(crate) unsafe fn start_circular_rx(
         wr(s + 0x0C, buf as u32);
         wr(s + 0x04, len);
         wr(s + 0x14, 0); // direct mode
+        // The reference manual asks for the stream's flags to be clear
+        // before EN is set: a transfer error left from a bootloader's use
+        // would stop the stream again at once.
+        let (ifcr, shift) = flag_clear(controller_base, stream);
+        wr(ifcr, STREAM_FLAGS << shift);
         wr(s, CR_MINC | CR_CIRC);
         wr(s, CR_MINC | CR_CIRC | CR_EN);
     }
