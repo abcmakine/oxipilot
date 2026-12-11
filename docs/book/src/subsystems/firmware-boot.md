@@ -16,6 +16,7 @@ Three execution contexts, by priority (ADR-0002):
 |---|---|
 | `main.rs` and its topic files | `main.rs`: boot sequence below, the TIM6 handler (`TIM6_DAC`); `control.rs`: the step's body (`control_tick`); `boot.rs`: boot codes, loop rate, the platform-fault answer; `install.rs`: the image check and the control state's installation; `setup.rs`: clocks, the F4's IMU and baro set-up, the loop timer; `sensors.rs`: the H7 and K3 sensor bring-up; `baro.rs`: the barometer task; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (`link/transport.rs`, ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download; the K3's is `link/transport_k3.rs`), `commands.rs`: `COMMAND_LONG` (resets in `commands/reset.rs`); `telemetry.rs`: heartbeat contract; `usb_io.rs`: the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
 | `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
+| `param_fram.rs`, `store_h7.rs` | The H7's parameter store (`param_flash` on that family): the board's SPI FRAM, found by `store_h7::attach` from the image's `[storage]`, driven by `oxi_drivers::fram` on the platform layer's SPI bus; two slots of the same `oxi_params::store` layout as the F4's flash, the plans in the space after them. It lives in the firmware because the platform layer never depends on the drivers (DL-new-nodrivers); on the other families `param_flash` is `platform_embassy::param_flash`, the MCU's own flash |
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS`; `virtual_sticks`: a ground station's `MANUAL_CONTROL` (`oxi_mavlink::ManualControl::sticks`, AETR) published on `FRAME` when no receiver task runs, so the core's RC timeout is the link-loss rule (ADR-0024 D2) |
 | `syslink.rs` | Syslink task on the port whose function is `syslink` (ADR-0024): `oxi_crtp::link::Session` decides, the task moves bytes; flow pin honoured; battery reports to `battery::SAMPLE`; MAVLink tunnel pieces both ways (`Tunnel`); status slot 20 while it runs ([Drivers](drivers.md#the-syslink-task-firmware)) |
@@ -128,7 +129,7 @@ A new static goes there only if it is zero-initialised and no DMA ever
 reads or writes it (an SPI, UART, ADC or timer DMA cannot reach CCM).
 
 Inside `platform-embassy` the family is a module boundary that keeps every
-module path, one family per folder (DL-new): the modules whose IP differs
+module path, one family per folder (DL-new-layering): the modules whose IP differs
 (`adc`, `i2c`, `param_flash`, `spi`, `uart`, and the STM32 clock enables
 and timer bases in `rcc`) have a file in each family's folder, `src/f4/`,
 `src/h7/`, `src/k3/`, chosen in `lib.rs` by
@@ -158,7 +159,6 @@ unlocked) and `dma` (a DMA1/2 stream behind the DMAMUX). On the H7:
 | `h7/spi.rs` | SPI v4 master, mode 3, polled, 8-bit `TXDR`/`RXDR` access; kernel clock / 8 by default |
 | `h7/i2c.rs` | I2C v2 master, 400 kHz (`TIMINGR` worked out from the kernel clock), polled with bounded waits, `PE` reset on a stuck bus, the same control-interrupt hold as the F4 |
 | `h7/rcc.rs` | the clock enables of the GPIO ports and timers, the timer bases and kernel clocks, the one-wire tick timer (TIM7) and the backup-domain unlock for the shared root files, all from the table's `[periph.*]` (the F4's `f4/rcc.rs` has the same functions with the reference manual's numbers) |
-| `h7/param_flash.rs` | the parameter store in the board's SPI FRAM (DL306) |
 | `h7/adc.rs` | stub: no ADC reading yet, every conversion fails |
 
 The shared modules take the family's numbers from `family.rs`, which the

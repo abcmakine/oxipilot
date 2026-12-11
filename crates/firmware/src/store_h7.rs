@@ -5,9 +5,9 @@
 //! Boot only, before the watchdog and the control loop; the status line
 //! on the store is `param_flash::describe` (the second parameter line).
 
+use crate::param_flash;
 use oxi_board::image::BoardImage;
 use platform_embassy::gpio::Pin;
-use platform_embassy::param_flash;
 
 /// `Storage::kind` of an FRAM (index 0 of `oxi_board::board::STORAGE_KINDS`).
 const KIND_FRAM: u8 = 0;

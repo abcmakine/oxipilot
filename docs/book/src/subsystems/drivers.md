@@ -627,7 +627,7 @@ nothing of it has run on a board yet.**
   ports (`gpio_dma`, today the F405's DMA2): the build sets
   `oxi_dshot_capture` from it, and without it the capture module, the
   bidirectional frames and the reply task are not compiled at all
-  (DL-new); `MOT_BIDIR` 1 then reports "no reply capture".
+  (DL-new-layering); `MOT_BIDIR` 1 then reports "no reply capture".
 - **Decoding outside the control interrupt:** an I/O task
   (`firmware/src/bdshot.rs`) decodes each finished capture with the pure,
   host-tested `oxi_drivers::esc::bdshot::decode_reply` (run lengths

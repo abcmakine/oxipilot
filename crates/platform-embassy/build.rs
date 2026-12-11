@@ -49,7 +49,7 @@ fn main() {
         .filter(|f| env::var_os(format!("CARGO_FEATURE_{}", f.to_uppercase())).is_some())
         .collect();
     // Capabilities: a module the family's hardware cannot carry is absent
-    // from the build, not a stub that refuses (DL-new).
+    // from the build, not a stub that refuses (DL-new-layering).
     println!("cargo::rustc-check-cfg=cfg(oxi_dshot_capture)");
     let [family] = enabled[..] else {
         return; // lib.rs: compile_error!

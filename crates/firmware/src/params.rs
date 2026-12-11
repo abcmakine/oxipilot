@@ -8,10 +8,10 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
 
+use crate::param_flash;
 use core_autopilot::params::{Params, Table};
 use core_types::{ParamId, ParamUpdate, ParamValue as Value, Timestamp};
 use oxi_mavlink::{Name16, ParamValue, param_type};
-use platform_embassy::param_flash;
 
 use crate::layout;
 

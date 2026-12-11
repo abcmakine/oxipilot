@@ -967,12 +967,12 @@ writes = ["escid"]
 share = "core"
 
 [[shared]]
-# The H7 file (`h7/param_flash.rs`, the FRAM store) keeps the same
+# The H7 store (`param_fram.rs`, the FRAM, in the firmware) keeps the same
 # buffer, and its save writes the FRAM and STORE (the FRAM, its state and
 # the RAM copy of both slots; written at boot too) from the same tasks.
 statics = ["platform_embassy::f4::param_flash::PENDING",
-           "platform_embassy::h7::param_flash::PENDING",
-           "platform_embassy::h7::param_flash::STORE"]
+           "param_fram::PENDING",
+           "param_fram::STORE"]
 writes = ["hover_save", "mavlink_usb", "radio_link"]
 reads = ["boot"]
 share = "core"

@@ -33,6 +33,8 @@ mod mag;
 mod mag_spi;
 mod motors;
 mod notices;
+// The parameter store (the firmware's `param_flash`, as on the STM32).
+use platform_embassy::param_flash;
 mod osd;
 mod params;
 mod plans;

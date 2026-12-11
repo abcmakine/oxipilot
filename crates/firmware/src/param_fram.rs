@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Parameter store on the H7: the board's SPI FRAM (ADR-0034, DL306).
 //!
+//! It lives in the firmware, not in the platform layer: it composes the
+//! FRAM device driver (`oxi_drivers::fram`) on the platform layer's SPI
+//! bus, and the platform layer never depends on the drivers (DL-new-nodrivers).
+//! The firmware's `param_flash` is this module on the H7 and
+//! `platform_embassy::param_flash` (the MCU's own flash) elsewhere.
+//!
 //! The same surface and the same store as the F4 module
 //! (`oxi_params::store`: two slots, trailer last, the same record
 //! layout), so a slot written here reads as one written there. The MCU
@@ -33,8 +39,8 @@ use oxi_drivers::fram::{Chip, Fram, SlotStore, slot_state};
 use oxi_params::store::{self, Carry, F15G_LAYOUT, Flash, Layout, Region};
 pub use oxi_params::store::{Format, SaveError, Selection};
 
-use crate::gpio::Pin;
-use crate::spi::{SpiBus, SpiDev};
+use platform_embassy::gpio::Pin;
+use platform_embassy::spi::{SpiBus, SpiDev};
 
 /// One flash sector of the store (the F4 module's type; on the H7 the
 /// MCU table lists none and the store is the FRAM).
@@ -205,12 +211,6 @@ fn attach_into(s: &mut Store, bus: &Bus, cs: Pin, size: u32) -> Attach {
         hz /= 2;
     }
     Attach::NoChip(last)
-}
-
-/// What [`attach`] found.
-#[must_use]
-pub fn attached() -> Attach {
-    store_ref().state
 }
 
 /// Whether this board has a store a Save can write (an FRAM was found).
