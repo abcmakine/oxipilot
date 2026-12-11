@@ -4,8 +4,8 @@
 
 extern crate std;
 
-use super::tests::{cmd, events, flying_in, imu, rc, rc_step, rc8, run_still, t};
-use super::*;
+use super::{cmd, events, flying_in, imu, rc, rc_step, rc8, run_still, t};
+use crate::*;
 use core_types::Vec3;
 
 #[test]
@@ -85,7 +85,7 @@ fn failsafe_without_a_height_estimate_levels_and_does_not_cut_the_motors_at_once
     // Levelled by the attitude loop, not only rate damping; and a climb
     // rate that means nothing is not read as "landed": no motor cut. (The
     // blind descent and the disarm that end it since ADR-0036 are in
-    // `tests_touchdown`.)
+    // `tests::touchdown`.)
     assert_eq!(o.control_mode, ControlMode::AttitudeControl);
     assert!(o.actuators.active_motors().iter().all(|m| *m > 0.3));
 }
@@ -121,7 +121,7 @@ fn a_failsafe_hold_does_not_hand_back_a_mode_that_needs_the_attitude_it_lost() {
 
 #[test]
 fn an_rc_loss_in_mission_resumes_the_item_it_was_on() {
-    use super::tests::rc_gnss_step;
+    use super::rc_gnss_step;
     let mut a = Autopilot::new(Config::sitl());
     a.lend_mission_storage(std::boxed::Box::leak(std::boxed::Box::new(
         [core_types::MissionItem::Land; 4],
@@ -174,7 +174,7 @@ fn an_rc_loss_in_mission_resumes_the_item_it_was_on() {
 
 #[test]
 fn return_from_stabilize_starts_with_a_clean_climb_integrator() {
-    use super::tests::flying_with_position;
+    use super::flying_with_position;
     let mut a = flying_with_position(1000);
     assert_eq!(a.mode(), FlightMode::Stabilize);
     // An integrator left over from an earlier height mode.

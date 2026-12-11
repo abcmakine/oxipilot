@@ -5,8 +5,8 @@
 //! and a ground run with an attitude error. The cue itself is tested on
 //! the logged gyro in `multirotor/liftoff/tests.rs`.
 
-use super::tests::{on_the_desk, rc8, set_param};
-use super::*;
+use super::{on_the_desk, rc8, set_param};
+use crate::*;
 use core_types::{ImuSample, ParamValue, SensorId};
 
 const G: f32 = 9.806_65;

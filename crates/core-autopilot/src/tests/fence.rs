@@ -5,7 +5,7 @@
 //! contract and on the setpoint paths. The flights are in the SITL
 //! scenarios (`scenarios/position/*.toml`).
 
-use super::*;
+use crate::*;
 use core_estimator::Report;
 use core_types::{GeofenceConfig, ImuSample, ParamId, ParamValue, RcInput, SensorId};
 

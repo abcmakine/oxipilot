@@ -114,6 +114,19 @@ impl HoverThrust {
     }
 }
 
+/// `THR_HOVER` as the hover thrust a flight starts from; a value outside
+/// the in-flight bounds or not finite is the default. The parameter table
+/// already refuses such values; this keeps the core safe whatever table it
+/// is given.
+pub(crate) fn stored_hover(p: &crate::Params) -> f32 {
+    let h = p.hover.thr_hover;
+    if h.is_finite() && (crate::HOVER_MIN..=crate::HOVER_MAX).contains(&h) {
+        h
+    } else {
+        crate::params::THR_HOVER_DEFAULT
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

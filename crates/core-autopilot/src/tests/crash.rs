@@ -4,9 +4,9 @@
 //! The state machines are tested in `multirotor/guards/tests.rs`, the
 //! flight in `scenarios/crash/`.
 
-use super::tests::{on_the_desk, rc8, set_param};
-use super::tests_hop::{armed, events, run, tip_to};
-use super::*;
+use super::hop::{armed, events, run, tip_to};
+use super::{on_the_desk, rc8, set_param};
+use crate::*;
 use core_types::{ImuSample, ParamValue, SensorId};
 
 const G: f32 = 9.806_65;

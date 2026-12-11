@@ -1,9 +1,34 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! `Autopilot::step()` contract tests: the first step, time going
 //! backwards, command intake, determinism. It also holds the helpers the
-//! topic files (`tests_<topic>.rs`) share.
+//! topic files (`tests/<topic>.rs`) share.
 
 extern crate std;
+
+mod arming;
+mod battery;
+mod calibration;
+mod clock;
+mod crash;
+mod estimate;
+mod failsafe;
+mod fence;
+mod gcs;
+mod hop;
+mod hover;
+mod imu_loss;
+mod land;
+mod liftoff;
+mod manual;
+#[cfg(feature = "nn")]
+mod nn;
+#[cfg(feature = "nn")]
+mod nn_strict;
+mod platform;
+mod profile;
+mod rate_loop;
+mod rc;
+mod touchdown;
 
 use super::*;
 use core_types::{

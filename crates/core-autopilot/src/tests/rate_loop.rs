@@ -5,11 +5,11 @@
 
 extern crate std;
 
-use super::tests::{
+use super::{
     cmd, desk_step, flying_in, flying_with_position, imu, on_the_desk, rc_gnss_step, rc_step, rc8,
     set_param, t,
 };
-use super::*;
+use crate::*;
 use core_types::{ParamId, ParamValue, RcInput, SensorId, Vec3};
 
 #[test]

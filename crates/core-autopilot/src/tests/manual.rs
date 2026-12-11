@@ -5,8 +5,8 @@
 
 extern crate std;
 
-use super::tests::{cmd, flying_in, imu, rc_step, rc8, run_still, saturate_gyro, t, tilted};
-use super::*;
+use super::{cmd, flying_in, imu, rc_step, rc8, run_still, saturate_gyro, t, tilted};
+use crate::*;
 use core_types::{RcInput, Vec3};
 
 #[test]

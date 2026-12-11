@@ -4,7 +4,7 @@
 //! still). The flight itself is in the SITL scenarios
 //! (`scenarios/gcs/thrust_hop*.toml`).
 
-use super::*;
+use crate::*;
 use core_types::{ImuSample, ParamId, ParamValue, SensorId};
 
 const G: f32 = 9.806_65;
@@ -104,7 +104,7 @@ pub(super) fn armed(config: Config) -> Autopilot {
     assert_eq!(rejected(&o), None);
     assert_eq!(a.mode(), FlightMode::Stabilize);
     // The tilt tests hold an armed vehicle at idle for 2 s.
-    super::tests::idle_disarm_after_5_s(&mut a);
+    super::idle_disarm_after_5_s(&mut a);
     a
 }
 

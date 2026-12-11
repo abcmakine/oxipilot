@@ -5,8 +5,8 @@
 //! the other's plus what the port added. The envelope of each port on its
 //! own is in its file (`port_tests!`).
 
-use super::*;
 use crate::nn::signals as s;
+use crate::*;
 use core_types::nn::{NN_OUT_MAX, NnPort, NnPortState, NnPortStatus, NnResult, port_events};
 use core_types::{GnssFix, GnssFixType, ImuSample, MagSample, ParamValue, RcInput, SensorId};
 

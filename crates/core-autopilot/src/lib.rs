@@ -85,12 +85,13 @@ mod arming;
 pub mod battery;
 mod clock;
 mod commands;
-mod control;
 mod failsafe;
 mod fence;
 mod guided;
+mod gyro;
 mod mag_cal;
 mod mission;
+mod mixer;
 mod multirotor;
 mod navigator;
 #[cfg(feature = "nn")]
@@ -106,8 +107,16 @@ mod sub;
 mod vtol;
 /// The fence plan's storage, as its owner lends it (ADR-0057 NP6).
 pub use core_compliance::{FencePlan, FencePoint};
+use gyro::GyroCal;
+use mixer::{authority, unit_vehicle, vehicle_mixer};
+use multirotor::drag::drag_coeff;
+use multirotor::hover::stored_hover;
+#[cfg(test)]
+use multirotor::motors::bench_unscale;
+use multirotor::motors::{bench_scale, motor_idle};
 use multirotor::{blind, ground, liftoff};
 pub use multirotor::{hop, hover};
+use rc::{expo, mode_switch_position};
 mod rc;
 mod supervise;
 
@@ -215,17 +224,6 @@ pub const BENCH_MOTOR_MAX: f32 = 0.5;
 pub const BENCH_MOTOR_MAX_PCT: u8 = (BENCH_MOTOR_MAX * 100.0 + 0.5) as u8;
 /// Bench profile: armed time after which the vehicle disarms.
 pub const BENCH_ARM_LIMIT: Duration = Duration::from_millis(60_000);
-/// The slow ramp of a thrust hop's end without a vertical estimate (HL1;
-/// every other such landing is the blind descent, `blind.rs`): `(from,
-/// rate)`, the thrust that sinks the
-/// vehicle at [`HOP_DESCEND_ACCEL_MPS2`] on the hover thrust, and the rate
-/// that takes hover to idle in [`HOP_DESCEND_S`], command units per second.
-fn slow_ramp(hover: f32, idle: f32) -> (f32, f32) {
-    (
-        hover * (1.0 - HOP_DESCEND_ACCEL_MPS2 / GRAVITY_MPS2),
-        (hover - idle) / HOP_DESCEND_S,
-    )
-}
 
 /// Disarm delay after touchdown in a controlled landing (failsafe).
 const FAILSAFE_DISARM_AFTER: Duration = Duration::from_millis(1000);
@@ -312,48 +310,6 @@ const GYRO_CAL_MAX_RPS: f32 = 0.2;
 /// Fewest samples a calibration accepts.
 const GYRO_CAL_MIN_SAMPLES: u32 = 50;
 
-/// A gyro calibration in progress: the still window's sum and extremes.
-#[derive(Clone, Copy, Debug)]
-struct GyroCal {
-    start: Timestamp,
-    sum: Vec3,
-    lo: Vec3,
-    hi: Vec3,
-    n: u32,
-}
-
-impl GyroCal {
-    fn new(start: Timestamp) -> Self {
-        Self {
-            start,
-            sum: Vec3::ZERO,
-            lo: Vec3::new(f32::INFINITY, f32::INFINITY, f32::INFINITY),
-            hi: Vec3::new(f32::NEG_INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
-            n: 0,
-        }
-    }
-
-    fn add(&mut self, g: Vec3) {
-        self.sum += g;
-        self.lo = Vec3::new(self.lo.x.min(g.x), self.lo.y.min(g.y), self.lo.z.min(g.z));
-        self.hi = Vec3::new(self.hi.x.max(g.x), self.hi.y.max(g.y), self.hi.z.max(g.z));
-        self.n = self.n.saturating_add(1);
-    }
-
-    /// The bias when the vehicle stayed still over the window.
-    fn bias(&self) -> Option<Vec3> {
-        if self.n < GYRO_CAL_MIN_SAMPLES {
-            return None;
-        }
-        let d = self.hi - self.lo;
-        let still =
-            d.x < GYRO_CAL_SPREAD_RPS && d.y < GYRO_CAL_SPREAD_RPS && d.z < GYRO_CAL_SPREAD_RPS;
-        #[allow(clippy::cast_precision_loss, reason = "a few thousand samples")]
-        let mean = self.sum * (1.0 / self.n as f32);
-        (still && mean.is_finite() && mean.norm_squared() < GYRO_CAL_MAX_RPS * GYRO_CAL_MAX_RPS)
-            .then_some(mean)
-    }
-}
 /// AltHold: throttle stick dead zone (on the `[-1, 1]` scale).
 const ALT_DEADBAND: f32 = 0.1;
 /// AltHold: altitude error → vertical-speed gain, 1/s.
@@ -1184,229 +1140,5 @@ impl Autopilot {
     }
 }
 
-/// `THR_HOVER` as the hover thrust a flight starts from; a value outside
-/// the in-flight bounds or not finite is the default. The parameter table
-/// already refuses such values; this keeps the core safe whatever table it
-/// is given.
-fn stored_hover(p: &Params) -> f32 {
-    let h = p.hover.thr_hover;
-    if h.is_finite() && (HOVER_MIN..=HOVER_MAX).contains(&h) {
-        h
-    } else {
-        params::THR_HOVER_DEFAULT
-    }
-}
-
-/// `EKF_DRAG` within its range; anything else is off.
-fn drag_coeff(p: &Params) -> f32 {
-    let k = p.estimator.drag;
-    if k.is_finite() {
-        k.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
-/// The mixer of `v`: a multirotor's from its unit vehicle, a plane's from
-/// its airframe table (ADR-0052).
-fn vehicle_mixer(v: &Vehicle) -> Result<Mixer, MixerError> {
-    #[cfg(feature = "plane")]
-    if let Some(p) = v.plane() {
-        return Mixer::new(&p.airframe.effectiveness());
-    }
-    Mixer::new(&unit_vehicle(v).effectiveness())
-}
-
-/// The normalised vehicle the mixer works in (ADR-0030): the frame of
-/// `v`, every motor's full thrust 1, the lever 1, the yaw moment per
-/// thrust 1 with the sign of `v`'s (negative: the rotors turn the other way
-/// from the frame table, ADR-0024 / the board file's spin). Nothing of
-/// `v`'s size or mass reaches the control path.
-fn unit_vehicle(v: &Vehicle) -> MultirotorParams {
-    // A plane has none; its mixer is its airframe's (`vehicle_mixer`).
-    let p = v.multirotor().unwrap_or_else(MultirotorParams::quad_x_2kg);
-    MultirotorParams {
-        arm_m: 1.0,
-        max_thrust_n: 1.0,
-        yaw_moment_per_thrust_m: if p.yaw_moment_per_thrust_m < 0.0 {
-            -1.0
-        } else {
-            1.0
-        },
-        ..p
-    }
-}
-
-/// Mixer units per unit of normalised torque about each axis, PX4's
-/// normalisation of its mixing matrix (clean-room log 2026-11-19): roll and
-/// pitch share one scale, the larger of `sqrt(Σ m_i² / (k / 2))` over each
-/// column's `k` non-zero entries, so a roll demand of 1 moves each motor
-/// of a quad X by about 0.71; yaw by its largest entry, so a yaw demand of
-/// 1 moves the motors by up to 1. A missing mixer or axis gives 0 (no
-/// torque).
-fn authority(mixer: &Result<Mixer, MixerError>) -> Vec3 {
-    let Ok(m) = mixer else {
-        return Vec3::ZERO;
-    };
-    let scale = |axis: Axis| {
-        let (mut sum, mut k, mut max) = (0.0f32, 0u8, 0.0f32);
-        for i in 0..m.actuators() {
-            let v = m.mix(i, axis);
-            if v.abs() > 1e-3 {
-                sum += v * v;
-                k += 1;
-            }
-            max = max.max(v);
-        }
-        (sum, f32::from(k), max)
-    };
-    let rms = |(sum, k, _): (f32, f32, f32)| {
-        if k > 0.0 {
-            libm::sqrtf(sum / (0.5 * k))
-        } else {
-            0.0
-        }
-    };
-    let rp = rms(scale(Axis::Roll)).max(rms(scale(Axis::Pitch)));
-    let y = scale(Axis::Yaw).2;
-    let inv = |v: f32| {
-        if v > 1e-6 && v.is_finite() {
-            1.0 / v
-        } else {
-            0.0
-        }
-    };
-    Vec3::new(inv(rp), inv(rp), inv(y))
-}
-
-/// The lowest motor command while armed (`MOT_IDLE`), kept inside its
-/// range; a value that is not a number is the default.
-fn motor_idle(p: &Params) -> f32 {
-    let v = p.allocation.mot_idle;
-    if v.is_finite() {
-        v.clamp(0.02, 0.2)
-    } else {
-        IDLE_CMD
-    }
-}
-
-/// The bench profile's motor limit: the command between idle and full is
-/// squeezed into idle .. `BENCH_MOTOR_MAX`, not cut there. Cutting made
-/// every motor sit at the limit at mid throttle, so the differences the
-/// controller asks for (roll, pitch, yaw) could not be seen on the bench;
-/// scaling keeps them, and the highest output is the same.
-/// The exact inverse of [`bench_scale`] for a command at or below the cap:
-/// the command the squeeze turns into `m` (a thrust hop allocates within
-/// the cap and hands this to the squeeze). Not a number is 0.
-#[cfg(test)]
-fn bench_unscale(m: f32) -> f32 {
-    if !m.is_finite() {
-        return 0.0;
-    }
-    if m <= IDLE_CMD {
-        return m.max(0.0);
-    }
-    let k = (BENCH_MOTOR_MAX - IDLE_CMD) / (1.0 - IDLE_CMD);
-    (IDLE_CMD + (m.min(BENCH_MOTOR_MAX) - IDLE_CMD) / k).min(1.0)
-}
-
-/// A non-finite command (NaN, infinity) is 0, not the limit.
-fn bench_scale(m: f32) -> f32 {
-    if !m.is_finite() {
-        return 0.0;
-    }
-    if m <= IDLE_CMD {
-        return m.min(BENCH_MOTOR_MAX);
-    }
-    let k = (BENCH_MOTOR_MAX - IDLE_CMD) / (1.0 - IDLE_CMD);
-    (IDLE_CMD + (m.min(1.0) - IDLE_CMD) * k).min(BENCH_MOTOR_MAX)
-}
-
-/// Stick expo as in PX4: `(1 - e) x + e x^3`, so the full stick still
-/// gives the full rate while the centre is softer. `e` outside 0..=1 is
-/// clamped.
-fn expo(x: f32, e: f32) -> f32 {
-    let e = if e.is_finite() {
-        e.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let x = x.clamp(-1.0, 1.0);
-    (1.0 - e) * x + e * x * x * x
-}
-
-/// Position 0..=5 of a six-position mode switch. The boundaries are the
-/// midpoints between the pulse widths six-position switches commonly send
-/// (1165, 1295, 1425, 1555, 1685, 1815 us), so a 3-position switch lands
-/// on 0, 3 and 5.
-const fn mode_switch_position(us: u16) -> usize {
-    match us {
-        0..1230 => 0,
-        1230..1360 => 1,
-        1360..1490 => 2,
-        1490..1620 => 3,
-        1620..1750 => 4,
-        _ => 5,
-    }
-}
-
-/// Whether the mode is one the operator flies with RC (falls to failsafe on RC/estimate loss).
-const fn is_operator_mode(m: FlightMode) -> bool {
-    m.is_operator()
-}
-
-/// Whether the command stops the vehicle. The acceptance path of these commands is never
-/// closed under any condition; authority and confirmation checks are still done inside `handle_command`.
-fn is_stop_command(c: Command) -> bool {
-    matches!(
-        c,
-        Command::Disarm | Command::SetMode(FlightMode::Disarmed) | Command::EmergencyStop { .. }
-    )
-}
-
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_arming;
-#[cfg(test)]
-mod tests_battery;
-#[cfg(test)]
-mod tests_calibration;
-#[cfg(test)]
-mod tests_clock;
-#[cfg(test)]
-mod tests_crash;
-#[cfg(test)]
-mod tests_estimate;
-#[cfg(test)]
-mod tests_failsafe;
-#[cfg(test)]
-mod tests_fence;
-#[cfg(test)]
-mod tests_gcs;
-#[cfg(test)]
-mod tests_hop;
-#[cfg(test)]
-mod tests_hover;
-#[cfg(test)]
-mod tests_imu_loss;
-#[cfg(test)]
-mod tests_land;
-#[cfg(test)]
-mod tests_liftoff;
-#[cfg(test)]
-mod tests_manual;
-#[cfg(all(test, feature = "nn"))]
-mod tests_nn;
-#[cfg(all(test, feature = "nn"))]
-mod tests_nn_strict;
-#[cfg(test)]
-mod tests_platform;
-#[cfg(test)]
-mod tests_profile;
-#[cfg(test)]
-mod tests_rate_loop;
-#[cfg(test)]
-mod tests_rc;
-#[cfg(test)]
-mod tests_touchdown;

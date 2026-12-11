@@ -6,11 +6,11 @@
 
 extern crate std;
 
-use super::tests::{
+use super::{
     ap, cmd, events, flying_in, flying_step, gcs_arm, imu, rc, rc_step, rc8, refused, run_still, t,
     tilted,
 };
-use super::*;
+use crate::*;
 use core_types::{ParamId, ParamValue, RcInput, Vec3};
 
 #[test]

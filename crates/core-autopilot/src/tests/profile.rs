@@ -5,8 +5,8 @@
 
 extern crate std;
 
-use super::tests::{cmd, rc_step, rc8, run_still, t};
-use super::*;
+use super::{cmd, rc_step, rc8, run_still, t};
+use crate::*;
 use core_types::{ParamId, ParamValue};
 
 #[test]

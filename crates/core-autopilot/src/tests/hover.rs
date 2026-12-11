@@ -3,8 +3,8 @@
 
 extern crate std;
 
-use super::tests::{desk_step, events, on_the_desk, rc8};
-use super::*;
+use super::{desk_step, events, on_the_desk, rc8};
+use crate::*;
 use core_types::{ParamId, ParamValue};
 
 // ------------------------------------------------ stored hover thrust (B5)

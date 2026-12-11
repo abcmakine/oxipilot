@@ -5,8 +5,8 @@
 
 extern crate std;
 
-use super::tests::{cmd, events, imu, rc8, run_still, t};
-use super::*;
+use super::{cmd, events, imu, rc8, run_still, t};
+use crate::*;
 use core_types::{RcInput, Vec3};
 
 /// An RC step with the platform holding the motor outputs (or not).

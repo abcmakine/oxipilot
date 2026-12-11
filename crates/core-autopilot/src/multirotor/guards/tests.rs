@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The crash guards' state machines, one synthetic sample per millisecond.
-//! The wiring into the step is in `tests_crash.rs`, the flight in the SITL
+//! The wiring into the step is in `tests/crash.rs`, the flight in the SITL
 //! scenarios (`scenarios/crash/`).
 
 use super::crash::{

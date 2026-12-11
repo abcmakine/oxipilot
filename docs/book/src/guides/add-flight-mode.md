@@ -68,7 +68,7 @@ compile until each match decides it.
 10. **OxiDeck** has its own mode mapping (`mode_from_custom` in
     `src-tauri/src/mavlink_link.rs` of that repository).
 11. **Tests**: entering and refusing (the mode's own
-    `crates/core-autopilot/src/tests_<mode>.rs`, as `tests_land.rs`),
+    `crates/core-autopilot/src/tests/<mode>.rs`, as `tests/land.rs`),
     flying it in SITL (`sim/runner/src/tests_flight.rs`), losing each
     sensor it needs, and a scenario if it has a failure path.
 12. **Document** it in the modes table, with what it needs.

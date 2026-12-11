@@ -3,8 +3,8 @@
 
 extern crate std;
 
-use super::tests::{events, idle_disarm_after_5_s, imu, rc8, t};
-use super::*;
+use super::{events, idle_disarm_after_5_s, imu, rc8, t};
+use crate::*;
 use core_types::{RcInput, SensorId, Vec3};
 
 // ------------------------------------------------ battery (B2)

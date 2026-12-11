@@ -6,6 +6,8 @@
 //! this one.
 
 pub(crate) mod blind;
+mod control;
+pub(crate) mod drag;
 mod flight;
 pub(crate) mod ground;
 pub(crate) mod guards;
@@ -13,6 +15,7 @@ pub mod hop;
 pub mod hover;
 mod landed;
 pub(crate) mod liftoff;
+pub(crate) mod motors;
 pub(crate) mod navigation;
 #[cfg(feature = "nn")]
 pub mod nn;
