@@ -80,6 +80,13 @@ impl Autopilot {
         if let Some(c) = self.mag_cal.as_mut() {
             c.reanchor(t);
         }
+        if let Some(c) = self.gyro_cal.as_mut() {
+            c.start = c.start.min(t);
+        }
+        self.estimator.reanchor(t);
+        self.compliance.reanchor(t);
+        #[cfg(feature = "plane")]
+        self.plane.reanchor(t);
     }
 }
 

@@ -129,6 +129,17 @@ fn transition_matches_numerical_derivative<const N: usize>() {
             d.dtheta_rad.z - bg.z * d.dt_s,
         );
         let th_n = (th.x * th.x + th.y * th.y + th.z * th.z).sqrt();
+        // The delta velocity is rotated with the updated attitude (its
+        // frame is the period's end, as in EKF2), the transition is taken
+        // at the start: the velocity rows differ by the period's rotation,
+        // first order in it (DL469).
+        let ba = x.accel_bias_mps2();
+        let u = Vec3::new(
+            d.dvel_mps.x - ba.x * d.dt_s,
+            d.dvel_mps.y - ba.y * d.dt_s,
+            d.dvel_mps.z - ba.z * d.dt_s,
+        );
+        let u_n = (u.x * u.x + u.y * u.y + u.z * u.z).sqrt();
         for j in 0..N {
             let eps = eps_of::<N>(j);
             let mut e = [0.0f32; N];
@@ -146,6 +157,15 @@ fn transition_matches_numerical_derivative<const N: usize>() {
                 let mut tol = 1e-3 * an.abs() + 1e-5;
                 if (ATT..ATT + 3).contains(&i) && (GYRO_BIAS..GYRO_BIAS + 3).contains(&j) {
                     tol += 0.5 * th_n * d.dt_s * 1.05;
+                }
+                if (VEL..VEL + 3).contains(&i) {
+                    if (ATT..ATT + 3).contains(&j) {
+                        tol += th_n * u_n * 1.05;
+                    } else if (ACCEL_BIAS..ACCEL_BIAS + 3).contains(&j) {
+                        tol += th_n * d.dt_s * 1.05;
+                    } else if (GYRO_BIAS..GYRO_BIAS + 3).contains(&j) {
+                        tol += u_n * d.dt_s * 1.05;
+                    }
                 }
                 let err = (num - an).abs();
                 worst = worst.max(err / tol);
@@ -454,4 +474,30 @@ fn ram_of_the_filter_state_per_set() {
         assert!(b >= 4 * n * n + 4 * n + 48 * 32, "N={n}: {b} B");
     }
     let _ = ATT;
+}
+
+#[test]
+fn a_steady_roll_in_a_hover_predicts_no_horizontal_velocity() {
+    // Rolling at 1 rad/s with the thrust holding the weight, 10 ms periods:
+    // the delta velocity is in each period's end frame, as the
+    // down-sampler gives it.
+    const G: f32 = 9.806_65;
+    let dt = 0.01;
+    let mut x = Nominal::<16>::zero();
+    let dth = Vec3::new(dt, 0.0, 0.0);
+    let mut q_true = Quat::IDENTITY;
+    for _ in 0..100 {
+        q_true = q_true.compose(Quat::from_rotvec(dth)).normalize();
+        let d = ImuDelta {
+            dtheta_rad: dth,
+            dvel_mps: q_true.rotate_inv(Vec3::new(0.0, 0.0, -G * dt)),
+            dt_s: dt,
+        };
+        x = predict_state(&x, &d);
+    }
+    let v = x.vel_ned_mps();
+    assert!(
+        v.x.abs() < 1e-3 && v.y.abs() < 1e-3 && v.z.abs() < 1e-3,
+        "{v:?}"
+    );
 }

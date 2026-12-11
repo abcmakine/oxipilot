@@ -524,5 +524,18 @@ marked "not used" was not used on `main` when the log was split
 | DL459 | 2026-12-09 | Worker | P8b: the Cube Orange+'s GNSS task on the M4, its four topics over the `Shm` lane; `gnss_health` replaces four statics on every board; the M7 formats the region, publishes its core time, says when its pins are set up |
 | DL460 | 2026-12-09 | Coordinator | `k3-bridge` sends a first non-MAVLink message up so a listening ground station gets frames |
 | DL461 | 2026-12-09 | Coordinator | The Gemstone O1 starts oxipilot and `k3-bridge` at boot through a systemd user unit |
+| DL462 | 2026-12-11 | Worker | RC back in Mission resumes the item it was on |
+| DL463 | 2026-12-11 | Worker | Armed, a battery reading under 2.5 V is ignored, the cell count kept |
+| DL464 | 2026-12-11 | Worker | A 2D GNSS reset keeps the height |
+| DL465 | 2026-12-11 | Worker | Arm and return switches forgotten while RC is lost |
+| DL466 | 2026-12-11 | Worker | A mode change ends the take-off ramp; climb integrator reset from manual modes |
+| DL467 | 2026-12-11 | Worker | A fence breach after the pilot left the battery action is acted on |
+| DL468 | 2026-12-11 | Worker | Compliance holds a breach per zone slot |
+| DL469 | 2026-12-11 | Worker | EKF delta velocity rotated with the updated attitude |
+| DL470 | 2026-12-11 | Worker | Saturated horizontal velocity integrator may unwind |
+| DL471 | 2026-12-11 | Worker | Re-anchor reaches the estimator, Remote ID, gyro calibration and plane timers |
+| DL472 | 2026-12-11 | Worker | An all-ones IMU read (SPI MISO stuck high) is `BusStuckHigh`, not a sample |
+| DL473 | 2026-12-11 | Worker | H7 USART with `OVRDIS`; H7 DMA stream flags cleared before `EN` |
+| DL474 | 2026-12-11 | Worker | A K3 RTI watchdog that does not start is a boot fault: arming refused |
 | DL-new-layering | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
 | DL-new-nodrivers | 2026-12-11 | Worker | The platform layer never depends on `oxi-drivers`: the H7 FRAM parameter store moves to the firmware (`param_fram.rs`) |

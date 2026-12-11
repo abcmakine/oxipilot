@@ -872,6 +872,32 @@ impl Estimator {
         self.imu_future_stamps
     }
 
+    /// Pulls every kept time after `t` back to `t`: the caller's step
+    /// clock was re-anchored after a jump, and the durations measured from
+    /// them restart rather than wait for the clock to catch up (an IMU
+    /// that goes quiet just then is seen as quiet, and later samples are
+    /// not refused as older than the last one).
+    pub fn reanchor(&mut self, t: Timestamp) {
+        for s in [
+            &mut self.init.start,
+            &mut self.last_imu_t,
+            &mut self.imu_seen_t,
+            &mut self.t_mag,
+            &mut self.t_vert,
+            &mut self.t_gnss_pos,
+            &mut self.t_gnss_vel,
+            &mut self.gnss_reject_since,
+            &mut self.gnss_vel_reject_since,
+            &mut self.gnd_effect_t,
+            &mut self.still_since,
+            &mut self.t_pseudo,
+        ] {
+            if let Some(v) = s.as_mut() {
+                *v = (*v).min(t);
+            }
+        }
+    }
+
     /// How long ago the IMU last gave a usable sample, µs, at the step time
     /// `t`: `i64::MAX` if it never did, 0 for a `t` before it (no step
     /// runs with one: the core refuses a time that goes back). A sample
@@ -1602,16 +1628,22 @@ impl Estimator {
         let before = self.nav.p;
         // The filter keeps contradicting GNSS: position and velocity are reset to GNSS,
         // the related covariance rows/columns are cleared and rebuilt
-        // with the measurement uncertainty.
-        self.nav.p = y;
-        self.nav.v = g.vel_ned_mps;
-        for i in IV..IP + 3 {
+        // with the measurement uncertainty. A 2D fix has no height: the
+        // down position and velocity, and their rows, are kept.
+        if dims == 3 {
+            self.nav.p = y;
+            self.nav.v = g.vel_ned_mps;
+        } else {
+            self.nav.p = Vec3::new(y.x, y.y, self.nav.p.z);
+            self.nav.v = Vec3::new(g.vel_ned_mps.x, g.vel_ned_mps.y, self.nav.v.z);
+        }
+        for i in (0..dims).flat_map(|a| [IV + a, IP + a]) {
             for j in 0..N {
                 let _ = self.cov.set(i, j, 0.0);
                 let _ = self.cov.set(j, i, 0.0);
             }
         }
-        for i in 0..3 {
+        for i in 0..dims {
             let sd = if i == 2 { pos_sd_v } else { pos_sd_h };
             let _ = self.cov.set(IP + i, IP + i, sd * sd);
             let _ = self.cov.set(IV + i, IV + i, vel_sd * vel_sd);

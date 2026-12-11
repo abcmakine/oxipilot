@@ -194,6 +194,9 @@ impl<B: SpiDevice> Core<B> {
         }
         let mut b = [0u8; 14];
         self.read_regs(ACCEL_XOUT_H, &mut b)?;
+        if status[0] == 0xFF && super::stuck_high(&b) {
+            return Err(DriverError::BusStuckHigh);
+        }
         let raw = |i: usize| i16::from_be_bytes([b[2 * i], b[2 * i + 1]]);
         let f = |i: usize| f32::from(raw(i));
         Ok(ImuSample {

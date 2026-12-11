@@ -106,6 +106,12 @@ impl PlaneState {
             launch: launch::Launch::new(),
         }
     }
+
+    /// Pulls its times back to `t` after the step clock was re-anchored.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        self.circle.reanchor(t);
+        self.launch.reanchor(t);
+    }
 }
 
 /// Whether `airframe` has a surface that yaws (a rudder or a V-tail): a

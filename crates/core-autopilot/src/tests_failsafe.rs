@@ -118,3 +118,78 @@ fn a_failsafe_hold_does_not_hand_back_a_mode_that_needs_the_attitude_it_lost() {
     assert!(events(&o).any(|e| e == Event::RcRestored));
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
 }
+
+#[test]
+fn an_rc_loss_in_mission_resumes_the_item_it_was_on() {
+    use super::tests::rc_gnss_step;
+    let mut a = Autopilot::new(Config::sitl());
+    a.lend_mission_storage(std::boxed::Box::leak(std::boxed::Box::new(
+        [core_types::MissionItem::Land; 4],
+    )));
+    let (_, o) = run_still(&mut a, 0, 3000, 0.0);
+    assert!(o.state.flags.supports_position_control());
+    let _ = rc_gnss_step(&mut a, 3000, rc8(1000, 1000, 1000), &[]);
+    let _ = rc_gnss_step(&mut a, 3001, rc8(1000, 2000, 1000), &[]);
+    a.landed = false;
+    // One waypoint about 10 m north.
+    let items = [core_types::MissionItem::Waypoint {
+        lat_1e7: 399_334_000 + 900,
+        lon_1e7: 328_597_000,
+        alt_m: 5.0,
+        hold_s: 0.0,
+        accept_radius_m: 1.0,
+    }];
+    let c = [cmd(
+        CommandSource::GroundStation,
+        Command::SetMode(FlightMode::Mission),
+    )];
+    let mut s = imu(Vec3::ZERO);
+    s.t = t(3_002_000);
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    let _ = a.step(
+        t(3_002_000),
+        &Inputs {
+            imu: &[s],
+            rc: Some(rc8(1500, 2000, 1000)),
+            mission: Some(&items),
+            commands: &c,
+            ..Inputs::empty()
+        },
+    );
+    assert_eq!(a.mode(), FlightMode::Mission);
+    let target = (a.pos_sp_ne, a.alt_sp);
+    assert!(target.0[0] > 5.0, "the waypoint is north: {target:?}");
+    // The failsafe holds where the vehicle is...
+    let mut ev = EventQueue::default();
+    a.enter_failsafe(t(3_003_000), true, &mut ev);
+    assert_eq!(a.mode(), FlightMode::SafetyOverride);
+    assert!(a.pos_sp_ne[0] < 1.0);
+    // ...and when the link is back, Mission flies to the same waypoint
+    // again, not to the hold point (where it would count as reached).
+    a.link_restored(t(3_004_000), &mut ev);
+    assert_eq!(a.mode(), FlightMode::Mission);
+    assert_eq!(a.mission_index(), 0);
+    assert_eq!((a.pos_sp_ne, a.alt_sp), target);
+}
+
+#[test]
+fn return_from_stabilize_starts_with_a_clean_climb_integrator() {
+    use super::tests::flying_with_position;
+    let mut a = flying_with_position(1000);
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+    // An integrator left over from an earlier height mode.
+    let _ = a
+        .climb_ctrl
+        .update(3.0, 0.0, 1.0, core_types::SaturationFlags::default());
+    assert_ne!(
+        a.climb_ctrl,
+        core_control::ClimbRateController::multirotor_default()
+    );
+    let mut ev = EventQueue::default();
+    a.enter_return(t(3_003_000), &mut ev);
+    assert_eq!(a.mode(), FlightMode::ReturnToLaunch);
+    assert_eq!(
+        a.climb_ctrl,
+        core_control::ClimbRateController::multirotor_default()
+    );
+}
