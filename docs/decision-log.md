@@ -524,3 +524,13 @@ marked "not used" was not used on `main` when the log was split
 | DL459 | 2026-12-09 | Worker | P8b: the Cube Orange+'s GNSS task on the M4, its four topics over the `Shm` lane; `gnss_health` replaces four statics on every board; the M7 formats the region, publishes its core time, says when its pins are set up |
 | DL460 | 2026-12-09 | Coordinator | `k3-bridge` sends a first non-MAVLink message up so a listening ground station gets frames |
 | DL461 | 2026-12-09 | Coordinator | The Gemstone O1 starts oxipilot and `k3-bridge` at boot through a systemd user unit |
+| DL462 | 2026-12-11 | Worker | RC back in Mission resumes the item it was on |
+| DL463 | 2026-12-11 | Worker | Armed, a battery reading under 2.5 V is ignored, the cell count kept |
+| DL464 | 2026-12-11 | Worker | A 2D GNSS reset keeps the height |
+| DL465 | 2026-12-11 | Worker | Arm and return switches forgotten while RC is lost |
+| DL466 | 2026-12-11 | Worker | A mode change ends the take-off ramp; climb integrator reset from manual modes |
+| DL467 | 2026-12-11 | Worker | A fence breach after the pilot left the battery action is acted on |
+| DL468 | 2026-12-11 | Worker | Compliance holds a breach per zone slot |
+| DL469 | 2026-12-11 | Worker | EKF delta velocity rotated with the updated attitude |
+| DL470 | 2026-12-11 | Worker | Saturated horizontal velocity integrator may unwind |
+| DL471 | 2026-12-11 | Worker | Re-anchor reaches the estimator, Remote ID, gyro calibration and plane timers |

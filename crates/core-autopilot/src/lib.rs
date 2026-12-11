@@ -1141,7 +1141,7 @@ impl Autopilot {
         if input.gcs_heartbeat {
             self.gcs_t = Some(t);
         }
-        self.rc_fresh = self.rc_ok(t);
+        self.rc_freshness(t);
 
         // 5. Parameters, mission upload, then commands.
         self.apply_params(t, input, &mut out.events);

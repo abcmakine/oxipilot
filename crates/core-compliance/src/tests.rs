@@ -456,6 +456,34 @@ fn a_plan_zone_breach_is_held_restored_and_backed_up_like_the_radius() {
 }
 
 #[test]
+fn a_ceiling_breach_ending_does_not_end_a_plan_breach_that_cannot_be_checked() {
+    let mut c = Compliance::new(small());
+    let z = ZONE_PLAN_FIRST + 2;
+    let r = c.evaluate(at(0), &plan_at(z, -2.0, -2.0), None);
+    assert_eq!(r.breached, Some(z));
+    // Above the ceiling too: the ceiling is reported.
+    let up = FenceInput {
+        height_m: 35.0,
+        ..plan_at(z, -3.0, -3.0)
+    };
+    let r = c.evaluate(at(1), &up, None);
+    assert!(r.verdict.geofence.is_outside());
+    // The plan distance is lost and the vehicle comes back under the
+    // ceiling: the plan breach still stands.
+    let lost = FenceInput {
+        plan: PlanDistance::Unknown,
+        ..fence(0.0, 0.0, 10.0)
+    };
+    let r = c.evaluate(at(2), &lost, None);
+    assert!(!r.restored);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Outside { zone: z });
+    // Measured inside (a buffer in) again: restored.
+    let r = c.evaluate(at(3), &plan_at(z, 6.0, 6.0), None);
+    assert!(r.restored);
+    assert_eq!(r.verdict.geofence, GeofenceVerdict::Inside);
+}
+
+#[test]
 fn unmeasured_plan_zones_are_unknown_and_no_zones_change_nothing() {
     let mut c = Compliance::new(small());
     let r = c.evaluate(at(0), &fence(0.0, 0.0, 10.0), None);
@@ -482,4 +510,27 @@ fn the_stop_distance_is_the_inverse_of_the_approach_speed() {
     }
     assert_eq!(stop_distance_m(0.0, 3.0, 5.0), 0.0);
     assert_eq!(stop_distance_m(8.0, 3.0, f32::NAN), 0.0);
+}
+
+#[test]
+fn a_remote_id_loss_after_a_re_anchored_clock_is_not_hidden() {
+    let mut c = Compliance::new(ComplianceConfig {
+        remote_id_required: true,
+        ..small()
+    });
+    let ok = Some(RemoteIdReport { healthy: true });
+    // The last good report came in a step stamped 100 s ahead.
+    let _ = c.evaluate(at(100_000), &fence(0.0, 0.0, 5.0), ok);
+    // The caller's clock is re-anchored at 1 s; the transmitter is quiet.
+    c.reanchor(at(1000));
+    let mut failed_at = None;
+    for ms in (1000..10_000).step_by(100) {
+        if c.evaluate(at(ms), &fence(0.0, 0.0, 5.0), None)
+            .remote_id_failed
+        {
+            failed_at = Some(ms);
+            break;
+        }
+    }
+    assert!(failed_at.is_some_and(|ms| ms < 5000), "{failed_at:?}");
 }

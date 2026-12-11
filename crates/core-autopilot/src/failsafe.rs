@@ -62,7 +62,10 @@ impl Autopilot {
             || (!self.fence_forced && self.fence_step.verdict.geofence.is_outside());
         if unacted && !self.landed && action != FenceAction::Warn {
             self.fence_forced = true;
-            if self.bat_forced || self.landing_now() {
+            // The battery's action is in force while its mode is flown:
+            // a pilot who left it has the fence's action instead.
+            let battery = self.bat_forced && self.mode == FlightMode::ReturnToLaunch;
+            if battery || self.landing_now() {
                 // A battery action in force is not replaced: it brings
                 // the vehicle down (or home) on a pack that cannot
                 // wait. A landing under way is not replaced by Return
@@ -219,9 +222,13 @@ impl Autopilot {
     ///
     /// The return altitude is `RTL_RETURN_ALT` above the home altitude; if the vehicle is already
     /// higher, it returns at the current altitude without descending. The vertical-speed
-    /// integrator is not reset (hover thrust is kept, no sag
-    /// at entry).
+    /// integrator is kept from a height mode (hover thrust is kept, no sag
+    /// at entry) and reset from a manual-throttle one, whose controller
+    /// has not been running.
     pub(crate) fn enter_return(&mut self, t: Timestamp, events: &mut EventQueue) {
+        if self.manual_throttle() {
+            self.climb_ctrl.reset();
+        }
         let st = self.estimator.state(t);
         self.nav.begin_return(
             t,

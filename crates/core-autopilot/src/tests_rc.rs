@@ -192,6 +192,26 @@ fn without_fresh_rc_the_arm_switch_neither_arms_nor_reads() {
 }
 
 #[test]
+fn an_arm_switch_raised_during_an_rc_loss_does_not_arm_when_the_link_is_back() {
+    let mut a = Autopilot::new(Config::sitl());
+    let _ = run_still(&mut a, 0, 500, 0.0);
+    let _ = rc_step(&mut a, 500, rc8(1000, 1000, 1000));
+    // No frame for 0.6 s: the link is lost (RC_TIMEOUT_T 0.5 s).
+    let _ = run_still(&mut a, 501, 600, 0.0);
+    // Back with the switch high: no arming, and it says why.
+    let o = rc_step(&mut a, 1101, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Disarmed);
+    assert!(events(&o).any(|e| e
+        == Event::ArmRejected {
+            reason: RejectReason::ArmSwitchHigh
+        }));
+    // Cycled, it arms.
+    let _ = rc_step(&mut a, 1102, rc8(1000, 1000, 1000));
+    let _ = rc_step(&mut a, 1103, rc8(1000, 2000, 1000));
+    assert_eq!(a.mode(), FlightMode::Stabilize);
+}
+
+#[test]
 fn the_mode_switch_selects_the_mode_of_its_position_after_arming() {
     let mut a = Autopilot::new(Config::sitl());
     let _ = run_still(&mut a, 0, 500, 0.0);
