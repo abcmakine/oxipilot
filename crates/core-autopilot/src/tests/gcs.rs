@@ -4,7 +4,7 @@
 //! The flight itself (climb, hover, landing on a plant) is in the SITL
 //! tests (`sim/runner/src/tests_nano.rs`).
 
-use super::*;
+use crate::*;
 use core_types::{ImuSample, ParamId, ParamValue, RcInput, SensorId};
 
 fn t(us: u64) -> Timestamp {
@@ -375,7 +375,7 @@ fn ground_station_loss_on_the_ground_disarms_and_in_the_air_lands() {
     let _ = run(&mut a, 0, 500, true);
     let _ = arm(&mut a, 500);
     // The ground-station timeout (3 s) comes after PX4's idle disarm (2 s).
-    super::tests::idle_disarm_after_5_s(&mut a);
+    super::idle_disarm_after_5_s(&mut a);
     let mut lost_at = None;
     for k in 501..5000 {
         let o = still(&mut a, k, Inputs::empty());

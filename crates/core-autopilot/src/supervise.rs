@@ -228,3 +228,8 @@ impl Autopilot {
         libm::acosf(z)
     }
 }
+
+/// Whether the mode is one the operator flies with RC (falls to failsafe on RC/estimate loss).
+const fn is_operator_mode(m: FlightMode) -> bool {
+    m.is_operator()
+}

@@ -159,3 +159,15 @@ impl Autopilot {
         }
     }
 }
+
+/// The slow ramp of a thrust hop's end without a vertical estimate (HL1;
+/// every other such landing is the blind descent, `blind.rs`): `(from,
+/// rate)`, the thrust that sinks the
+/// vehicle at [`HOP_DESCEND_ACCEL_MPS2`] on the hover thrust, and the rate
+/// that takes hover to idle in [`HOP_DESCEND_S`], command units per second.
+fn slow_ramp(hover: f32, idle: f32) -> (f32, f32) {
+    (
+        hover * (1.0 - HOP_DESCEND_ACCEL_MPS2 / GRAVITY_MPS2),
+        (hover - idle) / HOP_DESCEND_S,
+    )
+}

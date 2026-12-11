@@ -3,8 +3,8 @@
 
 extern crate std;
 
-use super::tests::{cmd, events, flying_in, imu, rc_step, rc8, run_still, saturate_gyro, t};
-use super::*;
+use super::{cmd, events, flying_in, imu, rc_step, rc8, run_still, saturate_gyro, t};
+use crate::*;
 use core_types::{RcInput, SensorId, Vec3};
 
 // ------------------------------------------------- IMU loss (DL262 to DL268)

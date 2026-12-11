@@ -581,7 +581,8 @@ covariance stays within 5 % of the per-sample filter in tests.
 Fusions do not meet each other either. A measurement that arrives is
 kept in `Pending` and waits for its turn; each step fuses at most one
 **source**, taken round-robin from the `SRC_*` list in
-`crates/core-estimator/src/lib.rs`: GNSS position, GNSS velocity (of the
+`crates/core-estimator/src/lib.rs` (the fusions themselves and their
+Jacobian rows are in `fusion.rs`, the configuration in `config.rs`): GNSS position, GNSS velocity (of the
 fix whose position went a step earlier), barometer, magnetometer, the
 pseudo-measurements (zero velocity on the ground, drag in the air) and
 the pseudo fixed position. A source is at most three scalar updates; a

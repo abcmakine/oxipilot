@@ -1,24 +1,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The control step: from the mode and the sticks to the attitude
 //! setpoint and the motor outputs, the thrust hop's flight, the take-off
-//! ramp and altitude hold.
+//! ramp and altitude hold. A plane has its own (`plane/`, ADR-0052).
 
-use super::*;
+use crate::*;
 
 impl Autopilot {
-    /// The gyro's RPM notch settings from the parameters (`GYRO_RPM_*`,
-    /// `MOT_POLES`).
-    pub(crate) fn rpm_notch_config(&self) -> core_control::RpmNotchConfig {
-        let r = &self.params.rate;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped first
-        core_control::RpmNotchConfig {
-            enabled: r.rpm_en == 1,
-            harmonics: r.rpm_hmc.clamp(1, 3) as u8,
-            min_hz: r.rpm_min_hz,
-            poles: self.params.outputs.mot_poles.clamp(2, 48) as u8,
-        }
-    }
-
     pub(crate) fn control(&mut self, t: Timestamp, out: &mut Outputs) {
         let dt = self.config.dt_s();
         let st = out.state;

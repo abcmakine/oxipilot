@@ -170,7 +170,8 @@ calibration) is in effect from the next sample.
 
 ### 3. Estimation
 
-`Estimator::update` (`crates/core-estimator/src/lib.rs`) runs, in order:
+`Estimator::update` (`crates/core-estimator/src/lib.rs`; the sensor
+fusions in `fusion.rs`) runs, in order:
 the IMU propagation for every sample (`on_imu` -> `nav::propagate`, the
 covariance every `cov_every_n_imu` samples in `flush_cov`), then the
 magnetometer, barometer and GNSS fusions, the pseudo-measurements

@@ -4,8 +4,8 @@
 
 extern crate std;
 
-use super::tests::{ap, cmd, events, flying_step, imu, rc_step, rc8, run_still, t};
-use super::*;
+use super::{ap, cmd, events, flying_step, imu, rc_step, rc8, run_still, t};
+use crate::*;
 use core_types::{ParamId, ParamUpdate, ParamValue, SensorId, Vec3};
 
 /// `n` disarmed steps from step `k0` with this gyro reading: whether a

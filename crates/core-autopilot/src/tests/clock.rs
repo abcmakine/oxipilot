@@ -3,8 +3,8 @@
 //! not accepted, and a run of them after a forward jump re-anchors the
 //! clock so supervision and control resume, at the `step()` contract.
 
-use super::clock::TIME_REANCHOR_STEPS;
-use super::*;
+use crate::clock::TIME_REANCHOR_STEPS;
+use crate::*;
 use core_types::{ImuSample, ParamId, ParamValue, RcInput, SensorId};
 
 fn t(us: u64) -> Timestamp {

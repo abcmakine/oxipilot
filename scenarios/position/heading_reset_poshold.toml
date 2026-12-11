@@ -12,7 +12,7 @@
 # degrees, drift 0.96 m); D7b carried the resets into the held heading (1.1
 # degrees, 0.73 m, the estimate 60 degrees wrong for 10 s); now 0.6 degrees
 # and 0.47 m. The heading reset handling itself is tested in core-autopilot
-# (`tests_fence.rs`).
+# (`src/tests/fence.rs`).
 
 [scenario]
 name = "heading_reset_poshold"

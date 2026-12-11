@@ -21,9 +21,9 @@ summarised in [Validation](../architecture/validation.md).
 
 Every crate tests itself on the host. Where they are:
 
-- **Core:** `crates/core-autopilot/src/tests_<topic>.rs`, one file per
+- **Core:** `crates/core-autopilot/src/tests/<topic>.rs`, one file per
   topic (arming, failsafe, calibration, rc, land, manual, ...; the largest
-  set; `tests.rs` keeps the shared helpers and the `step()` contract
+  set; `tests/mod.rs` keeps the shared helpers and the `step()` contract
   tests: the first step, time going backwards, determinism), `params.rs` (table
   rules), `crates/core-estimator/src/tests.rs` (Jacobians against numeric
   derivatives, the rate split against the per-sample filter, health),
