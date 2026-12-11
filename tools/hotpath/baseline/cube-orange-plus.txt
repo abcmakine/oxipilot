@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	49093 insns	156764 bytes	212 functions
+# total	48799 insns	155940 bytes	211 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -35,7 +35,7 @@ fn	143	460	0	<oxi_drivers::imu::icm45686::Driver<B> as oxi_drivers::imu::Imu>::r
 fn	116	312	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2529	7684	0	TIM6_DAC
+fn	2536	7704	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -171,7 +171,7 @@ fn	10	32	0	firmware::log::feed::Feed::flush
 fn	75	216	0	firmware::log::ring::FrameRing<_>::push
 fn	11	30	0	firmware::log::ring::FrameRing<_>::used
 fn	315	754	0	firmware::motors::Motors::follow
-fn	612	1876	0	firmware::motors::Motors::update
+fn	601	1840	0	firmware::motors::Motors::update
 fn	16	42	0	firmware::params::hover_autosave
 fn	11	34	0	fmaxf
 fn	12	38	0	fminf
@@ -211,8 +211,7 @@ fn	31	86	0	oxi_params::check
 fn	248	690	0	oxi_params::table::Table::set
 fn	10	22	0	oxi_report::plans::List<T>::items
 fn	27	102	0	platform_embassy::board::mount
-fn	80	224	0	platform_embassy::dshot::Dshot::send
-fn	283	784	0	platform_embassy::dshot::Dshot::send_bidirectional
+fn	73	200	0	platform_embassy::dshot::Dshot::send
 fn	47	124	0	platform_embassy::dshot::frame
 fn	21	52	0	platform_embassy::gpio::Pin::set
 fn	28	72	0	platform_embassy::pwm::TimerPwm::set
@@ -777,10 +776,7 @@ call	1	oxi_params::table::Table::set	core_types::param::ParamId::as_str
 call	9	oxi_params::table::Table::set	memcmp
 call	1	oxi_params::table::Table::set	oxi_params::check
 call	2	platform_embassy::dshot::Dshot::send	(cold path)
-call	1	platform_embassy::dshot::Dshot::send	platform_embassy::dshot::Dshot::send_bidirectional
 call	2	platform_embassy::dshot::Dshot::send	platform_embassy::dshot::frame
-call	3	platform_embassy::dshot::Dshot::send_bidirectional	(cold path)
-call	2	platform_embassy::dshot::Dshot::send_bidirectional	platform_embassy::dshot::frame
 call	1	platform_embassy::gpio::Pin::set	(cold path)
 call	1	platform_embassy::spi::SpiBus::rd	(cold path)
 call	1	platform_embassy::spi::SpiBus::transfer_byte	(cold path)
