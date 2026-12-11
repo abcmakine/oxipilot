@@ -41,6 +41,7 @@ use core::cell::Cell;
 
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
+use crate::target::param_flash;
 use core_autopilot::{Autopilot, FencePoint};
 use core_types::{Event, FenceItem, FenceShape, MissionError, MissionItem, Outputs, RallyPoint};
 use embassy_sync::blocking_mutex::Mutex as IsrMutex;
@@ -53,7 +54,6 @@ use oxi_mavlink::{Frame, MAX_FRAME_LEN, Message, encode};
 use oxi_report::plans::transfer::core_item;
 
 use oxi_report::plans::{Action, Medium, Reply, Room, Shelf, Transfer};
-use platform_embassy::param_flash;
 use static_cell::ConstStaticCell;
 
 use crate::link::VEHICLE;

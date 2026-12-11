@@ -18,8 +18,6 @@ core-types = { path = "../core-types" }
 oxi-hal = { path = "../hal", features = ["adc"] }
 oxi-board = { path = "../board", default-features = false }
 oxi-params = { path = "../params" }
-# The FRAM driver of the H7 parameter store (h7/param_flash.rs).
-oxi-drivers = { path = "../drivers", default-features = false }
 embassy-stm32 = { version = "0.6.0", features = ["unstable-pac"], optional = true }  # the chip is chosen by the firmware (mcu-* feature)
 cortex-m = "0.7"
 

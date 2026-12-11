@@ -622,7 +622,12 @@ nothing of it has run on a board yet.**
   samples at 4 per reply bit (`platform_embassy::bdshot`). The stream,
   timer request and channel come from the board image's capture record
   (boardlint, [Board image](board-image.md#bidirectional-dshot-capture));
-  a board without one keeps plain DShot and says so.
+  a board without one keeps plain DShot and says so. The capture exists
+  only in an image whose MCU table names a DMA that reaches the GPIO
+  ports (`gpio_dma`, today the F405's DMA2): the build sets
+  `oxi_dshot_capture` from it, and without it the capture module, the
+  bidirectional frames and the reply task are not compiled at all
+  (DL476); `MOT_BIDIR` 1 then reports "no reply capture".
 - **Decoding outside the control interrupt:** an I/O task
   (`firmware/src/bdshot.rs`) decodes each finished capture with the pure,
   host-tested `oxi_drivers::esc::bdshot::decode_reply` (run lengths
@@ -937,6 +942,21 @@ OSDM's reset value, software reset, configure, a once-a-second check and
 `flush`, which writes only changed cells in auto-increment runs (at most
 128 bytes per chip-select period). The layout, the settings and the task
 are on the [Analog OSD](osd.md) page.
+
+## A dead SPI line is not a sample (DL472)
+
+An SPI read whose MISO line is stuck high (a broken trace, a chip
+without power) returns `0xFF` in every byte: the status register then
+shows its data-ready bit and every data word reads -1, which would pass
+as a sample. The IMU drivers that read a status register and then the
+data (`icm42688p`, `icm426xx`, `icm42670p`, `icm45686`, the ICM-20948
+bank map, the MPU-6000/6500/9250 and ICM-206xx map, `lsm6dsv`,
+`lsm9ds1`, `bmi088`) return `DriverError::BusStuckHigh` when the status
+and the data are all ones (`imu::stuck_high`). The firmware counts it as
+an IMU error, like a bus error, and no sample reaches the step, so the
+step's silent-IMU detection takes over. A real sample is never all ones:
+the accelerometer reads gravity. The ADIS16xxx burst already fails its
+checksum and its zero first word on all ones.
 
 ## Known chip behaviour
 

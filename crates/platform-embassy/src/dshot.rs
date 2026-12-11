@@ -60,10 +60,13 @@
 //! `crate::bdshot::Capture` turns the pins into outputs before it and
 //! into inputs right after it, inside the same masked section, and starts
 //! the DMA capture of the reply. Without that call nothing here changes:
-//! same table, same code path, pins low between frames.
+//! same table, same code path, pins low between frames. An image whose MCU
+//! has no reply capture (`oxi_dshot_capture` unset: the table's `gpio_dma`
+//! is empty) has none of this: no capture field, no `enable_bidirectional`.
 
 use core::ptr::write_volatile;
 
+#[cfg(oxi_dshot_capture)]
 use crate::bdshot::{Capture, CaptureError, CapturePort};
 use crate::gpio::Pin;
 
@@ -108,6 +111,7 @@ pub struct Dshot {
     /// fixed at construction; [`Self::send`] fills only the zero-bit falls.
     edge: [Edge; 48],
     /// Bidirectional DShot: the reply capture (`None`: plain DShot).
+    #[cfg(oxi_dshot_capture)]
     capture: Option<Capture>,
 }
 
@@ -124,6 +128,7 @@ impl Dshot {
             n_ports: 0,
             addr: [0; MAX_PORTS],
             edge: [[0; 1 + MAX_PORTS]; 48],
+            #[cfg(oxi_dshot_capture)]
             capture: None,
         };
         for &p in pins.iter().take(MAX_MOTORS) {
@@ -184,6 +189,7 @@ impl Dshot {
     ///
     /// # Errors
     /// See [`CaptureError`]; the output then stays plain DShot, unchanged.
+    #[cfg(oxi_dshot_capture)]
     pub fn enable_bidirectional(&mut self, ports: &[CapturePort]) -> Result<(), CaptureError> {
         if self.n == 0 || self.capture.is_some() {
             return Err(CaptureError::NoCapture);
@@ -221,9 +227,17 @@ impl Dshot {
     }
 
     /// Whether frames go out bidirectional.
+    #[cfg(oxi_dshot_capture)]
     #[must_use]
     pub const fn is_bidirectional(&self) -> bool {
         self.capture.is_some()
+    }
+
+    /// Never bidirectional: this MCU has no reply capture.
+    #[cfg(not(oxi_dshot_capture))]
+    #[must_use]
+    pub const fn is_bidirectional(&self) -> bool {
+        false
     }
 
     /// Sends one 16-bit frame per motor (already encoded, MSB first);
@@ -242,6 +256,7 @@ impl Dshot {
         if self.n == 0 {
             return 0;
         }
+        #[cfg(oxi_dshot_capture)]
         if self.capture.is_some() {
             return self.send_bidirectional(frames);
         }
@@ -290,6 +305,7 @@ impl Dshot {
     /// bit and motor) and `black_box` became a call, which made the plain
     /// path's step about 25 us slower on the board with `MOT_BIDIR` 0. Out
     /// of line, so it never grows `send` or the control interrupt either.
+    #[cfg(oxi_dshot_capture)]
     #[inline(never)]
     fn send_bidirectional(&mut self, frames: &[u16]) -> u32 {
         let mut b = 0;

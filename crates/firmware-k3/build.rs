@@ -46,6 +46,8 @@ fn main() {
     println!("cargo::rustc-cfg=oxi_family=\"k3\"");
     // The STM32 builds' optional cfgs, read by the shared modules.
     println!("cargo::rustc-check-cfg=cfg(oxi_traffic)");
+    // No DShot reply capture on the K3 (mcu/am67a.toml has no `gpio_dma`).
+    println!("cargo::rustc-check-cfg=cfg(oxi_dshot_capture)");
 
     let board_path = match env::var("OXI_BOARD") {
         Ok(p) if !p.is_empty() => {

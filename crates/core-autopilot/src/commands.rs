@@ -474,3 +474,12 @@ impl Autopilot {
         }
     }
 }
+
+/// Whether the command stops the vehicle. The acceptance path of these commands is never
+/// closed under any condition; authority and confirmation checks are still done inside `handle_command`.
+fn is_stop_command(c: Command) -> bool {
+    matches!(
+        c,
+        Command::Disarm | Command::SetMode(FlightMode::Disarmed) | Command::EmergencyStop { .. }
+    )
+}

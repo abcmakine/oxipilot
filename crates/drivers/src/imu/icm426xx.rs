@@ -159,6 +159,9 @@ impl<B: SpiDevice> Core<B> {
         }
         let mut b = [0u8; 14];
         self.read_regs(TEMP_DATA1, &mut b)?;
+        if status[0] == 0xFF && super::stuck_high(&b) {
+            return Err(DriverError::BusStuckHigh);
+        }
         let raw = |i: usize| i16::from_be_bytes([b[2 * i], b[2 * i + 1]]);
         if raw(1) == INVALID || raw(4) == INVALID {
             return Err(DriverError::DataNotReady);

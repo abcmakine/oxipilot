@@ -47,6 +47,14 @@ pub(crate) mod dual_core;
 #[cfg(oxi_dual_core)]
 pub(crate) mod hal_words;
 mod handover;
+/// The parameter store: on the H7 the board's FRAM, composed here from the
+/// FRAM driver on the platform layer's SPI (`param_fram.rs`); elsewhere the
+/// MCU's flash in the platform layer (DL477).
+#[cfg(oxi_family = "stm32h7")]
+#[path = "param_fram.rs"]
+pub(crate) mod param_flash;
+#[cfg(not(oxi_family = "stm32h7"))]
+pub(crate) use platform_embassy::param_flash;
 #[cfg(oxi_family = "stm32h7")]
 pub(crate) mod imu_i2c;
 #[cfg(feature = "shm")]

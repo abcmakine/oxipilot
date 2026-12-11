@@ -15,8 +15,12 @@ use crate::boot::{
     BOOT_APP_OFFSET, BOOT_CLASS_MULTIROTOR, BOOT_CLASS_PLANE, BOOT_LOOP_RATE, loop_hz,
     platform_fault,
 };
+#[cfg(oxi_family = "k3")]
+use crate::boot::{BOOT_NO_WATCHDOG, boot_fault};
 #[cfg(feature = "nn")]
 use crate::nn;
+#[cfg(oxi_family = "k3")]
+use crate::shared::BOOT;
 #[cfg(feature = "class-plane")]
 use crate::shared::VEHICLE_MAV_TYPE;
 use crate::shared::{COMMANDS, CTRL, Ctrl, ImuDev, MOTOR_COUNT, YawOsc};
@@ -123,6 +127,18 @@ pub(crate) fn install_ctrl(
         Ordering::Relaxed,
     );
     let loop_hz = loop_hz();
+    // The K3's RTI can fail to start (embassy-k3 refuses its
+    // configuration); that is a boot fault, known before the core's
+    // config is built, so arming is refused and the boot line says why
+    // (DL474). The STM32's IWDG always starts, where it did.
+    #[cfg(oxi_family = "k3")]
+    let wdg = {
+        let w = platform_embassy::watchdog::Loop::start();
+        if !w.running() && !boot_fault() {
+            BOOT.store(BOOT_NO_WATCHDOG, Ordering::Relaxed);
+        }
+        w
+    };
     let config = Config {
         loop_rate_hz: f32::from(loop_hz),
         reset_cause: reset,
@@ -189,6 +205,9 @@ pub(crate) fn install_ctrl(
         imu,
         mount: oxi_board::mounting::Mounting::new(rotation, &params::board_mounting(table)),
         t0_us,
+        #[cfg(oxi_family = "k3")]
+        wdg,
+        #[cfg(not(oxi_family = "k3"))]
         wdg: platform_embassy::watchdog::Loop::start(),
         motors,
         baro_seen: 0,

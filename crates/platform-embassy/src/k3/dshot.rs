@@ -4,7 +4,6 @@
 //! board file of the family gives its motors PWM or OneShot, and a DShot
 //! group gets no line.
 
-use crate::bdshot::{CaptureError, CapturePort};
 use crate::gpio::Pin;
 
 /// Most motor outputs (the STM32's bound).
@@ -34,15 +33,8 @@ impl Dshot {
         true
     }
 
-    /// Bidirectional DShot is refused.
-    ///
-    /// # Errors
-    /// Always [`CaptureError::NoCapture`].
-    pub fn enable_bidirectional(&mut self, _ports: &[CapturePort]) -> Result<(), CaptureError> {
-        Err(CaptureError::NoCapture)
-    }
-
-    /// Never bidirectional.
+    /// Never bidirectional: the family has no reply capture
+    /// (`oxi_dshot_capture` unset), so there is no `enable_bidirectional`.
     #[must_use]
     pub const fn is_bidirectional(&self) -> bool {
         false

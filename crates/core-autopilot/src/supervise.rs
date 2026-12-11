@@ -181,7 +181,7 @@ impl Autopilot {
     /// without an attitude estimate, unless that mode was Manual (which
     /// flies on the gyro): the estimate's loss is acted on as it happens,
     /// and during the hold it happened in the failsafe, which keeps the
-    /// vehicle.
+    /// vehicle. Mission resumes the item it was on, with its own targets.
     pub(crate) fn link_restored(&mut self, t: Timestamp, events: &mut EventQueue) {
         if self.mode == FlightMode::SafetyOverride
             && self.fs_hold
@@ -194,6 +194,12 @@ impl Autopilot {
             self.fs_since = None;
             self.fs_hold = false;
             self.set_mode(t, prior, events);
+            if prior == FlightMode::Mission {
+                // The hold replaced the item's targets: the item it was
+                // on starts again (a waypoint would count as reached at
+                // the hold point, a landing would never end).
+                self.begin_item(t, self.nav.mis_index, events);
+            }
         }
     }
 
@@ -221,4 +227,9 @@ impl Autopilot {
             .clamp(-1.0, 1.0);
         libm::acosf(z)
     }
+}
+
+/// Whether the mode is one the operator flies with RC (falls to failsafe on RC/estimate loss).
+const fn is_operator_mode(m: FlightMode) -> bool {
+    m.is_operator()
 }

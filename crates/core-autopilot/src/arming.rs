@@ -143,6 +143,11 @@ impl Autopilot {
         let from = self.mode;
         self.mode = to;
         self.takeoff_pending = false;
+        if to != from {
+            // A take-off cut short by another mode is over: its tilt cap
+            // and ground-effect hint do not stay for the rest of the flight.
+            self.takeoff_ramp = None;
+        }
         if let Some(h) = self.hop.take()
             && h.ended().is_none()
         {

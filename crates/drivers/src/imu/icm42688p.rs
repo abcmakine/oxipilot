@@ -140,6 +140,9 @@ impl<B: SpiDevice> Imu for Driver<B> {
         }
         let mut buf = [0u8; 14];
         self.read_regs(TEMP_DATA1, &mut buf)?;
+        if status[0] == 0xFF && super::stuck_high(&buf) {
+            return Err(DriverError::BusStuckHigh);
+        }
         let word = |i: usize| i16::from_be_bytes([buf[2 * i], buf[2 * i + 1]]);
         // The gyro starts ~30 ms after power-on; until then the registers
         // hold the reset value.
@@ -234,5 +237,17 @@ mod tests {
         let mut d = Driver::new(TraceSpi::new(&t, READ), SensorId(0));
         d.init().unwrap();
         assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::DataNotReady));
+    }
+
+    #[test]
+    fn a_line_stuck_high_is_a_bus_fault_not_a_sample() {
+        // MISO stuck high: the status shows data ready, every word is -1.
+        let t = booted(
+            "> R 0x2D -> 0xFF\n> R 0x1D -> 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF\n",
+        );
+        let mut d = Driver::new(TraceSpi::new(&t, READ), SensorId(0));
+        d.init().unwrap();
+        assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::BusStuckHigh));
+        assert_eq!(d.release().finish(), Ok(()));
     }
 }

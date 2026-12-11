@@ -54,6 +54,8 @@ struct Scenario {
     mag_off: bool,
     /// Added to the GNSS velocity (a receiver that contradicts the IMU).
     gnss_vel_offset: Vec3,
+    /// The receiver has a 2D fix only (no height).
+    gnss_2d: bool,
 }
 
 const DT_US: u64 = 1000;
@@ -78,6 +80,7 @@ impl Scenario {
             gnss_off: false,
             mag_off: false,
             gnss_vel_offset: Vec3::ZERO,
+            gnss_2d: false,
         }
     }
 
@@ -175,7 +178,11 @@ impl Scenario {
         GnssFix {
             t,
             id: SensorId(0),
-            fix_type: GnssFixType::Fix3d,
+            fix_type: if self.gnss_2d {
+                GnssFixType::Fix2d
+            } else {
+                GnssFixType::Fix3d
+            },
             lat_1e7: LAT0 + libm::roundf(p.x / o.m_per_lat) as i32,
             lon_1e7: LON0 + libm::roundf(p.y / o.m_per_lon) as i32,
             alt_mm: ALT0 - libm::roundf(p.z * 1000.0) as i32,
@@ -656,6 +663,35 @@ fn position_resets_when_gnss_is_rejected_continuously() {
         "{delta:?}"
     );
     assert!((est.nav.p.x - 1000.0).abs() < 3.0);
+    assert!(est.covariance().cholesky().is_some());
+}
+
+#[test]
+fn a_2d_fix_reset_keeps_the_height_and_its_uncertainty() {
+    let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
+    let mut est = Estimator::new(EstimatorConfig::default());
+    sc.run(&mut est, 5000);
+    // The receiver drops to 2D and jumps 1 km north; its altitude field
+    // (meaningless in 2D) is 50 m off.
+    sc.gnss_2d = true;
+    sc.gnss_offset = Vec3::new(1000.0, 0.0, -50.0);
+    let mut reset = false;
+    for _ in 0..7300 {
+        let pz_before = est.covariance().get(IP + 2, IP + 2);
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        if rep.pos_reset_ned_m.is_some() {
+            reset = true;
+            let pz = est.covariance().get(IP + 2, IP + 2);
+            let (Some(a), Some(b)) = (pz_before, pz) else {
+                panic!("no covariance");
+            };
+            assert!((b - a).abs() <= 0.1 * a, "{a} -> {b}");
+        }
+    }
+    assert!(reset, "the horizontal position was reset");
+    assert!((est.nav.p.x - 1000.0).abs() < 3.0);
+    assert!(est.nav.p.z.abs() < 1.0, "height kept: {}", est.nav.p.z);
+    assert!(est.nav.v.z.abs() < 0.5);
     assert!(est.covariance().cholesky().is_some());
 }
 

@@ -14,7 +14,8 @@ mounts its target's folder as `crate::target`:
   baro set-up and probe, the loop timer), `io.rs` (`io_main`),
   `transport.rs`, `reset.rs`, `usb_io.rs` (USB transfers), `handover.rs`
   (reset entry), `imu_i2c.rs` and `store_h7.rs` (H7), `dual_core.rs`,
-  `hal_words.rs`, `remote.rs` (H757), `bench_rescue.rs`.
+  `hal_words.rs`, `remote.rs` (H757), `param_fram.rs` (the H7's FRAM
+  parameter store; `crate::target::param_flash`), `bench_rescue.rs`.
 - `targets/m4/`: `mod.rs`; it mounts `targets/stm32/hal_words.rs` and
   `remote.rs`.
 - `targets/k3/`: `mod.rs` (boot, loop, `main`), `transport.rs` (RPMsg),
@@ -97,9 +98,25 @@ up to the main checkout's workspace and refuses the build.
   capabilities (`nn`, `shm`, `oxi_traffic`, `oxi_dual_core`, the H7 and
   K3 sensor bring-up the F4 lacks), set by `build.rs` from the MCU table; never
   branch on a board or chip name. A change to an F4 file must keep the
-  F405's control step and function set (DL66). A static in
-  `platform-embassy/src/h7/` is listed in `tasks.toml` as
-  `platform_embassy::h7::<module>::<NAME>`.
+  F405's control step and function set (DL66).
+- **The platform layer has one folder per MCU family** (DL476):
+  `platform-embassy/src/f4/`, `h7/`, `k3/`, picked in `lib.rs` by
+  `#[path]` the same way for all three. The root holds only code more than
+  one family shares, with no register address and no family branch (an
+  STM32 clock enable or timer base goes in the family's `rcc.rs`). A static
+  in a family folder is listed in `tasks.toml` as
+  `platform_embassy::<folder>::<module>::<NAME>`.
+- **The platform layer never depends on the drivers** (DL477):
+  it gives buses, pins, timers and the MCU's own flash; a device on a bus
+  is composed here. The H7's FRAM parameter store is
+  `src/targets/stm32/param_fram.rs`, the target's `param_flash` on that
+  family (`crate::target::param_flash`).
+- **A capability the MCU lacks is absent, not a stub.** It is a cfg set by
+  `build.rs` from the MCU table, never from a board or chip name:
+  `oxi_dshot_capture` (the table's `gpio_dma` is not empty) builds
+  `platform_embassy::bdshot`, `Dshot::enable_bidirectional` and the reply
+  path of `src/bdshot.rs`; the platform layer's `build.rs` sets the same
+  cfg from the same key.
 
 ## Hardware
 

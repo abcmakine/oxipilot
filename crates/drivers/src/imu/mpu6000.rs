@@ -172,4 +172,15 @@ mod tests {
         assert_eq!(d.init(), Err(DriverError::Spi(ErrorKind::Other)));
         assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::NotInitialized));
     }
+
+    #[test]
+    fn a_line_stuck_high_is_a_bus_fault_not_a_sample() {
+        let t = format!(
+            "{BOOT}> R 0x3A -> 0xFF\n> R 0x3B -> 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF 0xFF\n"
+        );
+        let mut d = driver(&t);
+        d.init().unwrap();
+        assert_eq!(d.read(Timestamp::ZERO), Err(DriverError::BusStuckHigh));
+        assert_eq!(d.release().finish(), Ok(()));
+    }
 }

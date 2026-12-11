@@ -87,6 +87,18 @@ impl Autopilot {
         Some(lo < hi && us >= lo && (us < hi || hi >= SWITCH_TOP_US))
     }
 
+    /// Whether this step's RC frame is fresh (`rc_fresh`). Without one the
+    /// arm and return switches are no position and are forgotten, so the
+    /// first frame after a loss sets their state without an edge (PX4): a
+    /// switch raised during the loss neither arms nor starts Return.
+    pub(crate) fn rc_freshness(&mut self, t: Timestamp) {
+        self.rc_fresh = self.rc_ok(t);
+        if !self.rc_fresh {
+            self.switches.arm_sw = None;
+            self.switches.rtl_sw = None;
+        }
+    }
+
     /// The kill switch is in its band (`RC_KILL_LO` .. `RC_KILL_HI`, by
     /// default 1700 us and above). Off without the channel or a fresh
     /// frame.
@@ -118,9 +130,15 @@ impl Autopilot {
         }
         // Arm switch: high in its band (`RC_ARM_LO` .. `RC_ARM_HI`, by
         // default 1700 us and above), low out of it. Without the channel
-        // or a fresh frame nothing changes.
+        // or a fresh frame nothing changes, and the switch is forgotten
+        // (`rc_freshness`): the first frame after a loss sets the state
+        // without an edge.
         let rc = &self.params.rc;
-        if let Some(high) = self.band_switch(rc.arm_ch, rc.arm_lo_us, rc.arm_hi_us) {
+        let arm = self.band_switch(rc.arm_ch, rc.arm_lo_us, rc.arm_hi_us);
+        if arm.is_none() {
+            self.switches.arm_sw = None;
+        }
+        if let Some(high) = arm {
             // The first reading sets the state without an edge: a switch
             // already high at boot must be cycled. Said once, so the pilot
             // knows why the vehicle does not arm.
@@ -205,5 +223,33 @@ impl Autopilot {
         {
             self.handle_command(t, &cmd(Command::SetMode(m)), events);
         }
+    }
+}
+
+/// Stick expo as in PX4: `(1 - e) x + e x^3`, so the full stick still
+/// gives the full rate while the centre is softer. `e` outside 0..=1 is
+/// clamped.
+pub(crate) fn expo(x: f32, e: f32) -> f32 {
+    let e = if e.is_finite() {
+        e.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let x = x.clamp(-1.0, 1.0);
+    (1.0 - e) * x + e * x * x * x
+}
+
+/// Position 0..=5 of a six-position mode switch. The boundaries are the
+/// midpoints between the pulse widths six-position switches commonly send
+/// (1165, 1295, 1425, 1555, 1685, 1815 us), so a 3-position switch lands
+/// on 0, 3 and 5.
+pub(crate) const fn mode_switch_position(us: u16) -> usize {
+    match us {
+        0..1230 => 0,
+        1230..1360 => 1,
+        1360..1490 => 2,
+        1490..1620 => 3,
+        1620..1750 => 4,
+        _ => 5,
     }
 }

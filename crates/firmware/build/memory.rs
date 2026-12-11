@@ -159,8 +159,8 @@ pub(super) fn param_slots(dir: &Path, origin: u32, len: u32, name: &str) -> Stri
     if mcu.param_store.is_none() {
         return format!(
             "/// No parameter store: mcu/{name}.toml has no `[param_store]`.\n\
-             pub const PARAM_SLOTS: [platform_embassy::param_flash::Sector; 2] =\n    \
-             [platform_embassy::param_flash::Sector {{ number: 0, origin: 0, length: 0 }}; 2];\n"
+             pub const PARAM_SLOTS: [crate::target::param_flash::Sector; 2] =\n    \
+             [crate::target::param_flash::Sector {{ number: 0, origin: 0, length: 0 }}; 2];\n"
         );
     }
     let slots = mcu
@@ -169,7 +169,7 @@ pub(super) fn param_slots(dir: &Path, origin: u32, len: u32, name: &str) -> Stri
     let end = u64::from(origin) + u64::from(len);
     let mut s = String::from(
         "/// The parameter store's slots, slot 0 first (MCU table `[param_store]`).\n\
-         pub const PARAM_SLOTS: [platform_embassy::param_flash::Sector; 2] = [\n",
+         pub const PARAM_SLOTS: [crate::target::param_flash::Sector; 2] = [\n",
     );
     for slot in slots {
         let (a, b) = (
@@ -183,7 +183,7 @@ pub(super) fn param_slots(dir: &Path, origin: u32, len: u32, name: &str) -> Stri
         );
         let _ = writeln!(
             s,
-            "    platform_embassy::param_flash::Sector {{ number: {}, origin: {:#010x}, length: {:#x} }},",
+            "    crate::target::param_flash::Sector {{ number: {}, origin: {:#010x}, length: {:#x} }},",
             slot.sector, slot.origin, slot.length
         );
     }

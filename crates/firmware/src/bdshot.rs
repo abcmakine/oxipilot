@@ -12,15 +12,28 @@
 //!
 //! `MOT_BIDIR` 0 (default): nothing here runs and the output is exactly
 //! the plain DShot of before.
+//!
+//! The reply path (the capture, [`task`], the decoder, the counts) is built
+//! only for an MCU with reply capture (`oxi_dshot_capture`, from the MCU
+//! table's `gpio_dma` in `build.rs`; DL476). Without it `MOT_BIDIR` 1 only
+//! says so ("no reply capture"), and the output stays plain DShot.
 
-use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
+#[cfg(oxi_dshot_capture)]
+use core::sync::atomic::{AtomicU16, AtomicU32};
 
+#[cfg(oxi_dshot_capture)]
 use core_types::{EscRpmSample, MAX_ESC_OUTPUTS, Timestamp};
-use oxi_board::image::{BoardImage, NONE};
+use oxi_board::image::BoardImage;
+#[cfg(oxi_dshot_capture)]
+use oxi_board::image::NONE;
+#[cfg(oxi_dshot_capture)]
 use oxi_drivers::esc::bdshot::{self as proto, Reply};
+#[cfg(oxi_dshot_capture)]
 use platform_embassy::bdshot::{self as cap, CapturePort};
 use platform_embassy::dshot::Dshot;
 
+#[cfg(oxi_dshot_capture)]
 const _: () = assert!(proto::CAPTURE_SAMPLES == cap::CAPTURE_SAMPLES);
 
 /// The latest decoded replies (time set by the control loop when it
@@ -29,11 +42,14 @@ pub static SAMPLE: crate::topic::EscRpm = crate::topic::EscRpm::new();
 
 /// Not asked for (`MOT_BIDIR` 0).
 const OFF: u8 = 0;
-/// Asked for, but the board image has no capture for the motor pins.
+/// Asked for, but the board image has no capture for the motor pins (or
+/// this MCU has no reply capture at all).
 const NO_CAPTURE: u8 = 1;
 /// Asked for, but the capture could not be set up (bad image entry).
+#[cfg(oxi_dshot_capture)]
 const SETUP_FAILED: u8 = 2;
 /// Inverted frames out, replies captured.
+#[cfg(oxi_dshot_capture)]
 const RUNNING: u8 = 3;
 /// Asked for, but the outputs are not DShot (brushed).
 const NOT_DSHOT: u8 = 4;
@@ -45,21 +61,30 @@ static STATE: AtomicU8 = AtomicU8::new(OFF);
 /// `MOT_POLES` at boot (display only).
 static POLES: AtomicU8 = AtomicU8::new(14);
 /// Outputs decoded.
+#[cfg(oxi_dshot_capture)]
 static OUTPUTS: AtomicU8 = AtomicU8::new(0);
 /// Latest eRPM period per output, µs (0: no valid reply last time).
+#[cfg(oxi_dshot_capture)]
 static PERIOD: [AtomicU16; MAX_ESC_OUTPUTS] = [const { AtomicU16::new(0) }; MAX_ESC_OUTPUTS];
 /// Last valid reply per output, ms since boot (0: never).
+#[cfg(oxi_dshot_capture)]
 static LAST_OK_MS: [AtomicU32; MAX_ESC_OUTPUTS] = [const { AtomicU32::new(0) }; MAX_ESC_OUTPUTS];
 /// Replies decoded and rejected, all outputs, since boot.
+#[cfg(oxi_dshot_capture)]
 static GOOD: AtomicU32 = AtomicU32::new(0);
+#[cfg(oxi_dshot_capture)]
 static BAD: AtomicU32 = AtomicU32::new(0);
 /// Extended telemetry frames seen (not decoded further).
+#[cfg(oxi_dshot_capture)]
 static TELEMETRY: AtomicU32 = AtomicU32::new(0);
 /// The counts at the last status line, for its error rate.
+#[cfg(oxi_dshot_capture)]
 static GOOD_SHOWN: AtomicU32 = AtomicU32::new(0);
+#[cfg(oxi_dshot_capture)]
 static BAD_SHOWN: AtomicU32 = AtomicU32::new(0);
 
 /// A reply older than this marks its output as silent, ms.
+#[cfg(oxi_dshot_capture)]
 const SILENT_MS: u32 = 1000;
 
 /// `MOT_BIDIR` was 1 at boot.
@@ -68,6 +93,7 @@ pub fn requested() -> bool {
 }
 
 /// Replies are being captured.
+#[cfg(oxi_dshot_capture)]
 pub fn running() -> bool {
     STATE.load(Ordering::Relaxed) == RUNNING
 }
@@ -104,6 +130,19 @@ pub fn setup(b: &BoardImage, table: &core_autopilot::params::Params, d: &mut Dsh
     if table.outputs.mot_bidir != 1 {
         return;
     }
+    #[cfg(oxi_dshot_capture)]
+    start(b, d, bit_rate);
+    #[cfg(not(oxi_dshot_capture))]
+    {
+        let _ = (b, d, bit_rate);
+        STATE.store(NO_CAPTURE, Ordering::Relaxed);
+    }
+}
+
+/// Switches `d` to bidirectional DShot from the board image's capture
+/// entries; the state says how it went.
+#[cfg(oxi_dshot_capture)]
+fn start(b: &BoardImage, d: &mut Dshot, bit_rate: u32) {
     let mut ports = [CapturePort {
         port: NONE,
         timer: 0,
@@ -147,12 +186,14 @@ pub fn setup(b: &BoardImage, table: &core_autopilot::params::Params, d: &mut Dsh
     }
 }
 
+#[cfg(oxi_dshot_capture)]
 fn now_ms() -> u32 {
     #[allow(clippy::cast_possible_truncation, reason = "wraps after 49 days")]
     let ms = embassy_time::Instant::now().as_millis() as u32;
     ms.max(1)
 }
 
+#[cfg(oxi_dshot_capture)]
 /// Decodes every finished capture into an [`EscRpmSample`], below the
 /// control interrupt (I/O executor): one capture a step at most, each
 /// output's reply scanned once ([`proto::decode_reply`]).
@@ -197,6 +238,7 @@ pub async fn task() -> ! {
     }
 }
 
+#[cfg(oxi_dshot_capture)]
 /// Motor rpm of output `k` from its latest reply (`None`: no valid one).
 fn rpm(k: usize) -> Option<u32> {
     let p = PERIOD.get(k)?.load(Ordering::Relaxed);
@@ -204,6 +246,7 @@ fn rpm(k: usize) -> Option<u32> {
         .map(|e| core_types::mechanical_rpm(e, POLES.load(Ordering::Relaxed)))
 }
 
+#[cfg(oxi_dshot_capture)]
 /// Whether output `k` answered within [`SILENT_MS`].
 fn answering(k: usize, now: u32) -> bool {
     let t = LAST_OK_MS.get(k).map_or(0, |a| a.load(Ordering::Relaxed));
@@ -214,26 +257,24 @@ fn answering(k: usize, now: u32) -> bool {
 /// the motor rpm per output (`-`: silent for a second) and the share of
 /// rejected replies since the last line. Returns whether it is a warning.
 pub fn text(t: &mut impl core::fmt::Write) -> bool {
-    match STATE.load(Ordering::Relaxed) {
-        NO_CAPTURE => {
-            let _ = t.write_str("bdshot: board has no reply capture, plain DShot");
-            return true;
-        }
-        SETUP_FAILED => {
-            let _ = t.write_str("bdshot: capture setup failed, plain DShot");
-            return true;
-        }
-        NOT_DSHOT => {
-            let _ = t.write_str("bdshot: outputs are not DShot");
-            return true;
-        }
-        TWO_RATES => {
-            let _ = t.write_str("bdshot: DShot at two rates, plain DShot");
-            return true;
-        }
-        RUNNING => {}
+    let warning = match STATE.load(Ordering::Relaxed) {
+        NO_CAPTURE => "bdshot: board has no reply capture, plain DShot",
+        NOT_DSHOT => "bdshot: outputs are not DShot",
+        TWO_RATES => "bdshot: DShot at two rates, plain DShot",
+        #[cfg(oxi_dshot_capture)]
+        SETUP_FAILED => "bdshot: capture setup failed, plain DShot",
+        #[cfg(oxi_dshot_capture)]
+        RUNNING => return replies_text(t),
         _ => return false,
-    }
+    };
+    let _ = t.write_str(warning);
+    true
+}
+
+/// The status line while the replies run: motor rpm per output and the
+/// share of rejected replies since the last line.
+#[cfg(oxi_dshot_capture)]
+fn replies_text(t: &mut impl core::fmt::Write) -> bool {
     let now = now_ms();
     let n = usize::from(OUTPUTS.load(Ordering::Relaxed));
     let silent = (0..n).filter(|&k| !answering(k, now)).count();
@@ -269,6 +310,7 @@ pub fn text(t: &mut impl core::fmt::Write) -> bool {
 
 /// `ESC_STATUS` for outputs 1..4 while the replies run (motor rpm; no
 /// voltage or current: 0).
+#[cfg(oxi_dshot_capture)]
 pub fn status_message() -> Option<oxi_mavlink::EscStatus> {
     if !running() {
         return None;
@@ -289,4 +331,10 @@ pub fn status_message() -> Option<oxi_mavlink::EscStatus> {
         index: 0,
         ..oxi_mavlink::EscStatus::default()
     })
+}
+
+/// No `ESC_STATUS`: this MCU has no reply capture.
+#[cfg(not(oxi_dshot_capture))]
+pub fn status_message() -> Option<oxi_mavlink::EscStatus> {
+    None
 }

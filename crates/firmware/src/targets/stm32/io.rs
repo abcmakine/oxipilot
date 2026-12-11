@@ -12,6 +12,8 @@ use static_cell::StaticCell;
 #[cfg(oxi_traffic)]
 use crate::adsb;
 use crate::baro::baro_task;
+#[cfg(oxi_dshot_capture)]
+use crate::bdshot;
 #[cfg(not(oxi_dual_core))]
 use crate::gnss;
 use crate::link::mavlink_link;
@@ -21,7 +23,7 @@ use crate::target::hal_words;
 use crate::target::transport::{Transport, radio_link};
 use crate::target::usb_io::{USB_PACKET, UsbResetHook, UsbTx, usb_rx};
 use crate::target::{BaroStart, Irqs};
-use crate::{battery, bdshot, escid, led, log, mag, osd, params, ports, rc, syslink, vtx};
+use crate::{battery, escid, led, log, mag, osd, params, ports, rc, syslink, vtx};
 
 /// The USB full-speed peripheral and its two data pins (MCU-fixed, PA12
 /// and PA11, not board-specific): what `io_main` builds the USB stack on.
@@ -101,6 +103,9 @@ pub(crate) async fn io_main(
             spawner.spawn(params::hover_save_task().unwrap())
         };
         (bdshot) => {
+            // The reply decoder exists only where the MCU has reply
+            // capture (`oxi_dshot_capture`).
+            #[cfg(oxi_dshot_capture)]
             if bdshot::running() {
                 spawner.spawn(bdshot::task().unwrap());
             }

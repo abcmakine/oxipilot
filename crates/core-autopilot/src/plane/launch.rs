@@ -46,6 +46,14 @@ impl Launch {
         }
     }
 
+    /// Pulls its time back to `t` after the step clock was re-anchored.
+    pub(crate) fn reanchor(&mut self, t: Timestamp) {
+        match &mut self.phase {
+            Phase::Waiting(Some(s)) | Phase::Detected(s) => *s = (*s).min(t),
+            Phase::Waiting(None) | Phase::Disarmed | Phase::Released => {}
+        }
+    }
+
     /// The plane was disarmed: the next arming reads the parameter again.
     pub(crate) fn reset(&mut self) {
         self.phase = Phase::Disarmed;

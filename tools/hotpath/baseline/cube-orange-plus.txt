@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	48658 insns	155268 bytes	211 functions
+# total	48799 insns	155944 bytes	211 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -31,11 +31,11 @@ fn	15	54	0	<core_types::vec::Vec3 as core::ops::arith::Sub>::sub
 fn	10	36	0	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm
 fn	38	96	0	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
-fn	135	440	0	<oxi_drivers::imu::icm45686::Driver<B> as oxi_drivers::imu::Imu>::read
+fn	143	460	0	<oxi_drivers::imu::icm45686::Driver<B> as oxi_drivers::imu::Imu>::read
 fn	116	312	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2524	7680	0	TIM6_DAC
+fn	2536	7704	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -79,26 +79,26 @@ fn	25	60	0	core::option::Option<T>::map_or
 fn	19	48	0	core::ptr::drop_in_place<embassy_sync::mutex::MutexGuard<embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,core::option::Option<firmware::plans::Plans>>>
 fn	156	378	0	core::str::converts::from_utf8
 fn	304	992	0	core_allocation::desaturate
-fn	7820	24824	0	core_autopilot::Autopilot::step
+fn	8067	25784	0	core_autopilot::Autopilot::step
 fn	93	332	0	core_autopilot::accel_cal::AccelCal::result
 fn	271	816	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::arm_reject_reason
-fn	126	346	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
-fn	1340	4240	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
+fn	137	392	0	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
+fn	1348	4264	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
 fn	161	400	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands
-fn	6258	21188	0	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
 fn	38	106	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return
-fn	152	506	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
-fn	218	680	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
-fn	217	720	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
+fn	156	510	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
+fn	231	706	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
+fn	230	758	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
 fn	95	320	0	core_autopilot::fence::_<impl core_autopilot::Autopilot>::fence_plan_distance
 fn	37	118	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_guided
-fn	255	798	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold
-fn	241	748	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff
+fn	257	812	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_hold
+fn	243	756	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_takeoff
 fn	286	908	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition
 fn	200	618	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
-fn	131	378	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
+fn	139	402	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
+fn	6260	21196	0	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control
 fn	15	40	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle
-fn	1141	3992	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
+fn	1204	4220	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
 fn	191	660	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
 fn	367	1240	0	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
 fn	287	956	0	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
@@ -119,28 +119,28 @@ fn	21	76	0	core_compliance::zones::circle_inside_m
 fn	12	42	0	core_compliance::zones::circle_inside_m::_{{closure}}
 fn	59	200	0	core_compliance::zones::edge
 fn	77	254	0	core_compliance::zones::polygon_inside_m
-fn	148	560	0	core_control::AttitudeController::rate_setpoint
-fn	84	304	0	core_control::AttitudeController::reset
-fn	27	80	0	core_control::AttitudeController::update
-fn	764	2824	0	core_control::AttitudeController::update_rate
-fn	54	180	0	core_control::AttitudeController::update_yaw_rate
-fn	62	208	0	core_control::ClimbRateController::update
-fn	12	28	0	core_control::attitude_from_euler
-fn	31	108	0	core_control::tilt_compensate
+fn	148	560	0	core_control::attitude::AttitudeController::rate_setpoint
+fn	84	304	0	core_control::attitude::AttitudeController::reset
+fn	27	80	0	core_control::attitude::AttitudeController::update
+fn	764	2824	0	core_control::attitude::AttitudeController::update_rate
+fn	54	180	0	core_control::attitude::AttitudeController::update_yaw_rate
+fn	12	28	0	core_control::tilt::attitude_from_euler
+fn	31	108	0	core_control::tilt::tilt_compensate
+fn	62	208	0	core_control::velocity::ClimbRateController::update
 fn	97	362	0	core_estimator::Estimator::attitude_unknown
 fn	1453	5278	0	core_estimator::Estimator::flush_cov
-fn	117	380	0	core_estimator::Estimator::fuse_baro
-fn	498	1692	0	core_estimator::Estimator::fuse_gnss_pos
-fn	136	444	0	core_estimator::Estimator::fuse_gnss_vel
-fn	372	1272	0	core_estimator::Estimator::fuse_mag
 fn	583	2176	0	core_estimator::Estimator::fuse_scalar_gated
 fn	88	258	0	core_estimator::Estimator::horizontal_aided
 fn	26	74	0	core_estimator::Estimator::imu_silent
 fn	690	2440	0	core_estimator::Estimator::on_imu
-fn	83	298	0	core_estimator::Estimator::reset_yaw
 fn	18	52	0	core_estimator::Estimator::set_gyro_bias
 fn	532	1816	0	core_estimator::Estimator::state
 fn	3126	10444	0	core_estimator::Estimator::update
+fn	117	380	0	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_baro
+fn	533	1756	0	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos
+fn	136	444	0	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel
+fn	372	1272	0	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag
+fn	83	298	0	core_estimator::fusion::_<impl core_estimator::Estimator>::reset_yaw
 fn	532	1712	0	core_estimator::nav::Nav::correct
 fn	131	384	0	core_math::ext::wrap_pi
 fn	27	102	0	core_math::mat::Mat<3_usize,3_usize>::mul_v3
@@ -171,7 +171,7 @@ fn	10	32	0	firmware::log::feed::Feed::flush
 fn	75	216	0	firmware::log::ring::FrameRing<_>::push
 fn	11	30	0	firmware::log::ring::FrameRing<_>::used
 fn	315	754	0	firmware::motors::Motors::follow
-fn	612	1876	0	firmware::motors::Motors::update
+fn	601	1840	0	firmware::motors::Motors::update
 fn	16	42	0	firmware::params::hover_autosave
 fn	11	34	0	fmaxf
 fn	12	38	0	fminf
@@ -202,6 +202,7 @@ fn	38	136	0	oxi_drivers::esc::dshot::throttle
 fn	19	44	0	oxi_drivers::imu::clipped
 fn	22	58	0	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
 fn	22	58	0	oxi_drivers::imu::icm45686::Driver<B>::read_regs
+fn	14	32	0	oxi_drivers::imu::stuck_high
 fn	58	172	0	oxi_log::block::BlockWriter<_>::finish
 fn	2162	6074	0	oxi_log::block::BlockWriter<_>::push
 fn	63	174	0	oxi_log::block::put_varint
@@ -210,8 +211,7 @@ fn	31	86	0	oxi_params::check
 fn	248	690	0	oxi_params::table::Table::set
 fn	10	22	0	oxi_report::plans::List<T>::items
 fn	27	102	0	platform_embassy::board::mount
-fn	80	224	0	platform_embassy::dshot::Dshot::send
-fn	283	784	0	platform_embassy::dshot::Dshot::send_bidirectional
+fn	73	200	0	platform_embassy::dshot::Dshot::send
 fn	47	124	0	platform_embassy::dshot::frame
 fn	21	52	0	platform_embassy::gpio::Pin::set
 fn	28	72	0	platform_embassy::pwm::TimerPwm::set
@@ -245,6 +245,7 @@ call	1	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm	libm::math::sqrt
 call	1	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put	(cold path)
 call	2	<oxi_drivers::imu::icm45686::Driver<B> as oxi_drivers::imu::Imu>::read	oxi_drivers::imu::clipped
 call	2	<oxi_drivers::imu::icm45686::Driver<B> as oxi_drivers::imu::Imu>::read	oxi_drivers::imu::icm45686::Driver<B>::read_regs
+call	1	<oxi_drivers::imu::icm45686::Driver<B> as oxi_drivers::imu::Imu>::read	oxi_drivers::imu::stuck_high
 call	1	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	__aeabi_uldivmod
 call	2	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::gpio::Pin::set
 call	4	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::spi::SpiBus::transfer_byte
@@ -278,6 +279,7 @@ call	1	TIM6_DAC	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::latest
 call	1	TIM6_DAC	oxi_bus::shm::_<impl oxi_bus::Topic<T,_,oxi_bus::Shm>>::published
 call	2	TIM6_DAC	oxi_drivers::imu::clipped
 call	2	TIM6_DAC	oxi_drivers::imu::icm42688p::Driver<B>::read_regs
+call	1	TIM6_DAC	oxi_drivers::imu::stuck_high
 call	2	TIM6_DAC	oxi_log::block::BlockWriter<_>::push
 call	1	TIM6_DAC	oxi_log::write_outputs
 call	1	TIM6_DAC	oxi_report::plans::List<T>::items
@@ -313,16 +315,17 @@ call	1	core_autopilot::Autopilot::step	__aeabi_ul2f
 call	2	core_autopilot::Autopilot::step	core::array::_<impl [T; N]>::try_map
 call	1	core_autopilot::Autopilot::step	core_autopilot::accel_cal::AccelCal::result
 call	4	core_autopilot::Autopilot::step	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
-call	4	core_autopilot::Autopilot::step	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
+call	5	core_autopilot::Autopilot::step	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
 call	2	core_autopilot::Autopilot::step	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands
-call	1	core_autopilot::Autopilot::step	core_autopilot::control::_<impl core_autopilot::Autopilot>::control
 call	9	core_autopilot::Autopilot::step	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
 call	2	core_autopilot::Autopilot::step	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
 call	3	core_autopilot::Autopilot::step	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
 call	1	core_autopilot::Autopilot::step	core_autopilot::fence::_<impl core_autopilot::Autopilot>::fence_plan_distance
+call	1	core_autopilot::Autopilot::step	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
+call	1	core_autopilot::Autopilot::step	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control
 call	3	core_autopilot::Autopilot::step	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
 call	4	core_autopilot::Autopilot::step	core_autopilot::params::set_vec3
-call	1	core_autopilot::Autopilot::step	core_control::AttitudeController::reset
+call	1	core_autopilot::Autopilot::step	core_control::attitude::AttitudeController::reset
 call	2	core_autopilot::Autopilot::step	core_estimator::Estimator::imu_silent
 call	1	core_autopilot::Autopilot::step	core_estimator::Estimator::set_gyro_bias
 call	16	core_autopilot::Autopilot::step	core_estimator::Estimator::state
@@ -331,7 +334,7 @@ call	1	core_autopilot::Autopilot::step	core_math::ext::wrap_pi
 call	1	core_autopilot::Autopilot::step	core_mission::Mission::get
 call	1	core_autopilot::Autopilot::step	core_mission::valid
 call	1	core_autopilot::Autopilot::step	core_types::actuator::ActuatorSet::sanitize
-call	46	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
+call	47	core_autopilot::Autopilot::step	core_types::event::EventQueue::push
 call	5	core_autopilot::Autopilot::step	core_types::rc::RcInput::normalized
 call	1	core_autopilot::Autopilot::step	core_types::sensor::ImuSample::is_plausible
 call	9	core_autopilot::Autopilot::step	core_types::vec::Vec3::is_finite
@@ -370,49 +373,13 @@ call	2	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_comma
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
 call	5	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_autopilot::rc::_<impl core_autopilot::Autopilot>::rc_ok
-call	2	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_control::AttitudeController::reset
+call	2	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_control::attitude::AttitudeController::reset
 call	19	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_estimator::Estimator::state
 call	2	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	core_types::event::EventQueue::push
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	fmaxf
 call	1	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command	fminf
 call	7	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_command
 call	5	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle_commands	core_types::event::EventQueue::push
-call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	(cold path)
-call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
-call	8	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
-call	8	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_f2lz
-call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memclr4
-call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy4
-call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy8
-call	12	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_ul2f
-call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	__aeabi_uldivmod
-call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_allocation::desaturate
-call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
-call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
-call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle
-call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
-call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
-call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
-call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
-call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_compliance::Compliance::limit_climb
-call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::reset
-call	5	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::update
-call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::update_rate
-call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::AttitudeController::update_yaw_rate
-call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::ClimbRateController::update
-call	7	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::attitude_from_euler
-call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_control::tilt_compensate
-call	3	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_mission::Mission::get
-call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::actuator::ActuatorSet::sanitize
-call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::event::EventQueue::push
-call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::nav::Setpoint::at_local
-call	4	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::nav::estimator_origin
-call	6	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_types::rc::RcInput::normalized
-call	1	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_vehicle::Frame::geometry
-call	2	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	core_vehicle::Vehicle::safe_state
-call	33	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	fmaxf
-call	43	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	fminf
-call	9	core_autopilot::control::_<impl core_autopilot::Autopilot>::control	libm::math::sqrt::sqrtf
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return	core_estimator::Estimator::state
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe	core_estimator::Estimator::state
 call	2	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe	core_types::event::EventQueue::push
@@ -468,12 +435,48 @@ call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
 call	2	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission	core_estimator::Estimator::state
 call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission	core_mission::Mission::get
 call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission	core_types::event::EventQueue::push
+call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	(cold path)
+call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
+call	8	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	8	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_f2lz
+call	1	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memclr4
+call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy4
+call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy8
+call	12	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_ul2f
+call	6	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_uldivmod
+call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_allocation::desaturate
+call	6	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::arming::_<impl core_autopilot::Autopilot>::set_mode
+call	1	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
+call	1	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle
+call	4	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
+call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
+call	6	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
+call	1	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
+call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_compliance::Compliance::limit_climb
+call	6	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_control::attitude::AttitudeController::reset
+call	5	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_control::attitude::AttitudeController::update
+call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_control::attitude::AttitudeController::update_rate
+call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_control::attitude::AttitudeController::update_yaw_rate
+call	7	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_control::tilt::attitude_from_euler
+call	6	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_control::tilt::tilt_compensate
+call	4	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_control::velocity::ClimbRateController::update
+call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_mission::Mission::get
+call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_types::actuator::ActuatorSet::sanitize
+call	4	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_types::event::EventQueue::push
+call	4	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_types::nav::Setpoint::at_local
+call	4	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_types::nav::estimator_origin
+call	6	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_types::rc::RcInput::normalized
+call	1	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_vehicle::Frame::geometry
+call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	core_vehicle::Vehicle::safe_state
+call	33	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	fmaxf
+call	43	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	fminf
+call	9	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	libm::math::sqrt::sqrtf
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
-call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle	core_control::AttitudeController::reset
+call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle	core_control::attitude::AttitudeController::reset
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	(cold path)
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
 call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_compliance::Compliance::outward_unit
-call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_control::attitude_from_euler
+call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_control::tilt::attitude_from_euler
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_math::ext::wrap_pi
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_mission::Mission::get
 call	3	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	core_types::rc::RcInput::normalized
@@ -485,7 +488,7 @@ call	2	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::po
 call	12	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	libm::math::sqrt::sqrtf
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint	libm::math::tanf::tanf
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint	(cold path)
-call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint	core_control::attitude_from_euler
+call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint	core_control::tilt::attitude_from_euler
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint	core_math::ext::wrap_pi
 call	1	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint	core_mission::Mission::get
 call	3	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint	core_types::rc::RcInput::normalized
@@ -526,22 +529,22 @@ call	2	core_compliance::zones::circle_inside_m	core_compliance::zones::circle_in
 call	1	core_compliance::zones::circle_inside_m::_{{closure}}	libm::math::sqrt::sqrtf
 call	2	core_compliance::zones::polygon_inside_m	core_compliance::zones::edge
 call	2	core_compliance::zones::polygon_inside_m	libm::math::sqrt::sqrtf
-call	1	core_control::AttitudeController::rate_setpoint	(cold path)
-call	1	core_control::AttitudeController::rate_setpoint	libm::math::atan2f::atan2f
-call	1	core_control::AttitudeController::rate_setpoint	libm::math::sqrt::sqrtf
-call	1	core_control::AttitudeController::update	core_control::AttitudeController::rate_setpoint
-call	1	core_control::AttitudeController::update	core_control::AttitudeController::update_rate
-call	1	core_control::AttitudeController::update_rate	(cold path)
-call	6	core_control::AttitudeController::update_rate	core_types::vec::Vec3::is_finite
-call	3	core_control::AttitudeController::update_rate	fmaxf
-call	1	core_control::AttitudeController::update_yaw_rate	(cold path)
-call	1	core_control::AttitudeController::update_yaw_rate	core_control::AttitudeController::rate_setpoint
-call	1	core_control::AttitudeController::update_yaw_rate	core_control::AttitudeController::update_rate
-call	1	core_control::ClimbRateController::update	(cold path)
-call	1	core_control::attitude_from_euler	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
-call	1	core_control::attitude_from_euler	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
-call	1	core_control::tilt_compensate	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
-call	2	core_control::tilt_compensate	fmaxf
+call	1	core_control::attitude::AttitudeController::rate_setpoint	(cold path)
+call	1	core_control::attitude::AttitudeController::rate_setpoint	libm::math::atan2f::atan2f
+call	1	core_control::attitude::AttitudeController::rate_setpoint	libm::math::sqrt::sqrtf
+call	1	core_control::attitude::AttitudeController::update	core_control::attitude::AttitudeController::rate_setpoint
+call	1	core_control::attitude::AttitudeController::update	core_control::attitude::AttitudeController::update_rate
+call	1	core_control::attitude::AttitudeController::update_rate	(cold path)
+call	6	core_control::attitude::AttitudeController::update_rate	core_types::vec::Vec3::is_finite
+call	3	core_control::attitude::AttitudeController::update_rate	fmaxf
+call	1	core_control::attitude::AttitudeController::update_yaw_rate	(cold path)
+call	1	core_control::attitude::AttitudeController::update_yaw_rate	core_control::attitude::AttitudeController::rate_setpoint
+call	1	core_control::attitude::AttitudeController::update_yaw_rate	core_control::attitude::AttitudeController::update_rate
+call	1	core_control::tilt::attitude_from_euler	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
+call	1	core_control::tilt::attitude_from_euler	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
+call	1	core_control::tilt::tilt_compensate	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
+call	2	core_control::tilt::tilt_compensate	fmaxf
+call	1	core_control::velocity::ClimbRateController::update	(cold path)
 call	2	core_estimator::Estimator::attitude_unknown	__aeabi_memclr4
 call	2	core_estimator::Estimator::attitude_unknown	__aeabi_memclr8
 call	1	core_estimator::Estimator::attitude_unknown	core_estimator::Estimator::flush_cov
@@ -552,45 +555,6 @@ call	4	core_estimator::Estimator::flush_cov	__aeabi_memcpy4
 call	4	core_estimator::Estimator::flush_cov	core_math::mat::Mat<_,_>::mul_mat
 call	1	core_estimator::Estimator::flush_cov	core_math::mat::Mat<_,_>::symmetrize
 call	1	core_estimator::Estimator::flush_cov	fminf
-call	1	core_estimator::Estimator::fuse_baro	__aeabi_memclr4
-call	1	core_estimator::Estimator::fuse_baro	core_estimator::Estimator::fuse_scalar_gated
-call	1	core_estimator::Estimator::fuse_baro	core_estimator::nav::Nav::correct
-call	1	core_estimator::Estimator::fuse_baro	core_math::mat::Mat<_,_>::symmetrize
-call	2	core_estimator::Estimator::fuse_baro	core_types::vec::Vec3::clamp_symmetric
-call	1	core_estimator::Estimator::fuse_gnss_pos	(cold path)
-call	3	core_estimator::Estimator::fuse_gnss_pos	__aeabi_f2lz
-call	2	core_estimator::Estimator::fuse_gnss_pos	__aeabi_memclr4
-call	3	core_estimator::Estimator::fuse_gnss_pos	core_estimator::Estimator::fuse_scalar_gated
-call	1	core_estimator::Estimator::fuse_gnss_pos	core_estimator::nav::Nav::correct
-call	1	core_estimator::Estimator::fuse_gnss_pos	core_math::mat::Mat<_,_>::symmetrize
-call	1	core_estimator::Estimator::fuse_gnss_pos	core_types::geo::LocalOrigin::to_ned
-call	2	core_estimator::Estimator::fuse_gnss_pos	core_types::vec::Vec3::clamp_symmetric
-call	1	core_estimator::Estimator::fuse_gnss_pos	core_types::vec::Vec3::is_finite
-call	3	core_estimator::Estimator::fuse_gnss_pos	fmaxf
-call	2	core_estimator::Estimator::fuse_gnss_pos	libm::math::cosf::cosf
-call	3	core_estimator::Estimator::fuse_gnss_pos	libm::math::round::roundf
-call	4	core_estimator::Estimator::fuse_gnss_vel	__aeabi_memclr4
-call	3	core_estimator::Estimator::fuse_gnss_vel	core_estimator::Estimator::fuse_scalar_gated
-call	1	core_estimator::Estimator::fuse_gnss_vel	core_estimator::nav::Nav::correct
-call	1	core_estimator::Estimator::fuse_gnss_vel	core_math::mat::Mat<_,_>::symmetrize
-call	2	core_estimator::Estimator::fuse_gnss_vel	core_types::vec::Vec3::clamp_symmetric
-call	1	core_estimator::Estimator::fuse_gnss_vel	fmaxf
-call	1	core_estimator::Estimator::fuse_mag	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
-call	1	core_estimator::Estimator::fuse_mag	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
-call	3	core_estimator::Estimator::fuse_mag	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm
-call	2	core_estimator::Estimator::fuse_mag	__aeabi_memclr4
-call	2	core_estimator::Estimator::fuse_mag	__aeabi_memclr8
-call	1	core_estimator::Estimator::fuse_mag	core_estimator::Estimator::fuse_scalar_gated
-call	1	core_estimator::Estimator::fuse_mag	core_estimator::Estimator::horizontal_aided
-call	1	core_estimator::Estimator::fuse_mag	core_estimator::Estimator::reset_yaw
-call	1	core_estimator::Estimator::fuse_mag	core_estimator::nav::Nav::correct
-call	4	core_estimator::Estimator::fuse_mag	core_math::ext::wrap_pi
-call	1	core_estimator::Estimator::fuse_mag	core_math::mat::Mat<_,_>::symmetrize
-call	2	core_estimator::Estimator::fuse_mag	core_types::vec::Vec3::clamp_symmetric
-call	3	core_estimator::Estimator::fuse_mag	fmaxf
-call	3	core_estimator::Estimator::fuse_mag	fminf
-call	1	core_estimator::Estimator::fuse_mag	libm::math::atan2f::atan2f
-call	1	core_estimator::Estimator::fuse_mag	libm::math::sqrt::sqrtf
 call	2	core_estimator::Estimator::fuse_scalar_gated	__aeabi_memclr4
 call	3	core_estimator::Estimator::on_imu	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 call	3	core_estimator::Estimator::on_imu	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
@@ -604,10 +568,6 @@ call	1	core_estimator::Estimator::on_imu	core_estimator::Estimator::flush_cov
 call	2	core_estimator::Estimator::on_imu	core_types::sensor::ImuSample::is_plausible
 call	4	core_estimator::Estimator::on_imu	core_types::vec::Vec3::is_finite
 call	2	core_estimator::Estimator::on_imu	fmaxf
-call	1	core_estimator::Estimator::reset_yaw	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
-call	1	core_estimator::Estimator::reset_yaw	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
-call	2	core_estimator::Estimator::reset_yaw	__aeabi_memclr8
-call	1	core_estimator::Estimator::reset_yaw	core_math::ext::wrap_pi
 call	1	core_estimator::Estimator::set_gyro_bias	core_types::vec::Vec3::clamp_symmetric
 call	1	core_estimator::Estimator::set_gyro_bias	core_types::vec::Vec3::is_finite
 call	2	core_estimator::Estimator::state	(cold path)
@@ -627,12 +587,12 @@ call	2	core_estimator::Estimator::update	__aeabi_memcpy4
 call	1	core_estimator::Estimator::update	__aeabi_memcpy8
 call	1	core_estimator::Estimator::update	__aeabi_memmove8
 call	3	core_estimator::Estimator::update	core_estimator::Estimator::flush_cov
-call	1	core_estimator::Estimator::update	core_estimator::Estimator::fuse_baro
-call	1	core_estimator::Estimator::update	core_estimator::Estimator::fuse_gnss_pos
-call	1	core_estimator::Estimator::update	core_estimator::Estimator::fuse_gnss_vel
-call	1	core_estimator::Estimator::update	core_estimator::Estimator::fuse_mag
 call	10	core_estimator::Estimator::update	core_estimator::Estimator::fuse_scalar_gated
 call	2	core_estimator::Estimator::update	core_estimator::Estimator::on_imu
+call	1	core_estimator::Estimator::update	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_baro
+call	1	core_estimator::Estimator::update	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos
+call	1	core_estimator::Estimator::update	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel
+call	1	core_estimator::Estimator::update	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag
 call	3	core_estimator::Estimator::update	core_estimator::nav::Nav::correct
 call	1	core_estimator::Estimator::update	core_math::ext::wrap_pi
 call	3	core_estimator::Estimator::update	core_math::mat::Mat<_,_>::symmetrize
@@ -641,6 +601,49 @@ call	6	core_estimator::Estimator::update	core_types::vec::Vec3::is_finite
 call	1	core_estimator::Estimator::update	libm::math::acosf::acosf
 call	3	core_estimator::Estimator::update	libm::math::atan2f::atan2f
 call	1	core_estimator::Estimator::update	libm::math::sqrt::sqrtf
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_baro	__aeabi_memclr4
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_baro	core_estimator::Estimator::fuse_scalar_gated
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_baro	core_estimator::nav::Nav::correct
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_baro	core_math::mat::Mat<_,_>::symmetrize
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_baro	core_types::vec::Vec3::clamp_symmetric
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	(cold path)
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	__aeabi_f2lz
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	__aeabi_memclr4
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	core_estimator::Estimator::fuse_scalar_gated
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	core_estimator::nav::Nav::correct
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	core_math::mat::Mat<_,_>::symmetrize
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	core_types::geo::LocalOrigin::to_ned
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	core_types::vec::Vec3::clamp_symmetric
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	core_types::vec::Vec3::is_finite
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	fmaxf
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	libm::math::cosf::cosf
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_pos	libm::math::round::roundf
+call	4	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel	__aeabi_memclr4
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel	core_estimator::Estimator::fuse_scalar_gated
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel	core_estimator::nav::Nav::correct
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel	core_math::mat::Mat<_,_>::symmetrize
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel	core_types::vec::Vec3::clamp_symmetric
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_gnss_vel	fmaxf
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	__aeabi_memclr4
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	__aeabi_memclr8
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	core_estimator::Estimator::fuse_scalar_gated
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	core_estimator::Estimator::horizontal_aided
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	core_estimator::fusion::_<impl core_estimator::Estimator>::reset_yaw
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	core_estimator::nav::Nav::correct
+call	4	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	core_math::ext::wrap_pi
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	core_math::mat::Mat<_,_>::symmetrize
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	core_types::vec::Vec3::clamp_symmetric
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	fmaxf
+call	3	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	fminf
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	libm::math::atan2f::atan2f
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::fuse_mag	libm::math::sqrt::sqrtf
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::reset_yaw	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::reset_yaw	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
+call	2	core_estimator::fusion::_<impl core_estimator::Estimator>::reset_yaw	__aeabi_memclr8
+call	1	core_estimator::fusion::_<impl core_estimator::Estimator>::reset_yaw	core_math::ext::wrap_pi
 call	1	core_estimator::nav::Nav::correct	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 call	1	core_estimator::nav::Nav::correct	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
 call	2	core_estimator::nav::Nav::correct	core_math::mat::Mat<3_usize,3_usize>::mul_v3
@@ -773,10 +776,7 @@ call	1	oxi_params::table::Table::set	core_types::param::ParamId::as_str
 call	9	oxi_params::table::Table::set	memcmp
 call	1	oxi_params::table::Table::set	oxi_params::check
 call	2	platform_embassy::dshot::Dshot::send	(cold path)
-call	1	platform_embassy::dshot::Dshot::send	platform_embassy::dshot::Dshot::send_bidirectional
 call	2	platform_embassy::dshot::Dshot::send	platform_embassy::dshot::frame
-call	3	platform_embassy::dshot::Dshot::send_bidirectional	(cold path)
-call	2	platform_embassy::dshot::Dshot::send_bidirectional	platform_embassy::dshot::frame
 call	1	platform_embassy::gpio::Pin::set	(cold path)
 call	1	platform_embassy::spi::SpiBus::rd	(cold path)
 call	1	platform_embassy::spi::SpiBus::transfer_byte	(cold path)

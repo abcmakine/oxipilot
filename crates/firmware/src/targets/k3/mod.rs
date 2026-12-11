@@ -21,6 +21,8 @@ use crate::telemetry::TextBuf;
 use crate::{bench, control, log, mag, sensors};
 
 pub(crate) mod imu_i2c;
+/// The parameter store: the platform layer's (DL477).
+pub(crate) use platform_embassy::param_flash;
 mod log_host;
 pub(crate) mod reset;
 pub(crate) mod transport;

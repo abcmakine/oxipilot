@@ -22,18 +22,16 @@
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use core_math::ext::QuatExt as _;
-
 use core_types::{FlightMode, GnssFixType, ParamId, ParamValue as Value};
 use oxi_drivers::osd::Standard;
-
 use oxi_drivers::osd::max7456::{Max7456, OSDM_RESET};
 use oxi_mavlink::{Name16, ParamValue, param_type};
 use oxi_osd::settings::{self, COMPONENT_ID, Video};
 use oxi_osd::{Attitude, Fix, Gnss, Link, Screen, Snapshot};
 use platform_embassy::gpio::Pin;
-use platform_embassy::param_flash;
-
 use platform_embassy::spi::{SpiBus, SpiDev};
+
+use crate::target::param_flash;
 
 /// MAVLink component of the OSD settings (`MAV_COMP_ID_OSD`).
 pub const COMPONENT: u8 = COMPONENT_ID;
