@@ -2,8 +2,8 @@
 //! Task placement (ADR-0031): the placement lint and the generated
 //! `placement.rs`, `executors.rs` and `topics.rs` (part of `build.rs`).
 
-use std::fmt::Write as _;
 use std::env;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 

@@ -1,5 +1,5 @@
 count crates/board/src/placement/tests.rs 1
-count crates/firmware/build.rs 2
+count crates/firmware/build/placement.rs 2
 count crates/firmware/src/control.rs 1
 count crates/firmware/src/install.rs 1
 count crates/firmware/src/log/ring.rs 12

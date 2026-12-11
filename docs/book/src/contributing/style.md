@@ -20,7 +20,8 @@
   past it is looked at again for a second topic hiding inside, and the
   pull request says why it stays whole if it is one topic. A split moves
   code only. `core-autopilot/src/lib.rs`
-  (types, constants, `step`) and `firmware/src/main.rs` (statics, the
-  loop interrupt, `main`) are thin roots; a new topic gets its own
+  (types, constants, `step`) and the firmware's `main.rs`, `main_m4.rs`, `main_k3.rs` (the
+  modules an image carries and its `targets/<target>/` folder) are thin
+  roots; a new topic gets its own
   module, a new guard goes into `core-autopilot/src/multirotor/guards/` or a
   module beside it.

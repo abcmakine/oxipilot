@@ -379,7 +379,7 @@ hal_bytes = 0x400         # default 0; whole words, below length
 
 `hal_bytes` keeps the region's first bytes for the HAL's own cross-core
 record, outside the bus's layout: on the H757, embassy's `SharedData` at
-the region's origin and the HAL words (`crates/firmware/src/hal_words.rs`:
+the region's origin and the HAL words (`crates/firmware/src/targets/stm32/hal_words.rs`:
 the M4's alive count and state, the M7's core time, the M7's ready word)
 up to `0x38000400`. The bus's header and topics start after them;
 the generated `shm::ORIGIN` and `shm::LENGTH` give that part (origin +
@@ -439,7 +439,7 @@ M4's `crates/firmware-m4` (`cargo build --release` there; `OXI_BOARD`
 picks another board file). Both run the same join of `tasks.toml`, the
 MCU table and the placement, so they generate the same layout, and both
 compile the same sources for what they share (`src/gnss.rs`,
-`src/remote.rs`, `src/hal_words.rs`). What the builds add for a crossing
+`src/targets/stm32/remote.rs`, `src/targets/stm32/hal_words.rs`). What the builds add for a crossing
 topic:
 
 - the cfgs `oxi_shm` and `oxi_shm_topic = "<name>"` (every other board's
@@ -451,7 +451,7 @@ topic:
   before; the code that publishes and reads is the same on every board.
 
 At boot the M7 formats the bus's part of the region and attaches its
-readers, then releases the M4 (`dual_core.rs`); the M4 attaches (a
+readers, then releases the M4 (`targets/stm32/dual_core.rs`); the M4 attaches (a
 bounded wait; a region never formatted, or holding another layout, leaves
 the GNSS off and says so), waits for the M7's ready word (written after
 the M7's I/O tasks set up their pins: the two cores share the GPIO

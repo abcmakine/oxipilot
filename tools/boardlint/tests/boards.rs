@@ -539,8 +539,8 @@ fn a_static_missing_from_the_inventory_fails_the_run() {
     std::fs::write(
         &tasks,
         real.replace("\"vtx::QUERIES\", ", "").replace(
-            "statics = [\"main::FW_STAMP\"]",
-            "statics = [\"main::FW_STAMP\", \"led::GONE\"]",
+            "statics = [\"targets::stm32::FW_STAMP\"]",
+            "statics = [\"targets::stm32::FW_STAMP\", \"led::GONE\"]",
         ),
     )
     .unwrap();

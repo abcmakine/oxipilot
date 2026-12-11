@@ -14,7 +14,11 @@ Three execution contexts, by priority (ADR-0002):
 
 | File | What it does |
 |---|---|
-| `main.rs` and its topic files | `main.rs`: boot sequence below, the TIM6 handler (`TIM6_DAC`); `control.rs`: the step's body (`control_tick`); `boot.rs`: boot codes, loop rate, the platform-fault answer; `install.rs`: the image check and the control state's installation; `setup.rs`: clocks, the F4's IMU and baro set-up, the loop timer; `sensors.rs`: the H7 and K3 sensor bring-up; `baro.rs`: the barometer task; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on a `Transport` (`link/transport.rs`, ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download; the K3's is `link/transport_k3.rs`), `commands.rs`: `COMMAND_LONG` (resets in `commands/reset.rs`); `telemetry.rs`: heartbeat contract; `usb_io.rs`: the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports) |
+| `main.rs`, `main_m4.rs`, `main_k3.rs` | The three crate roots (`crates/firmware`, `crates/firmware-m4`, `crates/firmware-k3` build from this folder): each declares the shared topic modules it carries and mounts its target's folder as `crate::target`, nothing else |
+| `targets/stm32/` | The STM32 image (F4, H7, the H757's M7): `mod.rs` the statics, boot sequence below and the TIM6 handler (`TIM6_DAC`); `setup.rs` clocks, the F4's IMU and baro set-up and probe, the loop timer; `io.rs` `io_main`; `transport.rs` the `Transport` (ADR-0024 D4: `Usb`, or `Radio` through `syslink::Tunnel`, which runs as its own task `radio_link` with a slower pace, no RC/servo/GPS streams and no log download); `reset.rs` the resets; `usb_io.rs` the USB link's recovery from a pulled cable: `write_packet` (100 ms bound, `USB_WRITE_TIMEOUT`), `abort_usb_in_transfers` and `UsbResetHook` (an embassy-usb handler that runs it at every bus reset), see [Running on a board](../getting-started/board.md#what-the-board-reports); `imu_i2c.rs`, `store_h7.rs` (H7); `dual_core.rs`, `hal_words.rs`, `remote.rs` (H757); `handover.rs`; `bench_rescue.rs` |
+| `targets/m4/` | The H757's M4 image (`mod.rs`); it mounts `hal_words.rs` and `remote.rs` of `targets/stm32/` |
+| `targets/k3/` | The K3 R5F image: `mod.rs` (boot, the loop, `main`), `transport.rs` (RPMsg), `reset.rs`, `imu_i2c.rs`, `log_host.rs` (the log's RPMsg endpoint); see "The K3 family" below |
+| Shared topic files | `control.rs`: the step's body (`control_tick`); `boot.rs`: boot codes, loop rate, the platform-fault answer; `install.rs`: the image check and the control state's installation; `sensors.rs`: the H7 and K3 sensor bring-up and their baro probe; `baro.rs`: the barometer task; `link.rs`: the MAVLink loop (`mavlink_link`: telemetry, STATUSTEXT rotation, commands, parameters, `MANUAL_CONTROL` as virtual sticks) on the target's `Transport`; `commands.rs`: `COMMAND_LONG` (resets: the target's `reset.rs`); `telemetry.rs`: heartbeat contract; `shared.rs`: the statics no target owns |
 | `params.rs` | Parameter table at boot and save across a reset; read-only `SERn_ALLOW` served after the core's parameters |
 | `ports.rs` | Serial port roles at boot (ADR-0014): `SERn_FUNC` + `RC_PROTO` checked against the board, `Assignment` for the tasks |
 | `rc.rs` | CRSF task: DMA receive, parse, ping; `FRAME` topic to the core, `RC_CHANNELS`; `virtual_sticks`: a ground station's `MANUAL_CONTROL` (`oxi_mavlink::ManualControl::sticks`, AETR) published on `FRAME` when no receiver task runs, so the core's RC timeout is the link-loss rule (ADR-0024 D2) |
@@ -29,7 +33,16 @@ Three execution contexts, by priority (ADR-0002):
 | `notices.rs` | Arm refusals, refused commands and mode changes as one-shot STATUSTEXT |
 | `log.rs` | Flight log: feed in the control interrupt, `encoder` task, `run` writer, `LOG_MODE` (ADR-0013) |
 | `bench.rs` | Boot-time timing of the estimator on the board |
-| `handover.rs` | The core state at reset entry: `__pre_init` (before RAM is initialised) undoes what a bootloader left in `CONTROL`, `BASEPRI`, SysTick and the NVIC; `finish` unmasks interrupts once `VTOR` is set (boot sequence below) |
+| `targets/stm32/handover.rs` | The core state at reset entry: `__pre_init` (before RAM is initialised) undoes what a bootloader left in `CONTROL`, `BASEPRI`, SysTick and the NVIC; `finish` unmasks interrupts once `VTOR` is set (boot sequence below) |
+
+A file that one target alone compiles lives in that target's folder; a
+shared file names what it uses (`crate::shared::NAME`,
+`crate::target::transport::write`), no glob imports, and reaches the
+target's part through `crate::target` (DL-new). The `cfg`s left in
+shared files are capabilities, not targets: `feature = "nn"`, `"shm"`,
+`"plain-bench"`, `oxi_traffic`, `oxi_dual_core`, and the sensor bring-up
+and internal SPI compass that the H7 and K3 have and the F4 lacks
+(`not(oxi_family = "stm32f4")` in `mag.rs`, `link.rs`, `control.rs`).
 
 Board-specific facts (pins, buses, sensors, ports, motor pins) never live
 here: they come from the board image ([board definition](board-image.md)).
@@ -112,7 +125,7 @@ cortex-m-rt's `.bss`. It takes the input sections `.bss.oxi_cpu.*`:
 statics that are zero at start and only ever copied in and out by the
 CPU, never handed to a DMA (today the log's frame ring `log::RING`,
 16 KB, and its USB stream ring `log::STREAM`, 8 KB). cortex-m-rt zeroes
-only `.bss`, so the start-up's `__pre_init` (`src/handover.rs`) zeroes
+only `.bss`, so the start-up's `__pre_init` (`src/targets/stm32/handover.rs`) zeroes
 `__soxi_cpu_bss..__eoxi_cpu_bss` before any Rust code runs; the region's
 clock (`CCMDATARAMEN`) is on at reset and OxiBoot leaves it on. A table
 without a spare CPU-only region gets the two symbols equal and the
@@ -179,7 +192,8 @@ over the same sources, each with its own lock file:
   `family::SPI_CS`). In `crates/platform-embassy/Cargo.toml`,
   `embassy-stm32` is optional and enabled by `stm32f4` / `stm32h7`.
 - `crates/firmware-k3/Cargo.toml`: the binary `firmware` whose crate root
-  is `crates/firmware/src/main_k3.rs`, the K3 file beside `main.rs`;
+  is `crates/firmware/src/main_k3.rs`, the K3 root beside `main.rs`
+  (its body in `src/targets/k3/`);
   features `mcu-am67a` (enabling `platform-embassy/k3`) and the classes;
   its `build.rs` links with `aarch32-rt`'s `link.x` and the `memory.x`
   embassy-k3 writes, entry at the vector table (ATCM 0, the 1 MiB
@@ -218,7 +232,7 @@ modules compile for the K3 root unchanged:
 `boot_request` (the R5F is restarted by Linux). `board.rs` is shared.
 
 **The firmware side.** `main_k3.rs` declares the same shared modules as
-`main.rs` (the boot status is `boot.rs`, the control state's
+`main.rs` and mounts `targets/k3/` (the boot status is `boot.rs`, the control state's
 installation `install.rs`, the step `control.rs`) and adds the K3 parts:
 
 - The board image is linked in: `build.rs` builds it from the board file
@@ -234,15 +248,15 @@ installation `install.rs`, the step `control.rs`) and adds the K3 parts:
   `control::control_tick()`, then `OVERRUNS` from the timer and, on the
   arming edge, `pwm::release_trips`.
 - The I/O executor (an `InterruptExecutor` at VIM priority 8) runs the
-  RPMsg router, the MAVLink link (`link/transport_k3.rs`), the barometer
+  RPMsg router, the MAVLink link (`targets/k3/transport.rs`), the barometer
   and compass tasks and, when `host` is the log destination, the log's
-  endpoint (`log_host_k3.rs`); thread mode runs the log writer. The
+  endpoint (`targets/k3/log_host.rs`); thread mode runs the log writer. The
   barometer's and the compass's SPI transactions hold interrupts off
   (`critical_section`), so the step never finds the bus taken; the
   watchdog's FIQ is not masked by them. An IMU on I2C is refused on the
-  K3 (`sensors/imu_i2c_k3.rs`).
+  K3 (`targets/k3/imu_i2c.rs`).
 - The log (destination `host`, ADR-0059 Decision 9): the writer queues the
-  USB stream's frames (`log/stream.rs`) and `log_host_k3.rs` sends them as
+  USB stream's frames (`log/stream.rs`) and `targets/k3/log_host.rs` sends them as
   LOGGING_DATA frames, one per RPMsg message, on the endpoint `oxi-log`
   (address 15), where `k3-bridge --log <dir>` writes one `.oxl` file per
   boot ([the K3 bridge](../guides/k3-bridge.md)). A send that finds no
@@ -250,7 +264,7 @@ installation `install.rs`, the step `control.rs`) and adds the K3 parts:
   drops (the status line, and a note in the log); the step only fills the
   log's ring, as on every destination.
 - Reboot commands are refused (`MAV_RESULT_UNSUPPORTED`,
-  `commands/reset_k3.rs`): Linux starts and stops the core.
+  `targets/k3/reset.rs`): Linux starts and stops the core.
 
 **What the K3 image does (stages K2, K3, K6):** the loop at the image's
 rate with the outputs (PWM or OneShot on the EPWM pads), the watchdog,
@@ -258,7 +272,7 @@ the MAVLink link over RPMsg, the ICM-20948 with its AK09916 and the
 LPS22DF on MCU_MCSPI0, and the log to a Linux file. Arming needs no RC
 with `RC_NEED` 0 (the parameters are in RAM until K4: set at each start)
 and a ground station's heartbeat. The board's ports (RC on UART1) come
-in K4 (`todo(K4)` in `main_k3.rs`).
+in K4 (`todo(K4)` in `targets/k3/mod.rs`).
 
 **Board pins on the K3.** A table whose `[pin]` keys are not of the port
 form names pads (`MCU_PAD_034`, `MAIN_PAD_1B4`); boardlint takes any of
@@ -387,7 +401,7 @@ and a store that then loads valid clears the fault.
 ## Sensor bring-up (H7 and K3 families, ADR-0033 BC7f)
 
 `src/sensors.rs`, compiled for the H7 and the K3 (the F4 boards have
-no S1 data and keep their own `setup_imu` / `setup_baro` in `setup.rs`;
+no S1 data and keep their own `setup_imu` / `setup_baro` in `targets/stm32/setup.rs`;
 the F405 binary is byte for byte the one before). Between the clock
 setup and the IMU, before the watchdog and the control timer:
 

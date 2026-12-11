@@ -253,8 +253,8 @@ offsets and compare it with the encoder's.
 ## Transports
 
 The link loop (`mavlink_link`, firmware `link.rs`) is the same on every
-transport; the transports are the MCU family's (`link/transport.rs` on
-the STM32, `link/transport_k3.rs` on the K3, ADR-0059 Decision 7). A
+transport; the transports are the MCU family's (`targets/stm32/transport.rs` on
+the STM32, `targets/k3/transport.rs` on the K3, ADR-0059 Decision 7). A
 transport gives the loop its bytes in and out, whether it is the radio
 (the slower telemetry pace), and its receive counts for the diagnostic
 line (`usbrx ...` on USB, `rpmsg ...` on RPMsg).

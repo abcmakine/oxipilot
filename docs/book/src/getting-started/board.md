@@ -208,7 +208,7 @@ result (slot 15, after a session started with command 31011). See
 The board does not sense VBUS, so with a battery in it cannot see the USB
 cable being pulled. A packet that was waiting for the host then stays in
 the USB core and blocks every later write, also after the cable is back.
-Two things in the firmware's `usb_io.rs` keep the link alive: at every bus reset
+Two things in the firmware's `targets/stm32/usb_io.rs` keep the link alive: at every bus reset
 `UsbResetHook` cancels such packets (`abort_usb_in_transfers`), and every
 packet write gives up after 100 ms (`USB_WRITE_TIMEOUT`), cancels the
 packet, stops a running motor test and waits for the host again. Status

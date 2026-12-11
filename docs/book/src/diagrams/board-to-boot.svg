@@ -120,7 +120,7 @@
   <text x="770" y="386" class="s">0x4000; OXI_BOARD build)</text>
 
   <!-- Boot -->
-  <text x="20" y="470" class="h">Boot (crates/firmware/src/main.rs; Firmware boot page)</text>
+  <text x="20" y="470" class="h">Boot (crates/firmware/src/targets/stm32/mod.rs; Firmware boot page)</text>
   <g>
     <rect x="20" y="482" width="140" height="92" rx="8" fill="#ffffff" stroke="#475569"/>
     <text x="30" y="500" class="h">1 start</text>

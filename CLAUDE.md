@@ -26,13 +26,14 @@ Context is the cost: every turn re-reads the whole session. So:
    `failsafe`, `control`, `rc`, `commands`, `mission`, `arming`,
    `battery`, `fence/`, `navigator/`; multirotor-only code in
    `multirotor/`, plane code in `plane/`), the firmware's in
-   `firmware/src/` (`main.rs` holds the statics, the loop interrupt and
-   `main`; topics such as `setup`, `io`, `link`, `commands`, `telemetry`,
-   `log`, `motors`). One file per topic: `ls` the folder, it is the list.
+   `firmware/src/` (the roots `main.rs`, `main_m4.rs`, `main_k3.rs` only
+   declare modules; each target's own code is in `targets/stm32/`,
+   `targets/m4/`, `targets/k3/`; shared topics such as `link`,
+   `commands`, `telemetry`, `log`, `motors` at the root). One file per topic: `ls` the folder, it is the list.
    One writer per file at a time (DL354).
 4. **Read narrowly.** Search first, then read the lines around the hit.
    Never read whole: `crates/core-autopilot/src/lib.rs` (1400 lines) and
-   `tests.rs` (4300), `crates/firmware/src/main.rs` (1100), `log.rs`
+   `tests.rs` (4300), `log.rs`
    (1400) and `link.rs` (900), `docs/work-packages.md` (4250),
    `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
    0033, 0041, 0042: read the section the brief names, found by its
@@ -178,8 +179,10 @@ docs/book/src/reference/parameters.md`. The `docs` gate checks both.
   a file past it is looked at again for a second topic hiding inside,
   and the PR says why it stays whole if it is one topic. A split moves
   code only. A new topic goes into its own module, never into
-  `core-autopilot/src/lib.rs` or `firmware/src/main.rs`: those two are thin
-  roots (types, constants, `step`; statics, the loop interrupt, `main`).
+  `core-autopilot/src/lib.rs` or a firmware root (`main.rs`, `main_m4.rs`,
+  `main_k3.rs`): those are thin roots (types, constants, `step`; the
+  modules an image carries). A firmware file that one target alone
+  compiles goes into `firmware/src/targets/<target>/`.
   A new `Autopilot` method goes into the file of its topic, a new guard
   (a supervision rule that cuts, lands or disarms) into
   `core-autopilot/src/multirotor/guards/` or a module of its own beside it.
