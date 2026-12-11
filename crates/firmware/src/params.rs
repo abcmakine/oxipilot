@@ -8,7 +8,7 @@
 
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering};
 
-use crate::param_flash;
+use crate::target::param_flash;
 use core_autopilot::params::{Params, Table};
 use core_types::{ParamId, ParamUpdate, ParamValue as Value, Timestamp};
 use oxi_mavlink::{Name16, ParamValue, param_type};
@@ -161,7 +161,7 @@ pub async fn hover_save_task() -> ! {
         if at == 0 {
             continue;
         }
-        if crate::is_armed() {
+        if crate::commands::is_armed() {
             HOVER_AT_MS.store(0, Ordering::Relaxed);
             continue;
         }
@@ -175,7 +175,7 @@ pub async fn hover_save_task() -> ! {
         }
         HOVER_AT_MS.store(0, Ordering::Relaxed);
         let hover = TABLE.latest().map_or(1.0, |p| p.hover.thr_hover);
-        if hover_autosave() && hover_differs(hover) && fits() && !crate::is_armed() {
+        if hover_autosave() && hover_differs(hover) && fits() && !crate::commands::is_armed() {
             crate::escid::SAVE_PENDING.store(true, Ordering::Relaxed);
             save(false);
             // Returned: nothing was saved, no reset is coming.

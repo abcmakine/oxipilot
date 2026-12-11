@@ -56,20 +56,26 @@
 //! command keeps its full-pack thrust as the pack drains.
 
 use core::cell::UnsafeCell;
+
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
 use core_autopilot::params::{self, Params};
 use core_types::Outputs;
+
 use oxi_board::MotorProtocol;
+
 use oxi_board::image::{BoardImage, NONE, protocol_code};
 use oxi_drivers::esc::brushed;
+
 use oxi_drivers::esc::dshot::{self, Command, Disarmed};
 use oxi_drivers::esc::plan::{
     self, DSHOT_RATES, Drive, DshotRun, MAX_GROUPS, NO_GROUP, Refused, Slot,
 };
 use oxi_drivers::esc::pulse;
+
 use platform_embassy::dshot::{Dshot, MAX_MOTORS};
 use platform_embassy::gpio::Pin;
+
 use platform_embassy::pwm::{self as pwm_out, PwmPin, TimerPwm, timer_clock_hz};
 
 /// Outputs of the table (`OUT1` .. `OUT16`).
@@ -182,7 +188,11 @@ const BEEP_MS: u32 = 50;
 /// One beep request in frames: [`BEEP_MS`] of control steps (one frame a
 /// step), 50 at 1 kHz.
 pub fn beep_frames() -> u16 {
-    u16::try_from(oxi_board::load::steps_in_ms(BEEP_MS, crate::loop_hz())).unwrap_or(u16::MAX)
+    u16::try_from(oxi_board::load::steps_in_ms(
+        BEEP_MS,
+        crate::boot::loop_hz(),
+    ))
+    .unwrap_or(u16::MAX)
 }
 
 /// Motor test: output + 1 (0: none), set by the command handler.
@@ -469,7 +479,10 @@ impl Motors {
             reversed: 0,
             dshot_reversed: 0,
             idle_frames: 0,
-            direction_period: oxi_board::load::steps_in_ms(DIRECTION_PERIOD_MS, crate::loop_hz()),
+            direction_period: oxi_board::load::steps_in_ms(
+                DIRECTION_PERIOD_MS,
+                crate::boot::loop_hz(),
+            ),
             frame: params::frame(table),
         };
         m.follow(table);

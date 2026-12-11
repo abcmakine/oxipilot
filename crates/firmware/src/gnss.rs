@@ -11,7 +11,7 @@
 //! links write a status line ([`text`]). Everything the readers need is on
 //! these four topics, so the task can run on another image than its
 //! readers (ADR-0031 P8b: the Cube Orange+'s M4, whose image compiles this
-//! file too, `main_m4.rs`). Transmission never blocks the I/O executor: at
+//! file too, `targets/m4/`). Transmission never blocks the I/O executor: at
 //! most two bytes are queued per pass (at 9600 baud a configuration frame
 //! takes tens of milliseconds).
 
@@ -109,7 +109,7 @@ fn clock(t0_us: u64) -> (u64, Timestamp) {
 /// time the control core publishes in the shared region (`hal_words`).
 #[cfg(oxi_core_time_shared)]
 fn clock(_t0_us: u64) -> (u64, Timestamp) {
-    let us = crate::hal_words::core_time_us();
+    let us = crate::target::hal_words::core_time_us();
     (us, Timestamp::from_micros(us))
 }
 

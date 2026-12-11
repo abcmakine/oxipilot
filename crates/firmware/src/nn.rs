@@ -26,11 +26,13 @@
 //!   (`NN off: <port> <why>`).
 
 use core::fmt::Write as _;
+
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use core_autopilot::Autopilot;
 use core_autopilot::params::Params;
 use core_types::Outputs;
+
 use core_types::nn::{NN_OUT_MAX, NN_PORTS, NnPort, NnPortState, NnResult};
 use oxi_mavlink::nn::{ResultY, SNAPSHOT_X, SnapshotX};
 use oxi_mavlink::{Frame, OxiNnResult, OxiNnSnapshot};
@@ -116,7 +118,8 @@ pub fn platform() -> core_autopilot::nn::NnPlatform {
 /// handed no result).
 fn fed(p: &Params, port: u8) -> bool {
     NnPort::from_u8(port).is_some_and(|q| {
-        core_autopilot::nn::boot::check(q, p, &platform(), f32::from(crate::loop_hz())).is_none()
+        core_autopilot::nn::boot::check(q, p, &platform(), f32::from(crate::boot::loop_hz()))
+            .is_none()
     })
 }
 
@@ -146,7 +149,7 @@ impl OffTold {
             return false;
         }
         let platform = platform();
-        let hz = f32::from(crate::loop_hz());
+        let hz = f32::from(crate::boot::loop_hz());
         for port in NnPort::ALL {
             let off = if port_mode(&p, port) == 0 {
                 None
@@ -316,7 +319,7 @@ pub async fn runner() -> ! {
             window_start = now;
             window_busy_us = 0;
         }
-        let load = crate::LOAD_PERCENT.load(Ordering::Relaxed);
+        let load = crate::shared::LOAD_PERCENT.load(Ordering::Relaxed);
         if load != u32::MAX && load >= oxi_board::load::OVERLOAD_PERCENT {
             RUN_STATE.store(RunState::Overload as u8, Ordering::Relaxed);
             let _ = RUN_SKIPS.fetch_add(1, Ordering::Relaxed);
@@ -383,7 +386,7 @@ pub async fn runner() -> ! {
             // priority or above runs first.
             embassy_futures::yield_now().await;
         };
-        let us = busy / crate::CYCLES_PER_US;
+        let us = busy / crate::boot::CYCLES_PER_US;
         RUN_US.store(us, Ordering::Relaxed);
         window_busy_us = window_busy_us.saturating_add(u64::from(us));
         let Some(out) = out else {

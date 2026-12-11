@@ -10,7 +10,7 @@
 //! one until then (publishes counted as refused, nothing read). It
 //! dereferences to the bus's topic, so the code that publishes and reads
 //! is the same on every board. Both images compile this file (the M4's
-//! `main_m4.rs` includes it).
+//! `targets/m4/mod.rs` includes it).
 
 use core::ops::Deref;
 

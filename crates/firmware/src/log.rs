@@ -51,7 +51,7 @@ use oxi_mavlink::logging::{self, FrameSource, Packer};
 use platform_embassy::gpio::Pin;
 use platform_embassy::spi::{SpiBus, SpiDev};
 
-use crate::NoI2c;
+use crate::shared::NoI2c;
 
 mod dest;
 mod download;

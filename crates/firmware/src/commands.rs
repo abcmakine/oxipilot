@@ -2,11 +2,23 @@
 //! MAVLink commands: mapping to core commands, the motor test, the
 //! command handler and its acknowledgement, metadata, reboot.
 
-use super::*;
+use core::sync::atomic::Ordering;
+use core_types::{FlightMode, Outputs, ResetCause, Timestamp};
 
-#[cfg_attr(oxi_family = "k3", path = "commands/reset_k3.rs")]
-mod reset;
-pub(crate) use reset::*;
+use oxi_mavlink::{
+    CommandAck, CommandInt, CommandLong, MAX_FRAME_LEN, StatusText, Text50, cmd, encode, result,
+    severity,
+};
+
+use crate::boot::Starter;
+use crate::link::VEHICLE;
+use crate::shared::{
+    CMD_ESC_BEEP, CMD_MOTOR_TEST, COMMANDS, HANG_TEST, MOTOR_COUNT, OUTPUTS, TO_BOOTLOADER,
+    TO_ROM_LOADER, WANT_DFU, WANT_REBOOT,
+};
+use crate::target::reset::{RESET_BY_COMMAND, usb_attach};
+use crate::target::transport::{Transport, write};
+use crate::{escid, layout, log, metadata, motors, notices, params};
 
 /// The core command a `COMMAND_LONG` asks for: arm and disarm
 /// (`COMPONENT_ARM_DISARM`, param1 exactly 1 or 0) or a flight mode

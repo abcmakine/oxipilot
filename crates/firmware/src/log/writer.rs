@@ -70,7 +70,7 @@ impl Pump {
             noted_drops: 0,
             next_out: embassy_time::Instant::now(),
             last_pace: Pace::Full as u8,
-            event_rx: crate::EVENT_OUTPUTS.subscribe(),
+            event_rx: crate::shared::EVENT_OUTPUTS.subscribe(),
         }
     }
 
@@ -100,7 +100,7 @@ impl Pump {
                 NORMAL_OUTPUT_MS
             };
             self.next_out += embassy_time::Duration::from_millis(every);
-            if let Some(o) = crate::OUTPUTS.latest()
+            if let Some(o) = crate::shared::OUTPUTS.latest()
                 && let Ok(n) = oxi_log::write_outputs(&o, &mut b)
             {
                 append(&b[..n], false);
@@ -193,7 +193,7 @@ async fn run_flash(image: Option<BoardImage>) -> ! {
         // Log download: requests only while disarmed (the link refuses
         // them while armed too; arming in between is caught here). The
         // end of a session is always taken.
-        let armed = crate::is_armed();
+        let armed = crate::commands::is_armed();
         while let Some(r) = DL_REQ.pop() {
             if (r == Request::End || !armed) && srv.request(r, w.storage_mut()).is_ok() {
                 last_req = embassy_time::Instant::now();

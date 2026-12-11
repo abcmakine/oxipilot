@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # The firmware of the TI K3 family (ADR-0059), built from crates/firmware's
-# sources: its crate root is `crates/firmware/src/main_k3.rs`, the K3 file
+# sources: its crate root is `crates/firmware/src/main_k3.rs` (its body in `src/targets/k3/`), the K3 file
 # beside `main.rs`. A manifest of its own, with its own lock file, because
 # cargo resolves every optional dependency into a lock file: with the
 # `embassy-k3` git dependency in crates/firmware/Cargo.toml every STM32

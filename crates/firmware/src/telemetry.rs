@@ -2,7 +2,30 @@
 //! Telemetry messages and status texts: heartbeat, pre-arm state,
 //! `SYS_STATUS`, height, the rotating status lines, attitude.
 
-use super::*;
+use core::fmt::Write as _;
+use core::sync::atomic::Ordering;
+use core_math::QuatExt as _;
+use core_types::{FlightMode, Outputs};
+
+use oxi_board::load::OVERLOAD_PERCENT;
+use oxi_mavlink::{Attitude, Heartbeat, StatusText, SysStatus, Text50, mode_flag, severity, state};
+
+use crate::boot::{
+    BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMAGE, BOOT_NO_IMU, BOOT_OK, FW_CRC,
+    boot_fault, boot_text,
+};
+use crate::commands::is_armed;
+#[cfg(feature = "class-plane")]
+use crate::shared::VEHICLE_MAV_TYPE;
+use crate::shared::{
+    BARO, BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_BUS, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS,
+    BARO_NO_DRIVER, BARO_NONE, BARO_NOT_IN_IMAGE, BARO_PROBING, BARO_RUNNING, BARO_STARTING,
+    BARO_STATE, BATTERY_LOW, BOOT, IMU_ERRORS, IMU_INIT_DETAIL, IMU_TEMP_DC, LOAD_MAX_PERCENT,
+    LOAD_PERCENT, LOOP_LAST_US, LOOP_MAX_US, OUTPUTS, OVERRUNS, PREARM, PREARM_ARMED, PREARM_MS,
+    PREARM_OK, PREARM_REFUSED, RESET, WORST, YAW_OSC, YAW_OSC_MAX,
+};
+use crate::target::BaroDev;
+use crate::{battery, bdshot, gnss, log, mag, motors, osd, rc, syslink};
 
 /// The vehicle's heartbeat: armed flag and flight mode from the core's
 /// latest outputs, so the ground station never shows an armed vehicle as

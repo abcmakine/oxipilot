@@ -4,7 +4,41 @@
 //! board image check and the control state's installation are
 //! `install.rs`'s.
 
-use super::*;
+#[cfg(oxi_family = "stm32f4")]
+use core::sync::atomic::Ordering;
+#[cfg(oxi_family = "stm32f4")]
+use core_types::SensorId;
+
+use embassy_stm32::pac;
+#[cfg(oxi_family = "stm32f4")]
+use embassy_stm32::rcc::{
+    AHBPrescaler, APBPrescaler, Hse, HseMode, Pll, PllMul, PllPDiv, PllPreDiv, PllQDiv, PllSource,
+    Sysclk,
+};
+#[cfg(oxi_family = "stm32f4")]
+use embassy_stm32::time::Hertz;
+#[cfg(oxi_family = "stm32f4")]
+use oxi_board::image::{BoardImage, BusKind};
+#[cfg(oxi_family = "stm32f4")]
+use oxi_drivers::BusHandle;
+#[cfg(oxi_family = "stm32f4")]
+use oxi_drivers::Imu as _;
+#[cfg(oxi_family = "stm32f4")]
+use platform_embassy::gpio::Pin;
+#[cfg(oxi_family = "stm32f4")]
+use platform_embassy::i2c::I2cBus;
+#[cfg(oxi_family = "stm32f4")]
+use platform_embassy::spi::SpiBus;
+
+#[cfg(oxi_family = "stm32f4")]
+use crate::boot::{BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMU};
+#[cfg(oxi_family = "stm32f4")]
+use crate::shared::{
+    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_BUS, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER,
+    BARO_NOT_IN_IMAGE, BARO_PROBING, BARO_STATE, IMU_INIT_DETAIL, ImuDev,
+};
+#[cfg(oxi_family = "stm32f4")]
+use crate::target::BaroDev;
 
 /// 168 MHz from the crystal named by the board image (1 MHz PLL input);
 /// internal 16 MHz oscillator if there is none.
@@ -177,6 +211,23 @@ pub(crate) fn setup_baro(b: &BoardImage) -> Result<BaroProbe, u8> {
         addr: s.addr,
         candidates,
     })
+}
+
+/// Probes the candidates every 100 ms until one answers by its chip id.
+#[cfg(oxi_family = "stm32f4")]
+pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
+    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
+        core::array::from_fn(|i| p.candidates[i].as_str());
+    let mut bus = BusHandle::I2c(p.bus, p.addr);
+    loop {
+        match oxi_drivers::baro::probe(bus, &names, SensorId(0)) {
+            Ok(d) => return d,
+            Err(b) => bus = b,
+        }
+        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+        BARO_STATE.store(BARO_PROBING, Ordering::Relaxed);
+        embassy_time::Timer::after_millis(100).await;
+    }
 }
 
 /// TIM6 update interrupt at `loop_hz` ([`LOOP_HZ`]; APB1 timer clock

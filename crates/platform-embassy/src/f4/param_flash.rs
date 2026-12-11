@@ -44,7 +44,7 @@ pub struct Sector {
 
 /// Bytes kept for the core's table: 4096 (DL124) leaves room for the
 /// estimator's parameters to come (`COUNT` 100 takes 2110). The same
-/// value is in the H7's FRAM store (`crates/firmware/src/param_fram.rs`):
+/// value is in the H7's FRAM store (`crates/firmware/src/targets/stm32/param_fram.rs`):
 /// the firmware picks one of the two by a `path` attribute, so a shared
 /// definition would need a module of its own.
 pub const MAX_LEN: usize = 4096;

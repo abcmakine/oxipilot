@@ -12,7 +12,7 @@ use core::fmt::Write as _;
 
 use oxi_mavlink::{AutopilotVersion, Bytes8, Bytes18, StatusText, Text50, severity};
 
-use crate::TextBuf;
+use crate::telemetry::TextBuf;
 
 mod build {
     include!(concat!(env!("OUT_DIR"), "/version.rs"));

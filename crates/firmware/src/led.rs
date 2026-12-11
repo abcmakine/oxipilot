@@ -14,8 +14,8 @@
 //! (the task runs on the I/O executor); a frozen LED is a fault too.
 
 use core::sync::atomic::Ordering;
-
 use core_types::FlightMode;
+
 use platform_embassy::gpio::Pin;
 
 /// The LED pin and its polarity.
@@ -50,16 +50,16 @@ impl Led {
 fn pattern(ms: u64) -> bool {
     // A board without a crystal is a warning, not a fault (`boot_fault`):
     // it shows the normal patterns.
-    let faulty = crate::boot_fault() || crate::FW_CRC.load(Ordering::Relaxed) == 2;
+    let faulty = crate::boot::boot_fault() || crate::boot::FW_CRC.load(Ordering::Relaxed) == 2;
     if faulty {
         return ms % 100 < 50;
     }
-    let o = crate::OUTPUTS.latest();
+    let o = crate::shared::OUTPUTS.latest();
     match o.map(|o| o.mode) {
         Some(FlightMode::SafetyOverride) => ms % 200 < 100,
         Some(m) if m.allows_armed() => true,
         _ => {
-            let busy = crate::BENCH.load(Ordering::Relaxed)
+            let busy = crate::shared::BENCH.load(Ordering::Relaxed)
                 || crate::motors::TEST_OUTPUT.load(Ordering::Relaxed) != 0;
             ms < 60 || (busy && (200..260).contains(&ms))
         }

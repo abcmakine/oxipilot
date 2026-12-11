@@ -10,7 +10,7 @@
 //! address holds a vector table whose stack pointer lies in RAM: a load
 //! without an M4 image leaves the M4 waiting.
 //!
-//! Stage P8a: the M4 image (`crates/firmware-m4`, `src/main_m4.rs`)
+//! Stage P8a: the M4 image (`crates/firmware-m4`, `src/targets/m4/`)
 //! starts its HAL with `init_secondary` and counts its alive word
 //! (`hal_words`); a status line shows the count. What the option bytes say
 //! (BCM4, BCM7, the M4's boot addresses) is read at boot and shown too.
@@ -25,13 +25,15 @@
 
 use core::fmt::Write as _;
 use core::mem::MaybeUninit;
+
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use embassy_stm32::SharedData;
-use embassy_stm32::pac;
+use embassy_stm32::{SharedData, pac};
 
-use crate::hal_words;
-use crate::{StatusText, Text50, TextBuf, severity};
+use crate::target::hal_words;
+use crate::telemetry::TextBuf;
+
+use oxi_mavlink::{StatusText, Text50, severity};
 
 /// Embassy's record shared by the two cores' HALs, at the start of the
 /// shared region in both images.

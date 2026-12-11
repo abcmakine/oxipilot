@@ -25,7 +25,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Is it on the ground? (landing, take-off) | multirotor/landed.rs `update_landed`, `manual_takeoff_landing`, constants (lib.rs) `LANDING_CONFIRM`, `TOUCHDOWN_RAMP_S`, `STILL_CLIMB_MPS`, `TAKEOFF_RISE_M` |
 | Crash protection | multirotor/guards/mod.rs `supervise_tilt` (`CRASH_AIR`), `crash_guards` (after the control step); multirotor/guards/crash.rs `CrashGuards::step` (runaway take-off, `CRASH_GND`) |
 | Disarm after idling | multirotor/guards/mod.rs `update_idle_disarm` (`DISARM_IDLE_T`; 1 s `FAILSAFE_DISARM_AFTER` in Return and SafetyOverride) |
-| The plane (ADR-0052): airframe table, Manual, output check | `core-vehicle` `airframe.rs` (`AIRFRAMES`, `Airframe::effectiveness`); plane/mod.rs `plane_control` (called at step 7 instead of `control`), plane/mix.rs `mix`, plane/outputs.rs `plane_outputs_valid`, plane/params.rs (`FW_*`, `FRAME_CLASS`, `plane_selected`); firmware setup.rs `vehicle_for` |
+| The plane (ADR-0052): airframe table, Manual, output check | `core-vehicle` `airframe.rs` (`AIRFRAMES`, `Airframe::effectiveness`); plane/mod.rs `plane_control` (called at step 7 instead of `control`), plane/mix.rs `mix`, plane/outputs.rs `plane_outputs_valid`, plane/params.rs (`FW_*`, `FRAME_CLASS`, `plane_selected`); firmware install.rs `vehicle_for` |
 | The transmitter's switches | rc.rs `rc_switches`, `kill_switch_on`, `rc_channel_us`, rc.rs `mode_switch_position`; `params::mode_from_code` |
 | Stick mapping and channel clashes | rc.rs `stick` (`RC_MAP_*`); `params::rc_channels_valid` |
 | Hover thrust (learned in flight, PX4's estimator) | `multirotor/hover.rs`; multirotor/landed.rs `learn_hover` at the top of `control`; stored at disarm in arming.rs `store_hover` (`THR_HOVER`), saved by the board in `crates/firmware/src/params.rs` `gain_save_task` |
@@ -62,10 +62,10 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | ESC identification session and its interlocks | firmware `escid.rs` `try_start`, `session`, `held` / `after_step` (pin handover in `TIM6_DAC`); `oxi_esc::Client` (protocol), `oxi_esc::ident` (decoding, line text); wire `platform_embassy::onewire` (TIM7 tick) |
 | Parameter protocol | firmware `params.rs` `request_set`, `value`, `index_of`, `count`; SITL `mavlink_link.rs` |
 | Parameter store and save across a reset | `crates/params` `Table::encode` / `load`; firmware `params.rs` `boot`, `save`, `store_fault`; `oxi_params::store` `select`, `save`, `Carry` (two slots, ADR-0034); `platform_embassy::param_flash` `request_save`, `commit_pending`, `open` |
-| Boot faults that block arming | firmware `main.rs` `platform_fault`, `boot_fault`, `check_firmware`; `params::store_fault`; text `platform_fault_text` |
+| Boot faults that block arming | firmware `boot.rs` `platform_fault`, `boot_fault`, `targets/stm32/mod.rs` `check_firmware`; `params::store_fault`; text `platform_fault_text` |
 | Reset cause | `platform_embassy::watchdog::take_reset_cause`, firmware `core_reset`; core `ResetCause::is_fault` |
 | Watchdog | `platform_embassy::watchdog::Iwdg`; fed at the end of `TIM6_DAC` |
-| Overrun handling | firmware `main.rs` `TIM6_DAC` (`OVERRUNS`, `SKIP_NEXT`) |
+| Overrun handling | firmware `targets/stm32/mod.rs` `TIM6_DAC` (`OVERRUNS`, `SKIP_NEXT`) |
 | IMU axes to body frame | `oxi_board::image::mount_rotation`, `platform_embassy::board::rotate` |
 | Serial port roles | firmware `ports.rs` `assign`; `oxi_board::ports::check`, `Role::protocol` |
 | Which STATUSTEXT and when | firmware `notices.rs` `scan` (queue), `take`, `reason`; rotation in `link.rs` `mavlink_link` |
@@ -87,7 +87,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Board image format | `crates/board/src/image.rs` (`OXB1`, `VERSION`, `BoardImage::decode`, `build`) |
 | Firmware stamp | `crates/board/src/fwstamp.rs` (`verify`); `tools/fwstamp` |
 | Control-step code gate | `tools/hotpath` (one baseline per board, `tools/hotpath/baseline/<board>.txt`, ADR-0026, ADR-0049) |
-| Control loop load (1 s average, arming overload rule) | `crates/board/src/load.rs` (`LoadWindow`, `OVERLOAD_PERCENT`); used in `TIM6_DAC`, `crates/firmware/src/main.rs` |
+| Control loop load (1 s average, arming overload rule) | `crates/board/src/load.rs` (`LoadWindow`, `OVERLOAD_PERCENT`); used in `TIM6_DAC`, `crates/firmware/src/targets/stm32/mod.rs` |
 | Driver enums | `crates/drivers/manifest.toml`, `crates/drivers/build/gen.rs` |
 | Parameter reference page | `tools/paramgen` |
 | Scenario format | `sim/runner/src/scenario.rs` (`Scenario`, `Check`, `EventName`, `ModeName`) |

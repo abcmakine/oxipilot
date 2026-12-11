@@ -6,14 +6,14 @@
 //! - `--ctrl`: the `rpmsg_ctrl` device of the R5F's virtio channel
 //!   (default `/dev/rpmsg_ctrl0`).
 //! - `--addr`: the flight controller's endpoint address (default 14,
-//!   `link/transport_k3.rs`).
+//!   `targets/k3/transport.rs`).
 //! - `--bind`: the UDP address to listen on (default `0.0.0.0:14550`, the
 //!   ground stations' MAVLink port): a ground station that sends here is
 //!   answered.
 //! - `--to`: a ground station to send to before it has sent anything (for
 //!   one that only listens).
 //! - `--log`: a directory for the flight log (the board's log destination
-//!   `host`): the log endpoint (address 15, `log_host_k3.rs`) is opened
+//!   `host`): the log endpoint (address 15, `targets/k3/log_host.rs`) is opened
 //!   and each boot's log written to `<unix seconds>-<n>.oxl` there
 //!   (`k3_bridge::log_file`). Without it the log endpoint is not opened.
 
@@ -29,7 +29,7 @@ struct Args {
     log: Option<std::path::PathBuf>,
 }
 
-/// The flight controller's log endpoint (`log_host_k3.rs`).
+/// The flight controller's log endpoint (`targets/k3/log_host.rs`).
 #[cfg(target_os = "linux")]
 const LOG_ADDR: u32 = 15;
 

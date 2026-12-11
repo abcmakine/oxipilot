@@ -50,7 +50,7 @@ ADR-0007 (enum dispatch from a manifest).
    (`oxi_board::drivers::DriverCatalog`) and rejects an unknown id or a
    driver on the wrong kind of bus.
 7. **Firmware.** Nothing to change for an IMU on SPI or a barometer on
-   I2C: `setup_imu` and `setup_baro` (`crates/firmware/src/setup.rs`) take
+   I2C: `setup_imu` and `setup_baro` (`crates/firmware/src/targets/stm32/setup.rs`) take
    the first sensor of family `imu` / `baro` from the board image and call
    `create` with its driver id. **Limits today:** the firmware's IMU type
    is `ImuDevice<SpiDev, NoI2c>` and its barometer type

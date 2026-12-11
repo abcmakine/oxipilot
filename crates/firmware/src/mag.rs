@@ -26,6 +26,7 @@
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use core_math::Vec3Ext as _;
+
 use core_types::{SensorId, Timestamp};
 use oxi_board::image::{BoardImage, BusKind, Name, Sensor};
 use oxi_drivers::{DriverError, Mag as _, MagDevice};
@@ -141,7 +142,7 @@ fn chip_name(code: u8) -> &'static str {
         .unwrap_or("?")
 }
 
-type Dev = MagDevice<crate::NoSpi, I2cBus>;
+type Dev = MagDevice<crate::shared::NoSpi, I2cBus>;
 
 /// Probe, then read at 50 Hz; never returns.
 #[embassy_executor::task]
@@ -163,7 +164,7 @@ pub async fn task(m: MagSetup, t0_us: u64) -> ! {
         let found = ext.as_mut().map(|(bus, sensor)| {
             STATE.store(PROBING, Ordering::Relaxed);
             let preferred: Name = sensor.driver;
-            let r = oxi_drivers::mag::probe::<crate::NoSpi, _>(
+            let r = oxi_drivers::mag::probe::<crate::shared::NoSpi, _>(
                 bus,
                 preferred.as_str(),
                 sensor.addr,

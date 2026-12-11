@@ -94,7 +94,7 @@ pub mod onewire;
 #[path = "k3/loop_timer.rs"]
 pub mod loop_timer;
 // The H7 keeps its parameters in the board's FRAM, a device on a bus: the
-// firmware composes that store (`firmware/src/param_fram.rs`), since this
+// firmware composes that store (`firmware/src/targets/stm32/param_fram.rs`), since this
 // layer never depends on the drivers (DL477).
 #[cfg(not(feature = "stm32h7"))]
 #[cfg_attr(feature = "stm32f4", path = "f4/param_flash.rs")]
