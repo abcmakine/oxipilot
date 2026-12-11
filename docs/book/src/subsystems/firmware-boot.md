@@ -140,7 +140,7 @@ unlocked) and `dma` (a DMA1/2 stream behind the DMAMUX; the stream's flags are c
 
 | File | What it does |
 |---|---|
-| `h7/uart.rs` | USART v4: polled transmit, circular DMA receive on the stream and request number the board image's S1 block gives the UART; overrun detection off (`OVRDIS`: a late byte replaces the unread one and no `ORE` is left set, DL-new-h7uart); instance, clock enable and kernel clock (for the baud) from the table |
+| `h7/uart.rs` | USART v4: polled transmit, circular DMA receive on the stream and request number the board image's S1 block gives the UART; overrun detection off (`OVRDIS`: a late byte replaces the unread one and no `ORE` is left set, DL473); instance, clock enable and kernel clock (for the baud) from the table |
 | `h7/spi.rs` | SPI v4 master, mode 3, polled, 8-bit `TXDR`/`RXDR` access; kernel clock / 8 by default |
 | `h7/i2c.rs` | I2C v2 master, 400 kHz (`TIMINGR` worked out from the kernel clock), polled with bounded waits, `PE` reset on a stuck bus, the same control-interrupt hold as the F4 |
 | `h7/adc.rs`, `h7/param_flash.rs` | stubs: no ADC reading, no parameter store (the Cube's is its FRAM, later) |
@@ -206,7 +206,7 @@ modules compile for the K3 root unchanged:
 | `k3/uart.rs` | `Uart::init` from the image's UART (a copyable handle over a slot), `DmaRx` reading embassy-k3's interrupt ring; `try_write` and `tx_idle` wait (embassy-k3 has no non-blocking write or idle query), half duplex and pull-down are refused |
 | `k3/i2c.rs` | `I2cBus::init` from the image's bus, forwarding to embassy-k3's blocking `I2c` |
 | `k3/pwm.rs` | `TimerPwm` over the EPWM modules: the firmware's compare values (for `timer_clock_hz`) rescaled to each module's counts; every module's `Trip` in a `OnceLock`; `stop_all` (the watchdog's FIQ) trips them, `release_trips` (the arming edge) clears them at the next write |
-| `k3/watchdog.rs` | `Loop` = `Rti`, the core's RTI in interrupt mode with `pwm::stop_all` as its expiry; no reset (it would reset Linux); it starts before the core's config is built, and one that does not start is the boot code `BOOT_NO_WATCHDOG` ("Oxipilot watchdog did not start"): a platform fault, arming refused (DL-new-k3wdt) |
+| `k3/watchdog.rs` | `Loop` = `Rti`, the core's RTI in interrupt mode with `pwm::stop_all` as its expiry; no reset (it would reset Linux); it starts before the core's config is built, and one that does not start is the boot code `BOOT_NO_WATCHDOG` ("Oxipilot watchdog did not start"): a platform fault, arming refused (DL474) |
 | `k3/loop_timer.rs` | the loop's DMTimer 3 at VIM priority 0 and its overrun count |
 | `k3/rpmsg.rs` | embassy-k3's RPMsg router with two endpoints (`Link`): the MAVLink link and the flight log |
 | `k3/cycles.rs`, `k3/uid.rs` | the step's counter (the GTC's low word); the chip id (eFuse MAC and JTAG id) |

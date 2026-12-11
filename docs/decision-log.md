@@ -534,6 +534,6 @@ marked "not used" was not used on `main` when the log was split
 | DL469 | 2026-12-11 | Worker | EKF delta velocity rotated with the updated attitude |
 | DL470 | 2026-12-11 | Worker | Saturated horizontal velocity integrator may unwind |
 | DL471 | 2026-12-11 | Worker | Re-anchor reaches the estimator, Remote ID, gyro calibration and plane timers |
-| DL-new-imustuck | 2026-12-11 | Worker | An all-ones IMU read (SPI MISO stuck high) is `BusStuckHigh`, not a sample |
-| DL-new-h7uart | 2026-12-11 | Worker | H7 USART with `OVRDIS`; H7 DMA stream flags cleared before `EN` |
-| DL-new-k3wdt | 2026-12-11 | Worker | A K3 RTI watchdog that does not start is a boot fault: arming refused |
+| DL472 | 2026-12-11 | Worker | An all-ones IMU read (SPI MISO stuck high) is `BusStuckHigh`, not a sample |
+| DL473 | 2026-12-11 | Worker | H7 USART with `OVRDIS`; H7 DMA stream flags cleared before `EN` |
+| DL474 | 2026-12-11 | Worker | A K3 RTI watchdog that does not start is a boot fault: arming refused |

@@ -938,7 +938,7 @@ OSDM's reset value, software reset, configure, a once-a-second check and
 128 bytes per chip-select period). The layout, the settings and the task
 are on the [Analog OSD](osd.md) page.
 
-## A dead SPI line is not a sample (DL-new-imustuck)
+## A dead SPI line is not a sample (DL472)
 
 An SPI read whose MISO line is stuck high (a broken trace, a chip
 without power) returns `0xFF` in every byte: the status register then

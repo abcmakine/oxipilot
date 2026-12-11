@@ -111,7 +111,7 @@ pub(crate) fn install_ctrl(
     // The K3's RTI can fail to start (embassy-k3 refuses its
     // configuration); that is a boot fault, known before the core's
     // config is built, so arming is refused and the boot line says why
-    // (DL-new-k3wdt). The STM32's IWDG always starts, where it did.
+    // (DL474). The STM32's IWDG always starts, where it did.
     #[cfg(oxi_family = "k3")]
     let wdg = {
         let w = platform_embassy::watchdog::Loop::start();

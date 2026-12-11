@@ -44,7 +44,7 @@ impl Rti {
 
     /// Whether the RTI runs (it could be powered and configured). The
     /// firmware reads it at boot: a watchdog that did not start is a boot
-    /// fault, so arming is refused (DL-new-k3wdt).
+    /// fault, so arming is refused (DL474).
     #[must_use]
     pub fn running(&self) -> bool {
         self.0.is_some()
