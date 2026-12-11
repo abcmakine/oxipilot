@@ -498,7 +498,8 @@ impl HorizontalVelocityController {
     /// Requested horizontal acceleration `[north, east]`, m/s², to which the
     /// caller adds its feedforward and applies the tilt limit.
     /// `saturated`: the tilt limit was reached in the previous step; then the
-    /// integrator does not grow (no windup).
+    /// integrator does not grow (no windup), each axis may still shrink
+    /// towards zero (an error that unwinds it is taken).
     pub fn update(
         &mut self,
         sp_ne: [f32; 2],
@@ -510,9 +511,10 @@ impl HorizontalVelocityController {
         if !(e[0].is_finite() && e[1].is_finite()) {
             return [0.0; 2];
         }
-        if !saturated {
-            for (i, ei) in self.integ.iter_mut().zip(e) {
-                *i = clamp_sym(*i + self.ki * ei * dt_s, self.integ_max);
+        for (i, ei) in self.integ.iter_mut().zip(e) {
+            let next = clamp_sym(*i + self.ki * ei * dt_s, self.integ_max);
+            if !saturated || next.abs() < i.abs() {
+                *i = next;
             }
         }
         [
@@ -1023,6 +1025,21 @@ mod tests {
         let a = v.update([10.0, 0.0], [0.0, 0.0], 1e-3, false);
         assert!(a[0] > 19.9, "{a:?}");
         assert_eq!(v.update([f32::NAN, 0.0], [0.0, 0.0], 1e-3, false), [0.0; 2]);
+    }
+
+    #[test]
+    fn a_saturated_horizontal_integrator_unwinds_but_does_not_grow() {
+        let mut v = HorizontalVelocityController::multirotor_default();
+        for _ in 0..1000 {
+            let _ = v.update([2.0, -2.0], [0.0, 0.0], 1e-3, false);
+        }
+        let wound = v.integ;
+        assert!(wound[0] > 1.0 && wound[1] < -1.0, "{wound:?}");
+        // Saturated: north's error now unwinds it and is taken; east's
+        // error still winds it further and is not.
+        let _ = v.update([-1.0, -3.0], [0.0, 0.0], 0.1, true);
+        assert!(v.integ[0] < wound[0], "{:?}", v.integ);
+        assert!((v.integ[1] - wound[1]).abs() < 1e-6, "{:?}", v.integ);
     }
 
     /// PX4's defaults, 45 degrees of tilt.

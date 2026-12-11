@@ -501,3 +501,22 @@ fn a_disarm_works_without_rc_and_the_forced_one_works_in_the_air() {
     assert_eq!(a.mode(), FlightMode::Disarmed);
     assert!(o.actuators.active_motors().iter().all(|m| *m == 0.0));
 }
+
+#[test]
+fn a_take_off_cut_short_by_another_mode_leaves_no_tilt_cap_behind() {
+    let mut a = ap(false);
+    let _ = run(&mut a, 0, 500, true);
+    let _ = arm(&mut a, 500);
+    let o = command(&mut a, 501, Command::Takeoff { alt_m: 2.0 });
+    assert_eq!(a.mode(), FlightMode::AltHold, "{:?}", rejected(&o));
+    assert!(a.takeoff_ramp.is_some());
+    // Land within the ramp's 3 s, then the pilot takes AltHold again.
+    let o = command(&mut a, 502, Command::Land);
+    assert_eq!(a.mode(), FlightMode::Land, "{:?}", rejected(&o));
+    assert!(a.takeoff_ramp.is_none());
+    a.landed = false;
+    // (Set directly: AltHold from a ground station needs RC.)
+    a.set_mode(t(503_000), FlightMode::AltHold, &mut EventQueue::default());
+    assert!(a.tilt_cap_rad().is_infinite());
+    assert!(a.takeoff_ramp.is_none());
+}

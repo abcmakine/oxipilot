@@ -79,6 +79,10 @@ impl Autopilot {
             // PX4: a mission started on the ground must begin with a take-off.
             reject(events, RejectReason::OutOfRange);
         } else {
+            if self.manual_throttle() {
+                // Frozen since the last height mode: not this flight's hover.
+                self.climb_ctrl.reset();
+            }
             self.vel_ctrl.reset();
             self.stick_acc = StickAccelerationXy::new();
             self.landing_since = None;
