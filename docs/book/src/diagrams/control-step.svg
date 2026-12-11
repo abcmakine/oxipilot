@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!-- One control step on the board. Hand-written; checked against
-     crates/firmware/src/main.rs (TIM6_DAC handler) and the phases of
+     crates/firmware/src/targets/stm32/mod.rs (TIM6_DAC handler) and the phases of
      Autopilot::step in crates/core-autopilot/src/lib.rs (2026-11-21). -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 716" width="960" height="716" role="img" aria-labelledby="t d" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
   <title id="t">One control step: sensors to motors</title>
@@ -22,7 +22,7 @@
 
   <rect x="1" y="1" width="958" height="714" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="2"/>
   <text x="24" y="34" class="t">One control step on the board</text>
-  <text x="24" y="54" class="sub">TIM6 interrupt at the board's loop_hz (1 kHz by default), priority 0x10, not async (ADR-0002). crates/firmware/src/main.rs</text>
+  <text x="24" y="54" class="sub">TIM6 interrupt at the board's loop_hz (1 kHz by default), priority 0x10, not async (ADR-0002). crates/firmware/src/targets/stm32/mod.rs</text>
 
   <!-- Where time enters -->
   <rect x="358" y="70" width="250" height="46" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.5"/>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! MAVLink frame boundaries in a byte stream: a UDP datagram may carry
 //! several frames, and the flight controller takes one frame per RPMsg
-//! message (`link/transport_k3.rs`).
+//! message (`crates/firmware/src/targets/k3/transport.rs`).
 
 /// MAVLink 2's start byte.
 const STX_V2: u8 = 0xFD;

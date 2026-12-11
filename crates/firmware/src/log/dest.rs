@@ -18,7 +18,7 @@ pub(super) static LOWERED_FROM: AtomicU8 = AtomicU8::new(0);
 /// choice for the status lines. Called once at boot, before [`Feed::new`].
 pub fn choose(image: Option<&BoardImage>, log_dest: i32, log_mode: i32) -> logdest::Choice {
     let dests = image.map_or([None; MAX_LOG_DESTS], BoardImage::log_destinations);
-    let c = logdest::choose(&dests, log_dest, log_mode, &crate::LOG_DESTS);
+    let c = logdest::choose(&dests, log_dest, log_mode, &crate::target::LOG_DESTS);
     DEST.store(c.dest.map_or(0, |d| d.kind), Ordering::Relaxed);
     REFUSED.store(c.refused.unwrap_or(i32::MIN), Ordering::Relaxed);
     LOWERED_FROM.store(c.lowered_from.unwrap_or(0), Ordering::Relaxed);

@@ -3,7 +3,18 @@
 //! the re-attach, the reset hook, the receive task and its statistics, the OUT endpoint
 //! check.
 
-use super::*;
+use core::fmt::Write as _;
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use embassy_stm32::{pac, peripherals, usb};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::pipe::Pipe;
+use embassy_usb::driver::EndpointError;
+use oxi_drivers::usb::{InWatch, OutState, OutWatch};
+use oxi_mavlink::{StatusText, Text50, severity};
+
+use crate::target::transport::Usb;
+use crate::telemetry::TextBuf;
 
 /// How long one USB packet may wait for the host. A host that listens takes
 /// a packet within a millisecond or two.

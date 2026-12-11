@@ -3,14 +3,17 @@
 //! endpoint to Linux, where `tools/k3-bridge` forwards the frames to and
 //! from UDP. A message is one MAVLink frame. The link loop is the STM32
 //! families' (`link.rs`); this file gives it the same `Transport` surface
-//! as `link/transport.rs`, with the endpoint's own counts in place of the
+//! as `targets/stm32/transport.rs`, with the endpoint's own counts in place of the
 //! USB receive statistics.
 
 use core::cell::Cell;
+use core::fmt::Write as _;
 
+use oxi_mavlink::{StatusText, Text50, severity};
 use platform_embassy::rpmsg::{Link, MAX_PAYLOAD};
 
-use super::*;
+use crate::link::mavlink_link;
+use crate::telemetry::TextBuf;
 
 /// The endpoint's name in Linux's name service.
 const NAME: &str = "oxi-mavlink";

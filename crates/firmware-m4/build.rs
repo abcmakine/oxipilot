@@ -104,7 +104,7 @@ fn main() {
     for t in &crossing {
         println!("cargo::rustc-cfg=oxi_shm_topic=\"{}\"", t.name);
     }
-    // The tasks this image starts: GNSS only so far (`src/main_m4.rs`).
+    // The tasks this image starts: GNSS only so far (`src/targets/m4/mod.rs`).
     let placed: Vec<&String> = core.io.spawns.iter().chain(core.io.root.iter()).collect();
     assert!(
         placed.iter().all(|t| t.as_str() == "gnss") && core.nn.spawns.is_empty(),
@@ -114,7 +114,7 @@ fn main() {
         println!("cargo::rustc-cfg=oxi_m4_gnss");
     }
     println!("cargo::rustc-check-cfg=cfg(oxi_m4_gnss)");
-    let body = placement::topics_rs_with(&plan, image, Some("crate::remote::Remote"))
+    let body = placement::topics_rs_with(&plan, image, Some("crate::target::remote::Remote"))
         .unwrap_or_else(|e| panic!("topic types: {e}"));
     fs::write(
         out.join("topics.rs"),

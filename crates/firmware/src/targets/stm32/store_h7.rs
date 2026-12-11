@@ -5,7 +5,7 @@
 //! Boot only, before the watchdog and the control loop; the status line
 //! on the store is `param_flash::describe` (the second parameter line).
 
-use crate::param_flash;
+use crate::target::param_flash;
 use oxi_board::image::BoardImage;
 use platform_embassy::gpio::Pin;
 

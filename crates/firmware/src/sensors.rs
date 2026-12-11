@@ -19,33 +19,34 @@
 //!    with interrupts held off around each transaction ([`BaroSpi`]), so
 //!    the control step never cuts into it.
 //!
-//! The F4 family keeps its own `setup_imu` and `setup_baro` in `main.rs`,
+//! The F4 family keeps its own `setup_imu` and `setup_baro` in `targets/stm32/setup.rs`,
 //! unchanged (its boards have no S1 data and one IMU each; the F405 binary
 //! stays as it was). [`text`] adds three status lines: the IMU chosen, its
 //! sample count and each probe's result; the barometer chosen; the
 //! board compass on SPI in every state (`mag_spi::line`).
 
 use core::fmt::Write as _;
+
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use core_types::SensorId;
+
 use oxi_board::bringup::{self, Step};
 use oxi_board::image::{BoardImage, BoardSetup, BusKind, MAX_ALTERNATIVES, NONE, Name, Sensor};
 use oxi_drivers::{BusHandle, DriverError, Imu as _};
 use oxi_hal::spi::{ErrorType, Operation, SpiDevice};
 use oxi_mavlink::{StatusText, Text50, severity};
 use platform_embassy::gpio::Pin;
+
 use platform_embassy::i2c::{I2cBus, I2cSetupError};
 use platform_embassy::spi::{SpiBus, SpiDev, SpiTimeout};
 
-#[cfg_attr(oxi_family = "k3", path = "sensors/imu_i2c_k3.rs")]
-#[cfg_attr(not(oxi_family = "k3"), path = "sensors/imu_i2c.rs")]
-mod imu_i2c;
-
+use crate::target::imu_i2c;
 use crate::{
-    BARO_BAD_INSTANCE, BARO_BAD_PIN, BARO_CHIP, BARO_ERRORS, BARO_NO_BUS, BARO_NO_DRIVER,
-    BARO_NOT_IN_IMAGE, BOOT, BOOT_IMU_BUS, BOOT_IMU_DRIVER, BOOT_IMU_INIT, BOOT_NO_IMU, BOOT_OK,
-    BaroDev, IMU_INIT_DETAIL, ImuDev, TextBuf,
+    boot::BOOT_IMU_BUS, boot::BOOT_IMU_DRIVER, boot::BOOT_IMU_INIT, boot::BOOT_NO_IMU,
+    boot::BOOT_OK, shared::BARO_BAD_INSTANCE, shared::BARO_BAD_PIN, shared::BARO_CHIP,
+    shared::BARO_ERRORS, shared::BARO_NO_BUS, shared::BARO_NO_DRIVER, shared::BARO_NOT_IN_IMAGE,
+    shared::BOOT, shared::IMU_INIT_DETAIL, shared::ImuDev, target::BaroDev, telemetry::TextBuf,
 };
 
 /// IMU samples read by the control loop.
@@ -96,7 +97,7 @@ pub fn count_sample() {
     let _ = IMU_SAMPLES.fetch_add(1, Ordering::Relaxed);
 }
 
-/// What the driver saw, in `IMU_INIT_DETAIL`'s form (as `main.rs`).
+/// What the driver saw, in `IMU_INIT_DETAIL`'s form (as `targets/stm32/setup.rs`).
 fn detail(e: DriverError) -> u32 {
     match e {
         DriverError::WhoAmI { expected, got } => {
@@ -221,10 +222,26 @@ impl SpiDevice for BaroSpi {
 
 /// The barometer's bus and the chips that may sit there (its `type`, then
 /// its `alternatives`), probed by the I/O task: the chip may still be
-/// booting (`setup::start_baro`).
+/// booting ([`start_baro`]).
 pub struct BaroProbe {
     pub(crate) bus: BusHandle<BaroSpi, I2cBus>,
     pub(crate) candidates: Candidates,
+}
+
+/// Probes the candidates every 100 ms until one answers by its chip id
+/// (the F4's probe, `targets/stm32/setup.rs`; the bus may be SPI here).
+pub(crate) async fn start_baro(p: BaroProbe) -> BaroDev {
+    let names: [&str; 1 + oxi_board::image::MAX_ALTERNATIVES] =
+        core::array::from_fn(|i| p.candidates[i].as_str());
+    let mut bus = p.bus;
+    loop {
+        match oxi_drivers::baro::probe(bus, &names, core_types::SensorId(0)) {
+            Ok(d) => return d,
+            Err(b) => bus = b,
+        }
+        let _ = BARO_ERRORS.fetch_add(1, Ordering::Relaxed);
+        embassy_time::Timer::after_millis(100).await;
+    }
 }
 
 fn try_baro(

@@ -36,7 +36,7 @@ wdg.feed().
 ## On the board: one TIM6 interrupt
 
 ```text
- TIM6 update, loop_hz (1 kHz default), priority 0x10          (crates/firmware/src/main.rs, TIM6_DAC)
+ TIM6 update, loop_hz (1 kHz default), priority 0x10          (crates/firmware/src/targets/stm32/mod.rs, TIM6_DAC)
  |
  |  HANG_TEST set?  -> spin forever (bench watchdog test)
  |  SKIP_NEXT set?  -> return (this period was given to I/O after an overrun)

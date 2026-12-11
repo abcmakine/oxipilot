@@ -8,6 +8,6 @@ use oxi_board::image::Bus;
 use platform_embassy::i2c::I2cBus;
 
 /// Always `None` (see the module text): the boot code says the IMU's bus.
-pub(super) fn bus(_: &Bus) -> Option<I2cBus> {
+pub(crate) fn bus(_: &Bus) -> Option<I2cBus> {
     None
 }

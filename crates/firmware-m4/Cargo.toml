@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # The Cortex-M4 image of a two-core STM32H7 (ADR-0031 P8, ADR-0033 BC8):
-# the second build of the firmware, from `../firmware/src/main_m4.rs`.
+# the second build of the firmware, from `../firmware/src/main_m4.rs` (its body in `src/targets/m4/`).
 # Its own manifest because its chip feature is the `-cm4` one, which
 # cannot sit beside the M7 image's `-cm7` in crates/firmware's features
 # (the same reason as crates/firmware-k3, ADR-0059 Decision 5). Outside
@@ -36,7 +36,7 @@ embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "execu
 static_cell = "2.1.1"
 critical-section = "1.2.0"
 libm = "0.2"
-# What the shared sources need (src/gnss.rs, src/remote.rs, src/hal_words.rs
+# What the shared sources need (src/gnss.rs, src/targets/stm32/remote.rs, src/targets/stm32/hal_words.rs
 # of crates/firmware): the platform layer's UART and DMA, the board image,
 # the UBX driver, the bus's Shm lane and the plain message types.
 platform-embassy = { path = "../platform-embassy", features = ["stm32h7"] }

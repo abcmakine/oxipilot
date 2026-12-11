@@ -131,7 +131,7 @@ impl<const N: usize> StreamRing<N> {
 /// ~180 ms of a 1 kHz replay log (~44 KB/s), many seconds of normal mode.
 /// CPU-only and all-zero at start, as [`RING`]: in the CPU-only region.
 // SAFETY: a `.bss`-kind section: the value is all zero (`new`), which the
-// start-up zeroes (`handover.rs`) or cortex-m-rt does (`.bss`).
+// start-up zeroes (`targets/stm32/handover.rs`) or cortex-m-rt does (`.bss`).
 #[unsafe(link_section = ".bss.oxi_cpu.stream")]
 static STREAM: StreamRing<8192> = StreamRing::new();
 /// A host reads the stream (the USB link task sets it).

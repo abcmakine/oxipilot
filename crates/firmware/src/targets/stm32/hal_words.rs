@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The HAL's words of the shared region of a two-core MCU (ADR-0031 P8),
-//! compiled into both images (the M4's `main_m4.rs` includes this file).
+//! compiled into both images (the M4's `targets/m4/mod.rs` includes this file).
 //!
 //! `mcu/stm32h757.toml [shared]` keeps the region's first `hal_bytes`
 //! (0x400) out of the bus's layout: embassy's `SharedData` at the origin,

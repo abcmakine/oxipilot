@@ -2,11 +2,22 @@
 //! The firmware's state that no MCU family owns: the control interrupt's
 //! state (`Ctrl`, `CTRL`) and the statics the control step, the link and
 //! the telemetry share (timing, load, pre-arm answer, the bus topics the
-//! step publishes, the boot and command flags). Moved here from `main.rs`
-//! unchanged (ADR-0059 K2); `main.rs` re-exports it (`use shared::*`), so
-//! `crate::NAME` paths are the same.
+//! step publishes, the boot and command flags), named by their path
+//! (`crate::shared::NAME`) wherever they are used.
 
-use super::*;
+use core::cell::UnsafeCell;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core_autopilot::Autopilot;
+
+use oxi_board::load::LoadWindow;
+use oxi_drivers::ImuDevice;
+use platform_embassy::i2c::I2cBus;
+use platform_embassy::spi::SpiDev;
+
+use crate::boot::BOOT_OK;
+#[cfg(feature = "nn")]
+use crate::nn;
+use crate::{log, motors};
 
 /// No I2C drivers yet in this build step (baro follows); fills `I`.
 pub(crate) enum NoI2c {}

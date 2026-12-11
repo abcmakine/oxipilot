@@ -811,7 +811,6 @@ dependencies = [
  "cortex-m",
  "embassy-stm32",
  "oxi-board",
- "oxi-drivers",
  "oxi-hal",
  "oxi-params",
 ]

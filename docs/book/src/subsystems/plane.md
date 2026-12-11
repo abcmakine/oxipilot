@@ -34,7 +34,7 @@ included: a firmware without it is a later stage.
 | `FW_AIRFRAME` | The airframe table's entry (below); 0, conventional, is the default. |
 | `FW_TRIM_ROLL`, `FW_TRIM_PITCH`, `FW_TRIM_YAW` | Control-space trims (-0.25..0.25), added to the demands before the mixer, disarmed too. |
 
-The firmware builds `Vehicle::Plane` from them (`setup.rs`
+The firmware builds `Vehicle::Plane` from them (`install.rs`
 `vehicle_for`), and the heartbeat says `MAV_TYPE` 1 (fixed wing) for a
 plane, 2 otherwise. The log header carries the plane as vehicle tag 1
 with its airframe code; a decoder from before it rejects the header.

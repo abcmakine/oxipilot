@@ -1,23 +1,40 @@
 # Firmware — notes for a session working here
 
-Outside the main workspace: build from this folder. `src/main.rs` (1050
-lines: the statics, boot texts, the loop interrupt `TIM6_DAC`, `main`)
-and `src/link.rs` (840) are searched, not read whole. The rest of what
-was `main.rs` is split by topic (DL354): `setup.rs` (clocks, IMU and
-baro set-up, the loop timer), `io.rs` (`io_main`),
-`link.rs` (the MAVLink link loop, stream, log, parameters, transport),
-`commands.rs` (`COMMAND_LONG` handling), `usb_io.rs` (USB transfers),
-`telemetry.rs` (heartbeat, `SYS_STATUS`, status texts), `control.rs`
-(the step's body), `boot.rs` (boot codes, loop rate, platform fault),
-`install.rs` (image check, control state), `shared.rs` (the statics no
-family owns). Family files: `link/transport.rs` / `link/transport_k3.rs`,
-`commands/reset.rs` / `commands/reset_k3.rs`, `sensors/imu_i2c.rs` /
-`sensors/imu_i2c_k3.rs`. `sensors.rs` (H7 and K3 sensor bring-up) and
-`baro.rs` (the baro task) are shared; `log_host_k3.rs` (the log's RPMsg
-endpoint) is the K3's only; the K3 root is `main_k3.rs`
-(built from `crates/firmware-k3`). They reach
-`main.rs`'s items through `use super::*`, and `main.rs` re-exports them
-(`use link::*;` ...), so `crate::name` paths are unchanged.
+Outside the main workspace: build from this folder. `src/link.rs` (900
+lines) is searched, not read whole.
+
+Layout (DL478): three crate roots build from `src/`, each a list of
+the modules its image carries and nothing else: `main.rs`
+(`crates/firmware`, the STM32 image), `main_m4.rs` (`crates/firmware-m4`,
+the H757's M4), `main_k3.rs` (`crates/firmware-k3`, the K3's R5F). Each
+mounts its target's folder as `crate::target`:
+
+- `targets/stm32/`: `mod.rs` (the statics, the boot sequence, the loop
+  interrupt `TIM6_DAC`, `main`), `setup.rs` (clocks, the F4's IMU and
+  baro set-up and probe, the loop timer), `io.rs` (`io_main`),
+  `transport.rs`, `reset.rs`, `usb_io.rs` (USB transfers), `handover.rs`
+  (reset entry), `imu_i2c.rs` and `store_h7.rs` (H7), `dual_core.rs`,
+  `hal_words.rs`, `remote.rs` (H757), `param_fram.rs` (the H7's FRAM
+  parameter store; `crate::target::param_flash`), `bench_rescue.rs`.
+- `targets/m4/`: `mod.rs`; it mounts `targets/stm32/hal_words.rs` and
+  `remote.rs`.
+- `targets/k3/`: `mod.rs` (boot, loop, `main`), `transport.rs` (RPMsg),
+  `reset.rs`, `imu_i2c.rs`, `log_host.rs` (the log's RPMsg endpoint).
+
+The shared topics stay at `src/`: `link.rs` (the MAVLink link loop,
+stream, log, parameters), `commands.rs` (`COMMAND_LONG`), `telemetry.rs`
+(heartbeat, `SYS_STATUS`, status texts), `control.rs` (the step's body),
+`boot.rs` (boot codes, loop rate, platform fault), `install.rs` (image
+check, control state), `sensors.rs` (H7 and K3 sensor bring-up),
+`baro.rs` (the baro task), `shared.rs` (the statics no target owns),
+and the rest one per topic. A shared file calls the target's part as
+`crate::target::...` (`crate::target::transport::write`,
+`crate::target::reset::reboot`): the same path on every target. Imports
+are explicit (`crate::shared::NAME`), no globs and no re-exports from a
+root; an import one configuration does not use carries that
+configuration's `cfg`. `build.rs` writes its files with
+`build/memory.rs` (`memory.x`, the parameter slots) and
+`build/placement.rs` (the task placement's generated code).
 
 ## Build
 
@@ -76,8 +93,10 @@ up to the main checkout's workspace and refuses the build.
   `GroundStationLost` are).
 - No board name in the code: pins, timers, addresses and rates come from
   `boards/*.toml` only.
-- **Family-dependent lines** in `main.rs`, `setup.rs` and `link.rs` are under
-  `cfg(oxi_family = "...")`, set by `build.rs` from the MCU table; never
+- **Target-only code** goes into its `targets/` folder, not under a
+  `cfg` in a shared file. The `cfg`s left in shared files are
+  capabilities (`nn`, `shm`, `oxi_traffic`, `oxi_dual_core`, the H7 and
+  K3 sensor bring-up the F4 lacks), set by `build.rs` from the MCU table; never
   branch on a board or chip name. A change to an F4 file must keep the
   F405's control step and function set (DL66).
 - **The platform layer has one folder per MCU family** (DL476):
@@ -89,8 +108,9 @@ up to the main checkout's workspace and refuses the build.
   `platform_embassy::<folder>::<module>::<NAME>`.
 - **The platform layer never depends on the drivers** (DL477):
   it gives buses, pins, timers and the MCU's own flash; a device on a bus
-  is composed here. The H7's FRAM parameter store is `src/param_fram.rs`,
-  the firmware's `param_flash` on that family (`main.rs`).
+  is composed here. The H7's FRAM parameter store is
+  `src/targets/stm32/param_fram.rs`, the target's `param_flash` on that
+  family (`crate::target::param_flash`).
 - **A capability the MCU lacks is absent, not a stub.** It is a cfg set by
   `build.rs` from the MCU table, never from a board or chip name:
   `oxi_dshot_capture` (the table's `gpio_dma` is not empty) builds
