@@ -39,7 +39,7 @@ Three execution contexts, by priority (ADR-0002):
 A file that one target alone compiles lives in that target's folder; a
 shared file names what it uses (`crate::shared::NAME`,
 `crate::target::transport::write`), no glob imports, and reaches the
-target's part through `crate::target` (DL-new). The `cfg`s left in
+target's part through `crate::target` (DL478). The `cfg`s left in
 shared files are capabilities, not targets: `feature = "nn"`, `"shm"`,
 `"plain-bench"`, `oxi_traffic`, `oxi_dual_core`, and the sensor bring-up
 and internal SPI compass that the H7 and K3 have and the F4 lacks

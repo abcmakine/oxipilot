@@ -3,7 +3,7 @@
 Outside the main workspace: build from this folder. `src/link.rs` (900
 lines) is searched, not read whole.
 
-Layout (DL-new): three crate roots build from `src/`, each a list of
+Layout (DL478): three crate roots build from `src/`, each a list of
 the modules its image carries and nothing else: `main.rs`
 (`crates/firmware`, the STM32 image), `main_m4.rs` (`crates/firmware-m4`,
 the H757's M4), `main_k3.rs` (`crates/firmware-k3`, the K3's R5F). Each
