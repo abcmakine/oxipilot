@@ -50,32 +50,9 @@ impl Pin {
         }
     }
 
-    #[cfg(feature = "stm32f4")]
+    /// The port's clock (the family's `rcc`).
     fn enable_clock(self) {
-        pac::RCC.ahb1enr().modify(|w| match self.port {
-            0 => w.set_gpioaen(true),
-            1 => w.set_gpioben(true),
-            2 => w.set_gpiocen(true),
-            3 => w.set_gpioden(true),
-            4 => w.set_gpioeen(true),
-            5 => w.set_gpiofen(true),
-            6 => w.set_gpiogen(true),
-            7 => w.set_gpiohen(true),
-            8 => w.set_gpioien(true),
-            9 => w.set_gpiojen(true),
-            _ => w.set_gpioken(true),
-        });
-    }
-
-    /// The port's clock: bit `bit + port` of the enable register
-    /// (`[periph.gpio] enable` of the MCU table).
-    #[cfg(feature = "stm32h7")]
-    fn enable_clock(self) {
-        let (reg, bit) = crate::family::GPIO_ENABLE;
-        // SAFETY: the RCC enable register of the GPIO ports (MCU table);
-        // read-modify-write of this port's bit only, at boot, before the
-        // port is used.
-        unsafe { crate::periph::set_bit(reg, u32::from(bit) + u32::from(self.port)) };
+        crate::rcc::gpio_enable(self.port);
     }
 
     /// Alternate function `af`, push-pull, very high speed.

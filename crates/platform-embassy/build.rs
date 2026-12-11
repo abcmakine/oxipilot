@@ -48,6 +48,9 @@ fn main() {
         .into_iter()
         .filter(|f| env::var_os(format!("CARGO_FEATURE_{}", f.to_uppercase())).is_some())
         .collect();
+    // Capabilities: a module the family's hardware cannot carry is absent
+    // from the build, not a stub that refuses (DL476).
+    println!("cargo::rustc-check-cfg=cfg(oxi_dshot_capture)");
     let [family] = enabled[..] else {
         return; // lib.rs: compile_error!
     };
@@ -86,6 +89,20 @@ fn main() {
             "mcu/{first}.toml and mcu/{other}.toml give different family constants: \
              one platform layer serves the whole family"
         );
+    }
+    // Bidirectional DShot capture (ADR-0025) needs a DMA controller that
+    // reaches the GPIO ports: the table's `gpio_dma` (empty on the H7 and
+    // the K3). Every table of the family must agree, as for the constants.
+    let capture = |d: &McuDef| !d.mcu.gpio_dma.is_empty();
+    for (other, d) in &tables[1..] {
+        assert!(
+            capture(d) == capture(def),
+            "mcu/{first}.toml and mcu/{other}.toml disagree on gpio_dma (DShot capture): \
+             one platform layer serves the whole family"
+        );
+    }
+    if capture(def) {
+        println!("cargo::rustc-cfg=oxi_dshot_capture");
     }
     let from: Vec<&str> = tables.iter().map(|(n, _)| n.as_str()).collect();
     fs::write(

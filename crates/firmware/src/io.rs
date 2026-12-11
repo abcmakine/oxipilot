@@ -82,6 +82,9 @@ pub(crate) async fn io_main(
             spawner.spawn(params::hover_save_task().unwrap())
         };
         (bdshot) => {
+            // The reply decoder exists only where the MCU has reply
+            // capture (`oxi_dshot_capture`).
+            #[cfg(oxi_dshot_capture)]
             if bdshot::running() {
                 spawner.spawn(bdshot::task().unwrap());
             }

@@ -477,8 +477,8 @@ fn param_slots(dir: &Path, origin: u32, len: u32, name: &str) -> String {
     if mcu.param_store.is_none() {
         return format!(
             "/// No parameter store: mcu/{name}.toml has no `[param_store]`.\n\
-             pub const PARAM_SLOTS: [platform_embassy::param_flash::Sector; 2] =\n    \
-             [platform_embassy::param_flash::Sector {{ number: 0, origin: 0, length: 0 }}; 2];\n"
+             pub const PARAM_SLOTS: [crate::param_flash::Sector; 2] =\n    \
+             [crate::param_flash::Sector {{ number: 0, origin: 0, length: 0 }}; 2];\n"
         );
     }
     let slots = mcu
@@ -487,7 +487,7 @@ fn param_slots(dir: &Path, origin: u32, len: u32, name: &str) -> String {
     let end = u64::from(origin) + u64::from(len);
     let mut s = String::from(
         "/// The parameter store's slots, slot 0 first (MCU table `[param_store]`).\n\
-         pub const PARAM_SLOTS: [platform_embassy::param_flash::Sector; 2] = [\n",
+         pub const PARAM_SLOTS: [crate::param_flash::Sector; 2] = [\n",
     );
     for slot in slots {
         let (a, b) = (
@@ -501,7 +501,7 @@ fn param_slots(dir: &Path, origin: u32, len: u32, name: &str) -> String {
         );
         let _ = writeln!(
             s,
-            "    platform_embassy::param_flash::Sector {{ number: {}, origin: {:#010x}, length: {:#x} }},",
+            "    crate::param_flash::Sector {{ number: {}, origin: {:#010x}, length: {:#x} }},",
             slot.sector, slot.origin, slot.length
         );
     }
@@ -614,6 +614,14 @@ fn firmware_mcu(dir: &Path) -> String {
     println!("cargo::rustc-check-cfg=cfg(oxi_dual_core)");
     if table.core.len() > 1 {
         println!("cargo::rustc-cfg=oxi_dual_core");
+    }
+    // Bidirectional DShot capture (ADR-0025): only an MCU whose table
+    // names a DMA that reaches the GPIO ports (`gpio_dma`); the platform
+    // layer's build.rs reads the same key, and without it the capture
+    // module and the reply path are not built (DL476).
+    println!("cargo::rustc-check-cfg=cfg(oxi_dshot_capture)");
+    if !table.mcu.gpio_dma.is_empty() {
+        println!("cargo::rustc-cfg=oxi_dshot_capture");
     }
     name.to_string()
 }

@@ -44,6 +44,12 @@ mod motors;
 mod nn;
 mod notices;
 mod osd;
+/// The parameter store: on the H7 the board's FRAM, composed here from the
+/// FRAM driver on the platform layer's SPI (`param_fram.rs`); elsewhere the
+/// MCU's flash in the platform layer (DL477).
+#[cfg(oxi_family = "stm32h7")]
+#[path = "param_fram.rs"]
+mod param_flash;
 mod params;
 #[cfg(feature = "plain-bench")]
 mod plainbench;
@@ -56,6 +62,8 @@ mod remote;
 mod sensors;
 #[cfg(oxi_family = "stm32h7")]
 mod store_h7;
+#[cfg(not(oxi_family = "stm32h7"))]
+use platform_embassy::param_flash;
 mod syslink;
 mod version;
 mod vtx;

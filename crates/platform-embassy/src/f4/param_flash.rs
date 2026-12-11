@@ -44,9 +44,9 @@ pub struct Sector {
 
 /// Bytes kept for the core's table: 4096 (DL124) leaves room for the
 /// estimator's parameters to come (`COUNT` 100 takes 2110). The same
-/// value is in the H7 stub (`h7/param_flash.rs`): the two files are
-/// swapped by a `path` attribute, so a shared definition would need a
-/// module of its own.
+/// value is in the H7's FRAM store (`crates/firmware/src/param_fram.rs`):
+/// the firmware picks one of the two by a `path` attribute, so a shared
+/// definition would need a module of its own.
 pub const MAX_LEN: usize = 4096;
 /// Bytes kept for the OSD settings record, right after the core's.
 pub const OSD_MAX_LEN: usize = 512;
