@@ -541,6 +541,12 @@ marked "not used" was not used on `main` when the log was split
 | DL476 | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
 | DL477 | 2026-12-11 | Worker | The platform layer never depends on `oxi-drivers`: the H7 FRAM parameter store moves to the firmware (`param_fram.rs`) |
 | DL478 | 2026-12-11 | Worker | Firmware `src/`: thin crate roots, one folder per target mounted as `crate::target`, explicit imports, `build.rs` split into `build/memory.rs` and `build/placement.rs` |
+| DL479 | 2026-12-15 | Owner | Comparison with PX4 SITL (SIH, WSL) in a harness outside the repository; confirmed bugs fixed without waiting |
+| DL480 | 2026-12-15 | Owner | A 2D GNSS fix keeps the horizontal position in use (PX4 refuses it): a deliberate difference |
+| DL481 | 2026-12-15 | Worker | Interim ahead of ADR-0041 E5: the heading is true; declination from the world magnetic model at the GNSS position, `EKF_MAG_DECL` without one |
+| DL482 | 2026-12-15 | Worker | A frozen compass (unchanged while the gyro turns) is not fused; what it taught the filter is undone; the gyro bias limit stays |
+| DL483 | 2026-12-15 | Worker | In a GNSS-aided hover a consistent compass that agrees with the world model and comes back after silence may reset the heading |
+| DL484 | 2026-12-15 | Worker | A barometer or GNSS height refused for long is reset or re-anchored to GNSS, so the height never loses both sources; continuous baro bias left to the EKF2 port |
 | DL-new-takeoffpos | 2026-12-15 | Worker | `NAV_TAKEOFF` with a position climbs in place in the Takeoff mode, then Hold; AltHold without one |
 | DL-new-liftoff | 2026-12-15 | Worker | An automatic take-off request not seen leaving the ground within 5 s, with no climb asked, is landed again (idle disarm, ground link loss) |
 | DL-new-crawl | 2026-12-15 | Worker | `LAND_CRAWL_ALT`/`LAND_CRAWL_VEL`: PX4's crawl band with a valid downward range sample (`Inputs::range`); nothing feeds it yet |

@@ -686,6 +686,10 @@ impl Autopilot {
                 // PX4: drag fusion off unless the user sets its coefficient
                 // (ADR-0030); not from a vehicle model.
                 drag_coeff_per_s: drag_coeff(&config.params),
+                // Until a GNSS position gives the world magnetic model's
+                // (ADR-0041 decision 5: the saved value).
+                mag_declination_rad: config.params.estimator.mag_decl_deg
+                    * (core::f32::consts::PI / 180.0),
                 ..EstimatorConfig::multirotor_default()
             }),
             att_ctrl: AttitudeController::new(

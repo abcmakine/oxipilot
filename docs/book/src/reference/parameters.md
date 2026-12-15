@@ -162,6 +162,7 @@ the class's name.
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
 |---|---|---|---|---|---|---|---|
 | `EKF_DRAG` | float | 0 | 0 .. 1 | 1/s | yes | common | Drag fusion of the estimator from the next boot: the horizontal specific force a multirotor's drag makes per m/s of airspeed (linear drag over mass; PX4 EKF2_MCOEF, which PX4 fuses only with EKF2_DRAG_CTRL, off by default). 0 (default) off. Gives a velocity, and the tilt with it, without GNSS when set near the vehicle's value: about 0.05 for 5- to 10-inch quads, about 0.2 for a 30 g nano; a wrong value is worse than none |
+| `EKF_MAG_DECL` | float | 0 | -180 .. 180 | deg | yes | common | Magnetic declination, positive east, used from the next boot until a GNSS position gives the world magnetic model's, and without GNSS (indoor flight; PX4 EKF2_MAG_DECL). 0 (default) unknown: the heading is magnetic until a GNSS position |
 
 ## Accelerometer calibration
 

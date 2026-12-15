@@ -114,9 +114,13 @@
 #![deny(missing_docs)]
 
 mod config;
+pub mod declination;
 pub mod ekf;
 mod fusion;
+pub mod heading_obs;
+pub mod height_aid;
 pub mod mag_check;
+pub mod mag_frozen;
 pub mod magmodel;
 pub mod nav;
 pub mod rest;
@@ -157,7 +161,8 @@ pub struct Report {
     /// kept: its readings were inconsistent
     /// ([`mag_check::Verdict::Inconsistent`]; set once, when the compass
     /// becomes distrusted), or GNSS aiding holds the heading while the
-    /// vehicle moves (set once per refusal).
+    /// vehicle moves (set once per refusal); or the compass was just found
+    /// frozen ([`mag_frozen`]).
     pub mag_inconsistent: bool,
     /// The position was reset to GNSS in this step: new minus old position,
     /// NED, m.
@@ -270,6 +275,15 @@ pub struct Estimator {
     /// The compass's refusal was reported while the heading was kept on
     /// the GNSS-aided estimate; cleared when the compass fuses or resets.
     mag_kept_reported: bool,
+    /// The compass repeating one reading ([`mag_frozen`]).
+    mag_frozen: mag_frozen::FrozenCheck,
+    /// Whether the GNSS velocity carries heading information
+    /// ([`heading_obs`]).
+    heading_obs: heading_obs::HeadingObs,
+    /// The declination in use ([`declination`]).
+    decl: declination::Declination,
+    /// The barometer's bias against the GNSS height ([`height_aid`]).
+    height: height_aid::HeightAid,
     /// A heading source has set the yaw (PX4's `yaw_align`).
     yaw_aligned: bool,
     /// The yaw is not aligned and not observable this step (PX4's
@@ -419,6 +433,10 @@ impl Estimator {
             mag_win: mag_check::MagWindow::EMPTY,
             mag_distrusted: false,
             mag_kept_reported: false,
+            mag_frozen: mag_frozen::FrozenCheck::EMPTY,
+            heading_obs: heading_obs::HeadingObs::EMPTY,
+            decl: declination::Declination::new(cfg.mag_declination_rad),
+            height: height_aid::HeightAid::EMPTY,
             yaw_aligned: false,
             yaw_held: true,
             cov_from: Nav::ZERO,
@@ -487,6 +505,13 @@ impl Estimator {
     #[must_use]
     pub const fn mag_distrusted(&self) -> bool {
         self.mag_distrusted
+    }
+
+    /// The compass repeats one reading while the vehicle turns
+    /// ([`mag_frozen`]): it is not fused until its readings change again.
+    #[must_use]
+    pub const fn mag_frozen(&self) -> bool {
+        self.mag_frozen.frozen()
     }
 
     /// Sets the accelerometer calibration (`ACC_OFF_*`, `ACC_SCALE_*`):
@@ -574,9 +599,12 @@ impl Estimator {
         // shows in the velocity), never at rest.
         let ne_aided = self.recent(self.t_gnss_pos, t) || self.recent(self.t_gnss_vel, t);
         self.yaw_held = !self.yaw_aligned && (!ne_aided || self.at_rest(t));
+        if let Some(m) = mag {
+            self.check_mag_frozen(t, m, &mut rep);
+        }
         // What arrived waits for its turn; a newer sample replaces a
-        // waiting one.
-        if mag.is_some() {
+        // waiting one. A frozen compass's does not.
+        if mag.is_some() && !self.mag_frozen.frozen() {
             self.pending.mag = mag;
         }
         if baro.is_some() {
@@ -620,6 +648,7 @@ impl Estimator {
                     let reset = self.fuse_gnss_pos(t, &g);
                     rep.diverged |= reset.is_some();
                     rep.pos_reset_ned_m = reset;
+                    self.update_declination(&g, &mut rep);
                     if reset.is_none() && g.vel_ned_mps.is_finite() {
                         self.pending.gnss_vel = Some(g);
                     }
@@ -764,6 +793,14 @@ impl Estimator {
                 *v = (*v).min(t);
             }
         }
+        self.height.reanchor(t);
+    }
+
+    /// The barometer's bias against the GNSS height, m ([`height_aid`]):
+    /// its height less the filter's.
+    #[must_use]
+    pub const fn baro_bias_m(&self) -> f32 {
+        self.height.baro_bias_m()
     }
 
     /// How long ago the IMU last gave a usable sample, µs, at the step time
@@ -917,6 +954,7 @@ impl Estimator {
         }
         #[allow(clippy::cast_precision_loss, reason = "dt_us ≤ max_imu_gap_us")]
         let dt = dt_us as f32 * 1e-6;
+        self.mag_frozen.on_gyro(s.gyro_rps, dt);
         if s.accel_clipped {
             // HL2, PX4's EKF2 on an accelerometer clip: the sample still
             // propagates (it is the best there is), but its velocity
@@ -1042,7 +1080,7 @@ impl Estimator {
             Some(m) => {
                 // Tilt-free field, ψ = δ - heading(R_tilt·m).
                 let h = Quat::from_euler(roll, pitch, 0.0).rotate(m);
-                let yaw = wrap_pi(self.cfg.mag_declination_rad - libm::atan2f(h.y, h.x));
+                let yaw = wrap_pi(self.decl.rad() - libm::atan2f(h.y, h.x));
                 (yaw, 0.1 * 0.1, true)
             }
             None => (0.0, UNALIGNED_YAW_VAR, false),

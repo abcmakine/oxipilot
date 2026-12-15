@@ -590,11 +590,14 @@ pub struct MagConfig {
 }
 
 impl Default for MagConfig {
-    /// Approximate field near Ankara (horizontal ≈ 0.26 G, inclination ≈ 55°), 100 Hz.
+    /// The world magnetic model's field at the default origin near Ankara
+    /// (`core_estimator::magmodel`: declination 6.1°, inclination 58.2°,
+    /// 0.48 G), 100 Hz: the estimator turns its heading by the model's
+    /// declination at the GNSS position, so the simulated field has it too.
     fn default() -> Self {
         Self {
             common: Common::at(100.0),
-            earth_field_ned_gauss: V3::new(0.26, 0.02, 0.37),
+            earth_field_ned_gauss: V3::new(0.253, 0.0272, 0.410),
             noise_gauss: 0.005,
             heading_offset_rad: 0.0,
         }

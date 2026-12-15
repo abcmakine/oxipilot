@@ -30,6 +30,7 @@
 //! project's, since the filter has no magnetometer bias states to learn
 //! an offset with.
 
+use crate::magmodel::MagField;
 use core_math::ext::wrap_pi;
 use core_types::Timestamp;
 
@@ -49,6 +50,12 @@ pub const STRENGTH_MAX_GAUSS: f32 = 0.85;
 pub const TEST_SWEEP_RAD: f32 = 0.79;
 /// A verdict needs at least this many samples.
 const MIN_SAMPLES: u32 = 10;
+/// The window's mean strength may differ from the world model's by this
+/// fraction of it ([`MagWindow::matches_model`]).
+pub const MODEL_STRENGTH_TOL: f32 = 0.15;
+/// The window's mean inclination may differ from the world model's by
+/// this much, rad (10 deg).
+pub const MODEL_INCLINATION_TOL_RAD: f32 = 0.175;
 
 /// What the window says about the compass.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +85,8 @@ pub struct MagWindow {
     s_sum: f32,
     s_min: f32,
     s_max: f32,
+    /// The inclinations' sum, rad.
+    i_sum: f32,
     yaw_prev: f32,
     /// The yaw's change since the first sample, unwrapped, and its range.
     swept: f32,
@@ -97,6 +106,7 @@ impl MagWindow {
         s_sum: 0.0,
         s_min: 0.0,
         s_max: 0.0,
+        i_sum: 0.0,
         yaw_prev: 0.0,
         swept: 0.0,
         swept_min: 0.0,
@@ -109,8 +119,9 @@ impl MagWindow {
     }
 
     /// One refused sample: its innovation `r`, rad, the field strength,
-    /// Gauss, and the estimate's yaw, rad.
-    pub fn push(&mut self, t: Timestamp, r: f32, strength_gauss: f32, yaw_rad: f32) {
+    /// Gauss, its inclination (below the horizontal), rad, and the
+    /// estimate's yaw, rad.
+    pub fn push(&mut self, t: Timestamp, r: f32, strength_gauss: f32, incl_rad: f32, yaw_rad: f32) {
         if self.since.is_none() || self.n == 0 {
             *self = Self {
                 since: Some(t),
@@ -119,6 +130,7 @@ impl MagWindow {
                 s_sum: strength_gauss,
                 s_min: strength_gauss,
                 s_max: strength_gauss,
+                i_sum: incl_rad,
                 yaw_prev: yaw_rad,
                 ..Self::EMPTY
             };
@@ -138,6 +150,7 @@ impl MagWindow {
         self.s_sum += strength_gauss;
         self.s_min = self.s_min.min(strength_gauss);
         self.s_max = self.s_max.max(strength_gauss);
+        self.i_sum += incl_rad;
         self.swept += wrap_pi(yaw_rad - self.yaw_prev);
         self.yaw_prev = yaw_rad;
         self.swept_min = self.swept_min.min(self.swept);
@@ -160,6 +173,29 @@ impl MagWindow {
         #[allow(clippy::cast_precision_loss, reason = "a sample count")]
         let n = self.n.max(1) as f32;
         wrap_pi(self.r0 + self.d_sum / n)
+    }
+
+    /// Whether the window's mean field strength and inclination agree with
+    /// the world model's `f` ([`MODEL_STRENGTH_TOL`],
+    /// [`MODEL_INCLINATION_TOL_RAD`]); false without a model value or
+    /// samples. PX4's EKF2 checks its compass against the model the same
+    /// way (`EKF2_MAG_CHECK`); the tolerances are this project's.
+    #[must_use]
+    pub fn matches_model(&self, f: &MagField) -> bool {
+        if self.n == 0 || !f.is_known() {
+            return false;
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a sample count")]
+        let n = self.n as f32;
+        let (s, i) = (self.s_sum / n, self.i_sum / n);
+        (s - f.strength_gauss).abs() <= MODEL_STRENGTH_TOL * f.strength_gauss
+            && (i - f.inclination_rad).abs() <= MODEL_INCLINATION_TOL_RAD
+    }
+
+    /// When the first sample was pushed.
+    #[must_use]
+    pub const fn since(&self) -> Option<Timestamp> {
+        self.since
     }
 
     /// The verdict on the samples so far.
