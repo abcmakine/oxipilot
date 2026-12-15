@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The declination the compass heading is turned by (ADR-0041 part 8,
 //! decision 5, as far as today's filter can follow it; an interim step
-//! ahead of package E5, DL-new-decl).
+//! ahead of package E5, DL481).
 //!
 //! The order of the sources is decision 5's: today's filter has no Earth
 //! field states, so the first source is the world magnetic model

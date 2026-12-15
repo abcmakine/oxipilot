@@ -55,7 +55,7 @@ min = 1
 max = 1
 
 # The heading survives the restart (0.29 degree measured; the
-# declination comes from the model at the new GNSS origin, DL-new-decl).
+# declination comes from the model at the new GNSS origin, DL481).
 [[assert]]
 check = "max_heading_error_deg"
 max = 3.0

@@ -79,7 +79,7 @@ impl Estimator {
                 // IMU's still test (PX4 takes its `vehicle_at_rest` from
                 // the land detector).
                 //
-                // In a GNSS-aided hover (DL-new-hover) the velocity carries no
+                // In a GNSS-aided hover (DL483) the velocity carries no
                 // heading information: a wrong heading is not refused and
                 // can grow (a gyro bias learned from a frozen compass). A
                 // compass that agrees with the world model there may reset

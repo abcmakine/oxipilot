@@ -144,7 +144,7 @@ Three resets keep the filter running but move its estimate at once:
 | Reset | When | `Report` |
 |---|---|---|
 | Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage); a 2D fix resets north and east only, the height, the down velocity and their covariance kept (DL464) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m; `Event::PositionReset { moved_m }` (until 2026-12-02 `EstimatorDiverged`) |
-| Height to GNSS | a 3D fix whose horizontal position fuses but whose height has been refused for `gnss_reset_after_us` (7 s after the last fused height); the height, the down velocity and their covariance are set from the fix, the barometer's offset with them (see [Barometer offset](#barometer-offset), DL-new-baro) | `diverged`, `pos_reset_ned_m` with only its down part non-zero (the hold heights follow it); `Event::PositionReset` |
+| Height to GNSS | a 3D fix whose horizontal position fuses but whose height has been refused for `gnss_reset_after_us` (7 s after the last fused height); the height, the down velocity and their covariance are set from the fix, the barometer's offset with them (see [Barometer offset](#barometer-offset), DL484) | `diverged`, `pos_reset_ned_m` with only its down part non-zero (the hold heights follow it); `Event::PositionReset` |
 | Heading to the compass | the compass refused for at least `mag_reset_after_us` (5 s) and believable then (see [Compass heading reset](#compass-heading-reset)), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped; `Event::HeadingReset { delta_deg }` |
 
 The vehicle did not move; the estimate did. So the core carries the delta
@@ -188,7 +188,7 @@ barometer whose offset drifted took the height with it: in the PX4
 comparison (finding 005, 120 Pa over 24 s in a hover at 10 m) the GNSS
 height was refused from 4 m on, and when the offset ended the barometer
 was refused too; nothing gave the height, SafetyOverride, and the vehicle
-fell from 4 m. Now (`height_aid.rs`, DL-new-baro) the barometer is fused
+fell from 4 m. Now (`height_aid.rs`, DL484) the barometer is fused
 less an offset, `Estimator::baro_bias_m`, which two resets set:
 
 - the height reset to GNSS above (a fix whose height is refused for 7 s
@@ -365,7 +365,7 @@ bias taken off; `State::gyro_bias_rps` is the bias.
 
 The 0.2 rad/s limit was looked at again after the PX4 comparison's
 finding 002 (a z bias of 2 to 5 deg/s learned from a frozen compass) and
-kept (DL-new-frozen): 0.035 to 0.09 rad/s is within it, and a limit tight enough
+kept (DL482): 0.035 to 0.09 rad/s is within it, and a limit tight enough
 to stop it would also refuse the bias of an uncalibrated MEMS gyro. The
 [frozen compass](#frozen-compass) check removes the cause instead.
 
@@ -487,7 +487,7 @@ and a believable compass may reset it again. PX4 also learns the
 compass's offsets in flight (magnetometer bias states); this filter has
 none, which is why the turn test stands in for them.
 
-**In a GNSS-aided hover (DL-new-hover).** The rule above assumes a wrong
+**In a GNSS-aided hover (DL483).** The rule above assumes a wrong
 heading shows in the GNSS velocity. It does only while the vehicle
 accelerates: in a hover a heading error is never refused, and a gyro
 bias learned wrong (a frozen compass, below) keeps turning it. The PX4
@@ -571,7 +571,7 @@ scenario yet.
 The bench case is not replayed (the CSV holds the estimate, not the raw
 compass); the Cube hand-turning test is the check.
 
-**Declination (DL-new-decl, an interim step ahead of ADR-0041 E5).** The
+**Declination (DL481, an interim step ahead of ADR-0041 E5).** The
 heading is true, not magnetic. `declination.rs` keeps the declination in
 use, in ADR-0041 decision 5's order as far as this filter can follow it
 (it has no Earth field states): the [world magnetic

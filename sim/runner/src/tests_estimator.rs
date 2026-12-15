@@ -14,7 +14,7 @@
 //!
 //! The sim's default field is the world magnetic model's at its origin
 //! (declination 6.1°), and the estimator takes the model's declination at
-//! the GNSS origin (DL-new-decl): the yaw is compared with the true one.
+//! the GNSS origin (DL481): the yaw is compared with the true one.
 
 use super::*;
 use core_math::QuatExt;

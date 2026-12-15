@@ -1148,14 +1148,14 @@ The PX4 comparison's finding 005 (a drifting barometer took the height,
 both height sources ended refused, the vehicle fell) was fixed in today's
 filter, not by porting E3b's height bias: the barometer is fused less an
 offset that only resets set (`core-estimator/src/height_aid.rs`,
-DL-new-baro). A slow drift is still followed for up to 7 s past the GNSS
+DL484). A slow drift is still followed for up to 7 s past the GNSS
 height's refusal; tracking it continuously, with the GNSS height as the
 reference as `EKF2_HGT_REF` does, stays with the port.
 
 ### E5 notes (interim, 2026-12-15)
 
 E5 has not started; an interim step ahead of it applies the declination
-in today's estimator (DL-new-decl, the PX4 comparison's finding 001: the
+in today's estimator (DL481, the PX4 comparison's finding 001: the
 heading was magnetic, 3.3 degrees off the truth at the SIH origin).
 `core-estimator/src/declination.rs` follows decision 5's order as far as
 today's filter can: it has no Earth field states, so the model's value

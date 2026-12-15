@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! A compass that repeats one reading (a stuck sensor or driver; the PX4
-//! comparison's finding 002, DL-new-frozen).
+//! comparison's finding 002, DL482).
 //!
 //! Fused as fresh, a frozen reading pins the heading while the vehicle
 //! turns: the filter explains the gyro's real yaw rate as gyro bias, and

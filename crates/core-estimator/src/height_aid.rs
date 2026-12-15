@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The height's resets when the barometer or the GNSS height is refused
-//! for long (the PX4 comparison's finding 005, DL-new-baro).
+//! for long (the PX4 comparison's finding 005, DL484).
 //!
 //! The barometer, fused at its rate, leads the height. An offset drifting to 10 m took the estimate with
 //! it, the GNSS height was refused from then on, and when the offset went

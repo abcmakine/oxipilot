@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Whether the GNSS velocity carries heading information (DL-new-hover).
+//! Whether the GNSS velocity carries heading information (DL483).
 //!
 //! A heading error shows in the GNSS velocity only while the vehicle
 //! accelerates horizontally: then the specific force, turned by a wrong

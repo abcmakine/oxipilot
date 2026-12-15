@@ -199,7 +199,7 @@ fn hover_compass_back(off: f32, offset_body: Vec3) -> (Scenario, Estimator, Seen
 
 #[test]
 fn in_a_gnss_hover_a_compass_back_after_silence_corrects_a_drifted_heading() {
-    // DL-new-hover: in a hover the GNSS velocity cannot see the heading; a
+    // DL483: in a hover the GNSS velocity cannot see the heading; a
     // compass that agrees with the world model resets it.
     let (sc, est, seen) = hover_compass_back(0.8, Vec3::ZERO);
     assert_eq!(seen.resets, 1);
