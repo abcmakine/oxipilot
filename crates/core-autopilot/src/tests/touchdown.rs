@@ -286,7 +286,7 @@ fn a_landing_without_a_height_holds_a_sink_thrust_in_the_air_past_its_bound() {
     // In the air the accelerometer reads thrust over mass: below hover,
     // never the floor's 1 g. No height was ever known: the 60 s bound
     // passes, and the final ramp to idle is called off each time the
-    // force falls with it (DL-new): no idle while airborne.
+    // force falls with it (DL488): no idle while airborne.
     let (took, lo, hi, a) = blind_landing(|_, share| share * G, 80_000);
     assert_eq!(took, None, "still flying 78.5 s after the failsafe");
     assert!(a.mode().allows_armed() && !a.landed);

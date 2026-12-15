@@ -1038,7 +1038,7 @@ rate nor a touchdown can be read from one:
 - The **time bound**: 1.5 times the time to come down the last valid
   height at `FS_DESCENT_VEL`, plus 5 s, at most 60 s; with no height ever
   known 60 s. Then hover to idle in
-  5 s and the disarm. The ramp is a slow probe (DL-new): no idle while
+  5 s and the disarm. The ramp is a slow probe (DL488): no idle while
   the IMU says airborne. When the specific force falls 0.6 m/s² under
   1 g the ramp is called off, the sink thrust comes back, and it is tried
   again 2 s later, until the floor carries the vehicle. The last valid
