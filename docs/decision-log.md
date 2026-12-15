@@ -541,3 +541,6 @@ marked "not used" was not used on `main` when the log was split
 | DL476 | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
 | DL477 | 2026-12-11 | Worker | The platform layer never depends on `oxi-drivers`: the H7 FRAM parameter store moves to the firmware (`param_fram.rs`) |
 | DL478 | 2026-12-11 | Worker | Firmware `src/`: thin crate roots, one folder per target mounted as `crate::target`, explicit imports, `build.rs` split into `build/memory.rs` and `build/placement.rs` |
+| DL-new-decl | 2026-12-15 | Worker | Interim ahead of ADR-0041 E5: the heading is true; declination from the world magnetic model at the GNSS position, `EKF_MAG_DECL` without one |
+| DL-new-frozen | 2026-12-15 | Worker | A frozen compass (unchanged while the gyro turns) is not fused; what it taught the filter is undone; the gyro bias limit stays |
+| DL-new-hover | 2026-12-15 | Worker | In a GNSS-aided hover a consistent compass that agrees with the world model and comes back after silence may reset the heading |

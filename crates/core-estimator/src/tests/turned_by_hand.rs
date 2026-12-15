@@ -30,7 +30,7 @@ fn hand_motion(k: u64) -> (Vec3, Vec3) {
 fn bench() -> (Scenario, Estimator) {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
     sc.gnss_off = true;
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     est.set_ground_hint(true);
     sc.run(&mut est, 3000);
     assert!(est.is_initialized());

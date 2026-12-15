@@ -329,6 +329,12 @@ then on (limited to 0.2 rad/s), and relearns it at rest on the ground
 ([zero rate update](#on-the-ground-without-gnss-and-restarts)). `State::gyro_rps` is the reading with the
 bias taken off; `State::gyro_bias_rps` is the bias.
 
+The 0.2 rad/s limit was looked at again after the PX4 comparison's
+finding 002 (a z bias of 2 to 5 deg/s learned from a frozen compass) and
+kept (DL-new-frozen): 0.035 to 0.09 rad/s is within it, and a limit tight enough
+to stop it would also refuse the bias of an uncalibrated MEMS gyro. The
+[frozen compass](#frozen-compass) check removes the cause instead.
+
 `Command::CalibrateGyro` (MAVLink `PREFLIGHT_CALIBRATION` param1 1, the
 ground station's Sensors page) repeats that measurement on request, for a
 vehicle that was moved while starting or has warmed up. The core
@@ -444,9 +450,34 @@ the compass does not reset the heading. If the heading is really wrong
 there, the GNSS velocity is refused, the aiding drops after
 `sensor_timeout_us` ([dead reckoning](#dead-reckoning-how-long-the-position-stays-valid-adr-0037))
 and a believable compass may reset it again. PX4 also learns the
-compass's offsets in flight (magnetometer bias states) and compares the
-strength and inclination with the world magnetic model; this filter has
-neither, which is why the turn test stands in for them.
+compass's offsets in flight (magnetometer bias states); this filter has
+none, which is why the turn test stands in for them.
+
+**In a GNSS-aided hover (DL-new-hover).** The rule above assumes a wrong
+heading shows in the GNSS velocity. It does only while the vehicle
+accelerates: in a hover a heading error is never refused, and a gyro
+bias learned wrong (a frozen compass, below) keeps turning it. The PX4
+comparison (finding 002) measured 45 to 159 degrees in such a hover
+with a healthy compass refused. So with GNSS in the air a consistent
+compass may still reset the heading when all three hold:
+
+- the GNSS velocity carried no heading information over the whole
+  window: the estimate's horizontal acceleration, taken over 0.5 s
+  spans, stayed under 0.5 m/s² (`heading_obs.rs`; PX4's
+  `EKF2_MAG_ACCLIM` idea);
+- the window's mean field strength is within 15 % and its mean
+  inclination within 10 degrees of the world magnetic model at the
+  position (`MagWindow::matches_model`; PX4's `EKF2_MAG_CHECK` idea,
+  tolerances this project's); without a model value, no reset;
+- the compass had not been fused for `sensor_timeout_us` (1 s) before
+  its refusal began (it was frozen or absent). A refusal that starts
+  right after a fused sample is the compass's own jump, since the
+  heading cannot move by the gate between two compass samples: a field
+  turned 60 degrees by steel keeps the strength and the inclination, and
+  this is what keeps it out.
+
+An offset compass that passes the model check is a few tens of degrees
+off at most; the check is what stands between it and the heading.
 
 What it changes: a forced Return with the compass turned 180 degrees came
 119.9 m from home (the reset turned the heading and Return flew away);
@@ -460,22 +491,79 @@ for 15 s: no reset, reported once),
 `a_steady_compass_never_shown_wrong_still_corrects_a_heading_at_rest`,
 `in_flight_with_gnss_a_disturbed_compass_is_reported_not_believed`,
 `in_flight_without_gnss_a_consistent_compass_corrects_a_drifted_heading`,
-`a_distrusted_compass_still_fuses_inside_the_gate`.
+`a_distrusted_compass_still_fuses_inside_the_gate`,
+`in_a_gnss_hover_a_compass_back_after_silence_corrects_a_drifted_heading`,
+`in_a_gnss_hover_a_compass_unlike_the_model_does_not_reset_the_heading`,
+`a_window_matches_the_model_only_within_its_strength_and_inclination`.
+
+### Frozen compass
+
+A compass that repeats one reading (a stuck sensor or driver) was fused
+as fresh: it pinned the heading while the vehicle turned, the filter
+explained the gyro's real yaw rate as gyro bias, and with the
+bias-corrected rate at zero the vehicle turned unnoticed (the PX4
+comparison's finding 002: the z bias walked to 2 to 5 deg/s, the
+heading 36 degrees off while frozen, 28 m off the hold point at the
+landing). PX4 flags a magnetometer whose data stop changing as stale.
+
+`mag_frozen.rs` checks every reading before it waits for fusion: a
+reading bit-identical to the one before, for at least 250 ms, while the
+gyro (minus the bias estimate when the reading first appeared, not the
+filter's current one, which the frozen reading pulls) turned the body by
+5 degrees, is frozen. The turn condition is this project's: a noiseless
+simulated compass on a still vehicle repeats itself honestly. When a
+freeze is found the estimator undoes what the frozen samples taught it:
+the gyro bias goes back to its value at the reading's first appearance
+and the yaw is turned to where the gyro says it is (a heading reset with
+its delta); the freeze is announced as `Event::CompassInconsistent`.
+Frozen readings are not fused; ten readings in a row, each different
+from the one before, thaw the compass (a sensor that changes now and
+then and sticks again stays frozen). `Estimator::mag_frozen()` reports
+the state.
+
+Tests (`tests/mag_frozen.rs`, `mag_frozen/tests.rs`):
+`a_frozen_compass_does_not_move_the_gyro_bias` (3 deg/s for 12 s, as
+in the finding: bias within 0.01 rad/s, heading within 6 degrees
+throughout), `a_frozen_compass_is_reported_and_its_heading_undone`,
+`a_healthy_compass_after_a_frozen_one_keeps_the_heading_in_a_hover`,
+`a_noiseless_compass_on_a_still_vehicle_is_not_frozen`.
 
 **Open:** one compass only (the estimator takes the latest sample of
-any): two compasses that disagree are not compared yet. No world-model
-strength or inclination check (`magmodel` is not wired to the filter).
+any): two compasses that disagree are not compared yet. The world-model
+strength and inclination check gates only the hover reset above, not
+the fusion itself (EKF2's field checks are package E5's). The sim
+runner has no stuck-sensor fault, so the frozen compass has no TOML
+scenario yet.
 The bench case is not replayed (the CSV holds the estimate, not the raw
 compass); the Cube hand-turning test is the check.
 
-**Open: no declination yet.** `EstimatorConfig::mag_declination_rad` is
-0 and nothing sets it, so the heading is magnetic, not true. The SITL
-field has a 4.4° declination and the position scenarios measure the
-heading 4.6° off the truth with it; PositionHold and Return are not
-disturbed by it (GNSS gives the position). PX4 takes the declination
-from a world magnetic model at the GNSS position; the model's table and
-lookup exist now ([below](#world-magnetic-model), ADR-0041 package E4),
-and package E5 connects them to the filter.
+**Declination (DL-new-decl, an interim step ahead of ADR-0041 E5).** The
+heading is true, not magnetic. `declination.rs` keeps the declination in
+use, in ADR-0041 decision 5's order as far as this filter can follow it
+(it has no Earth field states): the [world magnetic
+model](#world-magnetic-model)'s at the GNSS position, else
+`EKF_MAG_DECL` (degrees, from the next boot; it stands for EKF2's saved
+`EKF2_MAG_DECL`), which is 0 unless set. The model is looked up at the
+first GNSS origin and again when the position has moved 0.1 degree from
+the last lookup; a new value is applied when it differs from the one in
+use by more than a degree, as EKF2 does. The first model value also
+turns the yaw by the change (the yaw came from the compass under the
+configured value and no GNSS velocity had been fused yet), reported as a
+heading reset in the air (on the ground, the usual first fix before
+arming, there is no held heading to carry it into, and a warning at
+every boot would be noise); a later change is left to the compass
+fusion. Not yet:
+EKF2 writes its declination to the parameter on disarm, and fuses the
+declination as an observation while the compass is the only heading
+aid; both are E5's. The PX4 comparison measured the magnetic heading
+3.3 degrees off the truth at the SIH origin (declination 3.7 degrees);
+the SITL field (`sim-sensors`) is now the model's at its origin, so the
+simulated vehicle sees the declination the filter applies. Tests
+(`tests/declination.rs`):
+`the_first_gnss_position_turns_a_magnetic_heading_to_true`,
+`without_gnss_the_configured_declination_is_used`,
+`the_declination_follows_a_long_flight_only_past_a_degree`,
+`a_position_off_the_globe_keeps_the_declination`.
 
 `MAG_OFF_X/Y/Z` (Gauss, hard iron) and `MAG_SCALE_X/Y/Z` (diagonal soft
 iron and axis gains) hold the compass calibration; the estimator uses

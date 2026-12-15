@@ -12,16 +12,13 @@
 //! bias is σ = 0.05 m/s², that means a tilt error of ~0.3° per axis. This is not a
 //! filter error but a limit of the measurement setup.
 //!
-//! Magnetic declination is not yet a parameter in the core (Phase 1,
-//! parameter table). The sim's default field has a declination of ~4.4°; the accuracy
-//! tests use a field without declination, and the effect of the declination is documented
-//! in a separate test.
+//! The sim's default field is the world magnetic model's at its origin
+//! (declination 6.1°), and the estimator takes the model's declination at
+//! the GNSS origin (DL-new-decl): the yaw is compared with the true one.
 
 use super::*;
 use core_math::QuatExt;
 use core_types::{Event, Quat};
-
-const NO_DECLINATION_FIELD: V3 = V3::new(0.26, 0.0, 0.37);
 
 /// Estimation errors of one step.
 #[derive(Clone, Copy, Debug, Default)]
@@ -110,13 +107,11 @@ fn divergence_count(rec: &StepRecord) -> u32 {
 }
 
 fn sim(alt: f32, seed: u64) -> Sim {
-    let mut s = Sim::new(SimConfig {
+    Sim::new(SimConfig {
         initial_alt_m: alt,
         seed,
         ..SimConfig::default()
-    });
-    s.sensors_mut().mag.cfg.earth_field_ned_gauss = NO_DECLINATION_FIELD;
-    s
+    })
 }
 
 /// Starts the motors at hover speed and holds them there.
@@ -254,15 +249,17 @@ fn same_seed_same_estimate() {
 }
 
 #[test]
-fn without_a_declination_parameter_yaw_drifts_by_the_declination() {
-    // The sim's default field (0.26, 0.02, 0.37): ~4.4° east declination.
-    // The core does not know the declination yet; the yaw error should settle at this angle, but
-    // the filter must not diverge and the tilt must be unaffected.
+fn the_heading_is_true_with_the_models_declination() {
+    // The sim's field has the model's 6.1° declination at its origin; the
+    // estimator starts magnetic (no `EKF_MAG_DECL`) and turns to true at
+    // the first GNSS position.
     let mut s = Sim::new(SimConfig {
         seed: 3,
         ..SimConfig::default()
     });
-    let declination = 0.02f32.atan2(0.26);
+    let f = s.sensors_mut().mag.cfg.earth_field_ned_gauss;
+    let declination = f.y.atan2(f.x);
+    assert!(declination > 5.0f32.to_radians(), "{declination}");
     let mut last = Errors::default();
     let mut divergences = 0;
     for _ in 0..steps(20.0) {
@@ -271,10 +268,7 @@ fn without_a_declination_parameter_yaw_drifts_by_the_declination() {
         last = errors_vs_truth(&rec, &s.cfg.origin);
     }
     assert_eq!(divergences, 0);
-    assert!(
-        (last.yaw - declination).abs() < 1.5f32.to_radians(),
-        "{last:?}, declination {declination}"
-    );
+    assert!(last.yaw < 1.5f32.to_radians(), "{last:?}");
     assert!(last.tilt < 0.5f32.to_radians(), "{last:?}");
 }
 

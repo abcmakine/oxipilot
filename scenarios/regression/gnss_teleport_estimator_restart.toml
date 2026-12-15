@@ -54,11 +54,11 @@ event = "PositionReset"
 min = 1
 max = 1
 
-# The heading survives the restart (the error is the sim field's ~4.4°
-# declination the core is not told).
+# The heading survives the restart (0.29 degree measured; the
+# declination comes from the model at the new GNSS origin, DL-new-decl).
 [[assert]]
 check = "max_heading_error_deg"
-max = 8.0
+max = 3.0
 from_s = 26.0
 
 # The position follows the receiver.

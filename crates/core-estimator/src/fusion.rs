@@ -17,7 +17,8 @@ impl Estimator {
         if horiz < 0.1 * w.norm() || horiz <= 0.0 {
             return;
         }
-        let r = wrap_pi(libm::atan2f(w.y, w.x) - self.cfg.mag_declination_rad);
+        self.heading_obs.on_velocity(t, self.nav.v);
+        let r = wrap_pi(libm::atan2f(w.y, w.x) - self.decl.rad());
         let mut h = [0.0; N];
         h[IR + 2] = 1.0;
         let mut dx = [0.0; N];
@@ -48,8 +49,9 @@ impl Estimator {
         // consistent one, with the vehicle slow, resets the heading (to
         // the window's mean, not one sample); an inconsistent one is
         // reported and the gyro keeps the heading.
+        let incl = libm::atan2f(w.z, horiz);
         self.mag_win
-            .push(t, r, m_body.norm(), self.nav.q.to_euler().z);
+            .push(t, r, m_body.norm(), incl, self.nav.q.to_euler().z);
         if self.mag_win.age_us(t) < self.cfg.mag_reset_after_us {
             return;
         }
@@ -76,11 +78,21 @@ impl Estimator {
                 // At rest means on the ground: a steady hover can pass the
                 // IMU's still test (PX4 takes its `vehicle_at_rest` from
                 // the land detector).
-                if self.horizontal_aided(t) && !(self.ground_hint && self.at_rest(t)) {
+                //
+                // In a GNSS-aided hover (DL-new-hover) the velocity carries no
+                // heading information: a wrong heading is not refused and
+                // can grow (a gyro bias learned from a frozen compass). A
+                // compass that agrees with the world model there may reset
+                // the heading too.
+                if self.horizontal_aided(t)
+                    && !(self.ground_hint && self.at_rest(t))
+                    && !self.hover_reset_allowed()
+                {
                     // Not evidence against the compass (a heading that is
-                    // really wrong makes the GNSS velocity refused, the
-                    // aiding drops and the reset is allowed again), but
-                    // announced once: the compass disagrees.
+                    // really wrong makes the GNSS velocity refused once the
+                    // vehicle accelerates, the aiding drops and the reset
+                    // is allowed again), but announced once: the compass
+                    // disagrees.
                     rep.mag_inconsistent = !self.mag_kept_reported;
                     self.mag_kept_reported = true;
                     return;
@@ -94,6 +106,32 @@ impl Estimator {
                 rep.heading_delta_rad = self.reset_yaw(t, mean, sd);
             }
         }
+    }
+
+    /// Whether a consistent compass refused in GNSS-aided flight may reset
+    /// the heading: the GNSS velocity carried no heading information over
+    /// the whole refusal window ([`crate::heading_obs`]), and the window's
+    /// field agrees with the world model at the position
+    /// ([`mag_check::MagWindow::matches_model`]; without a model value it
+    /// may not). An offset compass that still passes the model check is off
+    /// by a few tens of degrees at most; the check is what stands between
+    /// it and the heading.
+    ///
+    /// And the compass had not been fused for
+    /// [`EstimatorConfig::sensor_timeout_us`] before its refusal began (it
+    /// was frozen, or absent): a refusal that starts right after a fused
+    /// sample is the compass's own jump (a disturbance), since the heading
+    /// cannot move by the gate between two compass samples.
+    fn hover_reset_allowed(&self) -> bool {
+        let Some(s) = self.mag_win.since() else {
+            return false;
+        };
+        let unfused_before = self.t_mag.is_none_or(|m| {
+            s >= m && s.duration_since(m).as_micros() >= self.cfg.sensor_timeout_us
+        });
+        unfused_before
+            && self.heading_obs.unobserved_since(s)
+            && self.mag_win.matches_model(&self.decl.field())
     }
 
     /// Turns the attitude about the world z so that the compass heading's

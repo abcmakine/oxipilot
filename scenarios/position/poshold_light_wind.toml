@@ -82,13 +82,12 @@ check = "max_pos_error_m"
 max = 4.0
 from_s = 11.0
 
-# The simulated field has a 4.4 degree declination (east 0.02 G of 0.26 G
-# horizontal) and the core does not correct for declination yet
-# (`mag_declination_rad` is 0, no world magnetic model): most of this
-# error is that offset, not noise.
+# The heading is true: the estimator takes the world magnetic model's
+# declination (6.1 degrees here, the simulated field's) at the GNSS origin
+# (DL-new-decl; 0.53 degree measured, 4.6 before).
 [[assert]]
 check = "max_heading_error_deg"
-max = 6.0
+max = 2.0
 from_s = 11.0
 
 # The climb stopped near 10 m and the height held.
