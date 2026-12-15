@@ -1142,6 +1142,35 @@ height unit about 30 flops (not measured).
   default firmware does not link the table (only `ekf-bench` calls it),
   so its size does not change.
 
+### E3b note: the live filter's barometer (interim, 2026-12-15)
+
+The PX4 comparison's finding 005 (a drifting barometer took the height,
+both height sources ended refused, the vehicle fell) was fixed in today's
+filter, not by porting E3b's height bias: the barometer is fused less an
+offset that only resets set (`core-estimator/src/height_aid.rs`,
+DL484). A slow drift is still followed for up to 7 s past the GNSS
+height's refusal; tracking it continuously, with the GNSS height as the
+reference as `EKF2_HGT_REF` does, stays with the port.
+
+### E5 notes (interim, 2026-12-15)
+
+E5 has not started; an interim step ahead of it applies the declination
+in today's estimator (DL481, the PX4 comparison's finding 001: the
+heading was magnetic, 3.3 degrees off the truth at the SIH origin).
+`core-estimator/src/declination.rs` follows decision 5's order as far as
+today's filter can: it has no Earth field states, so the model's value
+at the GNSS position comes first, then the parameter `EKF_MAG_DECL`
+(standing for EKF2's saved `EKF2_MAG_DECL`), then zero. A model value is
+applied when it differs from the one in use by more than a degree; the
+first one also turns the yaw by the change. What E5 still has to do
+here: write the filter's declination to the parameter on disarm, fuse
+the declination as an observation while the compass is the only heading
+aid (indoor flight), and the field checks against the model in the
+fusion itself (the interim uses the model's strength and inclination only
+to gate a heading reset in a GNSS-aided hover). E5's `ekf/mag.rs` takes
+the lookup from `declination.rs` or replaces it; the parameter keeps its
+name.
+
 ## 8. Decisions of the owner (2026-11-24, DL78)
 
 The owner answered the eight questions of the proposal and added a

@@ -8,10 +8,32 @@ use core_math::Se23;
 use core_types::{GnssFixType, SensorId};
 
 const G: f32 = 9.806_65;
-const FIELD: Vec3 = Vec3::new(0.26, 0.0, 0.37);
 const LAT0: i32 = 399_334_000;
 const LON0: i32 = 328_597_000;
 const ALT0: i32 = 938_000;
+
+/// The Earth field at the scenario's position (`LAT0`, `LON0`), NED,
+/// Gauss: the world magnetic model's, so the declination the filter takes
+/// from the model at the GNSS origin is the field's own.
+fn field() -> Vec3 {
+    let m = magmodel::lookup(LAT0, LON0);
+    let h = m.strength_gauss * libm::cosf(m.inclination_rad);
+    Vec3::new(
+        h * libm::cosf(m.declination_rad),
+        h * libm::sinf(m.declination_rad),
+        m.strength_gauss * libm::sinf(m.inclination_rad),
+    )
+}
+
+/// The default configuration with the declination at the scenario's
+/// position configured (`EKF_MAG_DECL`, the saved value): the filter has it
+/// before any GNSS position, and without one.
+fn cfg() -> EstimatorConfig {
+    EstimatorConfig {
+        mag_declination_rad: magmodel::lookup(LAT0, LON0).declination_rad,
+        ..EstimatorConfig::default()
+    }
+}
 
 /// Deterministic noise generator (no external dependency).
 struct Lcg(u32);
@@ -56,6 +78,8 @@ struct Scenario {
     gnss_vel_offset: Vec3,
     /// The receiver has a 2D fix only (no height).
     gnss_2d: bool,
+    /// Added to the barometer's altitude, m (a drifting barometer).
+    baro_offset_m: f32,
 }
 
 const DT_US: u64 = 1000;
@@ -81,6 +105,7 @@ impl Scenario {
             mag_off: false,
             gnss_vel_offset: Vec3::ZERO,
             gnss_2d: false,
+            baro_offset_m: 0.0,
         }
     }
 
@@ -125,12 +150,14 @@ impl Scenario {
             t,
             id: SensorId(0),
             field_gauss: self.mag_override.unwrap_or(
-                self.truth.q.rotate_inv(self.mag_disturbance.rotate(FIELD))
+                self.truth
+                    .q
+                    .rotate_inv(self.mag_disturbance.rotate(field()))
                     + self.mag_offset_body
                     + mn,
             ),
         }];
-        let alt = -self.truth.p.z + bn + 938.0;
+        let alt = -self.truth.p.z + bn + 938.0 + self.baro_offset_m;
         let baro = [BaroSample {
             t,
             id: SensorId(0),
@@ -317,7 +344,7 @@ fn gnss_jacobians_match_the_numerical_derivative() {
 fn starts_when_still_with_correct_tilt_and_yaw() {
     let q = Quat::from_euler(0.1, -0.05, 1.0);
     let mut sc = Scenario::new(q, Vec3::new(0.004, -0.003, 0.002), Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 150);
     assert!(
         !est.is_initialized(),
@@ -338,7 +365,7 @@ fn starts_when_still_with_correct_tilt_and_yaw() {
 #[test]
 fn does_not_start_while_moving() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     for _ in 0..1000 {
         let _ = sc.step(&mut est, Vec3::new(0.0, 0.0, 1.0), Vec3::ZERO);
     }
@@ -348,7 +375,7 @@ fn does_not_start_while_moving() {
 
 #[test]
 fn initialization_without_a_magnetometer_has_invalid_heading_and_valid_tilt() {
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     for k in 0..300u64 {
         let t = Timestamp::from_micros(k * DT_US);
         let imu = [ImuSample {
@@ -382,7 +409,7 @@ fn no_compass_bench(yaw_true: f32) -> (Scenario, Estimator) {
     let mut sc = Scenario::new(q, bg, ba, true);
     sc.mag_off = true;
     sc.gnss_off = true;
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     est.set_ground_hint(true);
     (sc, est)
 }
@@ -434,7 +461,7 @@ fn a_compass_at_the_start_aligns_the_yaw_at_once() {
     let q = Quat::from_euler(0.02, -0.01, 2.0);
     let mut sc = Scenario::new(q, Vec3::ZERO, Vec3::ZERO, false);
     sc.gnss_off = true;
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 300);
     assert!(est.yaw_aligned());
     assert!(est.state(sc.t()).flags.heading_valid);
@@ -472,7 +499,7 @@ fn without_a_compass_gnss_at_rest_does_not_turn_the_heading() {
     let q = Quat::from_euler(0.03, 0.02, 0.9);
     let mut sc = Scenario::new(q, Vec3::new(0.003, 0.002, -0.001), Vec3::ZERO, true);
     sc.mag_off = true;
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     est.set_ground_hint(true);
     sc.run(&mut est, 2000);
     let start = est_yaw(&est);
@@ -493,7 +520,7 @@ fn without_a_compass_gnss_in_motion_corrects_the_heading_but_does_not_align_it()
     let q = Quat::from_euler(0.0, 0.0, 0.9);
     let mut sc = Scenario::new(q, Vec3::ZERO, Vec3::ZERO, false);
     sc.mag_off = true;
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 2000);
     assert!(est.is_initialized() && !est.yaw_aligned());
     for k in 0..20_000u32 {
@@ -522,7 +549,7 @@ fn bias_converges_and_covariance_stays_healthy_over_a_long_still_run() {
     let bg = Vec3::new(0.006, -0.004, 0.003);
     let ba = Vec3::new(0.05, -0.04, 0.08);
     let mut sc = Scenario::new(Quat::from_euler(0.02, 0.03, -0.7), bg, ba, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 60_000);
     assert!(est.is_initialized());
     let e = est.nav.bg - bg;
@@ -531,7 +558,13 @@ fn bias_converges_and_covariance_stays_healthy_over_a_long_still_run() {
     // cannot be told apart from tilt).
     assert!((est.nav.ba.z - ba.z).abs() < 0.03, "{:?}", est.nav.ba);
     assert!(heading_error(&est, &sc.truth) < 0.02);
-    assert!(est.nav.p.max_abs() < 1.0 && est.nav.v.max_abs() < 0.2);
+    assert!(
+        est.nav.p.max_abs() < 1.0 && est.nav.v.max_abs() < 0.2,
+        "{:?} {:?} {}",
+        est.nav.p,
+        est.nav.v,
+        est.baro_bias_m()
+    );
     let p = est.covariance();
     assert_eq!(p.asymmetry(), 0.0, "covariance is not symmetric");
     assert!(
@@ -550,7 +583,7 @@ fn tracks_constant_acceleration_motion() {
         Vec3::ZERO,
         true,
     );
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     // 1 m/s² acceleration to the north for 10 s and slow yaw rotation.
     for _ in 0..10_000 {
@@ -570,7 +603,7 @@ fn tracks_constant_acceleration_motion() {
 #[test]
 fn nan_sample_does_not_enter_the_filter() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 1000);
     let once = est.nav;
     let t = Timestamp::from_micros(1_000_500);
@@ -613,7 +646,7 @@ fn nan_sample_does_not_enter_the_filter() {
 #[test]
 fn corrupt_covariance_reports_divergence_and_resets() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 1000);
     assert!(est.is_initialized());
     let _ = est.cov.set(IV, IP, f32::NAN);
@@ -631,7 +664,7 @@ fn corrupt_covariance_reports_divergence_and_resets() {
 #[test]
 fn position_resets_when_gnss_is_rejected_continuously() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     // The GNSS solution suddenly jumps 1 km (e.g. spoofed signal or receiver fault).
     sc.gnss_offset = Vec3::new(1000.0, 0.0, 0.0);
@@ -669,7 +702,7 @@ fn position_resets_when_gnss_is_rejected_continuously() {
 #[test]
 fn a_2d_fix_reset_keeps_the_height_and_its_uncertainty() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     // The receiver drops to 2D and jumps 1 km north; its altitude field
     // (meaningless in 2D) is 50 m off.
@@ -700,7 +733,7 @@ fn a_refused_position_is_flown_on_the_fused_velocity_with_a_growing_uncertainty(
     // ADR-0037 (PX4 EKF2): a GNSS jump the gate refuses while its velocity
     // still fuses keeps the position valid; its uncertainty grows honestly.
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     let before = est.horizontal_pos_var();
     sc.gnss_offset = Vec3::new(15.0, 0.0, 0.0);
@@ -721,7 +754,7 @@ fn a_refused_position_is_flown_on_the_fused_velocity_with_a_growing_uncertainty(
 #[test]
 fn without_any_gnss_the_position_is_valid_for_the_dead_reckoning_time_only() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     sc.gnss_off = true;
     // The last fix was at most 0.1 s before; 4.8 s later still valid.
@@ -742,7 +775,7 @@ fn a_receiver_whose_position_and_velocity_are_both_refused_ends_the_dead_reckoni
     // Not silence: the estimate contradicts a receiver that keeps
     // reporting (a wrong heading), so it is not flown on for 5 s.
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     sc.gnss_offset = Vec3::new(40.0, 0.0, 0.0);
     sc.gnss_vel_offset = Vec3::new(5.0, 0.0, 0.0);
@@ -756,7 +789,7 @@ fn a_receiver_whose_position_and_velocity_are_both_refused_ends_the_dead_reckoni
 #[test]
 fn the_position_uncertainty_check_has_hysteresis() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     assert!(est.state(sc.t()).flags.horizontal_position_valid);
     let set_sd = |est: &mut Estimator, sd: f32| {
@@ -793,7 +826,7 @@ fn same_input_same_estimate() {
             Vec3::ZERO,
             true,
         );
-        let mut est = Estimator::new(EstimatorConfig::default());
+        let mut est = Estimator::new(cfg());
         sc.run(&mut est, 3000);
         est.state(sc.t())
     };
@@ -845,7 +878,7 @@ fn a_disturbed_magnetometer_is_rejected_and_does_not_turn_the_heading() {
     // refused by the innovation gate; the heading follows the gyro and no
     // reset happens before the 5 s limit.
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     assert!(heading_error(&est, &sc.truth) < 0.05);
     sc.mag_disturbance = Quat::from_rotvec(Vec3::new(0.0, 0.0, 1.05));
@@ -869,7 +902,7 @@ fn a_disturbed_magnetometer_is_rejected_and_does_not_turn_the_heading() {
 #[test]
 fn a_non_finite_or_zero_magnetometer_reading_does_not_enter_the_filter() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     for bad in [
         Vec3::new(f32::NAN, 0.0, 0.3),
@@ -889,7 +922,7 @@ fn a_non_finite_or_zero_magnetometer_reading_does_not_enter_the_filter() {
 fn heading_resets_when_the_magnetometer_is_rejected_continuously() {
     use core_math::QuatExt;
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     assert!(heading_error(&est, &sc.truth) < 0.05);
     // Heading is off by 90° (e.g. wrong initialization next to an iron structure before takeoff).
@@ -934,7 +967,7 @@ fn heading_resets_when_the_magnetometer_is_rejected_continuously() {
 #[test]
 fn gyro_saturation_invalidates_attitude_then_it_converges_again() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     assert!(est.state(sc.t()).flags.supports_attitude_control());
     // Clipped for 20 ms (e.g. a hard impact): the driver says so.
@@ -982,7 +1015,7 @@ fn still_sample(est: &mut Estimator, step_us: u64, stamp_us: u64) {
 #[test]
 fn a_silent_imu_is_silent_after_50_ms_and_its_attitude_stale_after_a_second() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     assert!(est.imu_silent(sc.t()), "never seen is silent");
     sc.run(&mut est, 5000);
     let last = sc.k - 1;
@@ -1008,7 +1041,7 @@ fn a_silent_imu_is_silent_after_50_ms_and_its_attitude_stale_after_a_second() {
 fn a_short_gap_at_rest_keeps_the_attitude_and_a_long_one_does_not() {
     let gap = |ms: u64| {
         let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-        let mut est = Estimator::new(EstimatorConfig::default());
+        let mut est = Estimator::new(cfg());
         sc.run(&mut est, 5000);
         assert!(est.state(sc.t()).flags.supports_attitude_control());
         sc.k += ms;
@@ -1042,7 +1075,7 @@ fn a_short_gap_at_rest_keeps_the_attitude_and_a_long_one_does_not() {
 /// sample after the gap, and how many ms it then takes to be valid again.
 fn gap_in_a_turn(w0: f32, w1: f32, gap_ms: u64) -> (bool, Option<u64>) {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 5000);
     sc.truth.v = Vec3::new(5.0, 0.0, 0.0);
     let circ = |sc: &Scenario, w: f32| Vec3::new(-w * sc.truth.v.y, w * sc.truth.v.x, 0.0);
@@ -1106,7 +1139,7 @@ fn after_a_long_gap_in_a_turn_the_attitude_is_back_within_a_quarter_second() {
 #[test]
 fn a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 2000);
     let now = sc.k * DT_US;
     let before = est.nav;
@@ -1129,7 +1162,7 @@ fn a_sample_stamped_in_the_future_is_refused_and_does_not_mute_the_imu() {
 #[test]
 fn a_stamp_that_does_not_advance_is_not_a_sign_of_life() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 2000);
     let last = (sc.k - 1) * DT_US;
     // A driver that repeats its last sample for ever: silent after 50 ms,
@@ -1146,7 +1179,7 @@ fn a_stamp_that_does_not_advance_is_not_a_sign_of_life() {
 #[test]
 fn a_restart_of_the_filter_does_not_forget_when_the_imu_answered() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 2000);
     let _ = est.cov.set(0, 0, f32::NAN);
     let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
@@ -1234,7 +1267,7 @@ fn covariance_every_fourth_sample_matches_every_sample() {
         );
         let mut est = Estimator::new(EstimatorConfig {
             cov_every_n_imu: k,
-            ..EstimatorConfig::default()
+            ..cfg()
         });
         sc.run(&mut est, 5000);
         for _ in 0..10_000 {
@@ -1298,7 +1331,7 @@ fn waiting_weight(est: &Estimator) -> i32 {
 #[test]
 fn sources_that_arrive_together_fuse_one_per_step() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 400);
     assert!(est.is_initialized());
     let mut most_waiting = 0;
@@ -1323,7 +1356,7 @@ fn sources_that_arrive_together_fuse_one_per_step() {
 #[test]
 fn a_waiting_source_is_served_within_a_few_steps() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, false);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     sc.run(&mut est, 401);
     // Step 400 brought a fix, a barometer and a magnetometer sample. Up
     // to step 409 nothing new arrives: all of it must be fused by then
@@ -1336,7 +1369,7 @@ fn a_waiting_source_is_served_within_a_few_steps() {
 #[test]
 fn fusions_do_not_starve_the_covariance_prediction() {
     let mut sc = Scenario::new(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, true);
-    let cfg = EstimatorConfig::default();
+    let cfg = cfg();
     let mut est = Estimator::new(cfg);
     sc.run(&mut est, 400);
     for _ in 0..2000 {
@@ -1372,7 +1405,7 @@ fn a_gyro_clipped_at_its_full_scale_is_saturation_not_a_rotation() {
     // only the driver can tell it clipped.
     let clipped = f32::from(i16::MAX) / 16.384 * core::f32::consts::PI / 180.0;
     assert!(clipped < 35.0);
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     est.set_ground_hint(true);
     let mut t0 = 0;
     on_the_floor(&mut est, &mut t0, 5000, 0, Vec3::ZERO, false);
@@ -1428,7 +1461,7 @@ fn a_clipped_accelerometer_sample_is_trusted_less_and_is_not_still() {
     // A hard touchdown: 10 ms at the full scale of a 16 g part. The same
     // samples unflagged (a wider part that did not clip) are believed.
     let run = |clipped: bool| {
-        let mut est = Estimator::new(EstimatorConfig::default());
+        let mut est = Estimator::new(cfg());
         est.set_ground_hint(true);
         let mut t0 = 0;
         floor_accel(&mut est, &mut t0, 5000, Vec3::new(0.0, 0.0, -G), false);
@@ -1456,7 +1489,7 @@ fn the_same_rate_unclipped_is_a_rotation_whatever_the_range() {
     // A wider-range gyro (or one that did not clip) reading 2000 deg/s:
     // integrated as it is, the core assumes no full scale. 5 ms at
     // 34.9 rad/s is 0.17 rad of pitch (one sample either way: 0.035).
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     est.set_ground_hint(true);
     let mut t0 = 0;
     on_the_floor(&mut est, &mut t0, 5000, 0, Vec3::ZERO, false);
@@ -1476,7 +1509,7 @@ fn the_same_rate_unclipped_is_a_rotation_whatever_the_range() {
 /// below the start for `n` ms, ground effect `expected` meanwhile. The
 /// height estimate at the end, m above the start.
 fn baro_low(expected: bool, low_m: f32, n: u64) -> f32 {
-    let mut est = Estimator::new(EstimatorConfig::default());
+    let mut est = Estimator::new(cfg());
     let p = |h: f32| 101_325.0 * libm::powf(1.0 - 2.255_77e-5 * h, 5.255_88);
     let mut start = 0.0;
     let mut height = 0.0;
@@ -1532,5 +1565,8 @@ fn rotor_wash_on_the_barometer_is_not_followed_while_ground_effect_is_expected()
     assert!(high > 0.5, "high {high}");
 }
 
+mod baro_drift;
+mod declination;
+mod mag_frozen;
 mod mag_reset;
 mod turned_by_hand;
