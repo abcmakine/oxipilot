@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	51073 insns	163134 bytes	219 functions
+# total	51142 insns	163358 bytes	219 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -99,7 +99,7 @@ fn	74	202	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::position_
 fn	286	904	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition
 fn	198	616	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
 fn	141	408	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
-fn	6397	21580	0	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control
+fn	6466	21804	0	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control
 fn	15	40	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle
 fn	1201	4220	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
 fn	190	652	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
