@@ -1142,6 +1142,16 @@ height unit about 30 flops (not measured).
   default firmware does not link the table (only `ekf-bench` calls it),
   so its size does not change.
 
+### E3b note: the live filter's barometer (interim, 2026-12-15)
+
+The PX4 comparison's finding 005 (a drifting barometer took the height,
+both height sources ended refused, the vehicle fell) was fixed in today's
+filter, not by porting E3b's height bias: the barometer is fused less an
+offset that only resets set (`core-estimator/src/height_aid.rs`,
+DL-new-baro). A slow drift is still followed for up to 7 s past the GNSS
+height's refusal; tracking it continuously, with the GNSS height as the
+reference as `EKF2_HGT_REF` does, stays with the port.
+
 ### E5 notes (interim, 2026-12-15)
 
 E5 has not started; an interim step ahead of it applies the declination

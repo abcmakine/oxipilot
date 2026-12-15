@@ -153,6 +153,7 @@ impl Estimator {
         wrap_pi(-r)
     }
 
+    /// The barometer, less its offset ([`crate::height_aid`]).
     pub(crate) fn fuse_baro(&mut self, t: Timestamp, alt_m: f32) {
         let Some(base) = self.baro_ref_m else {
             // There was no barometer at initialization: the reference is set at the first sample
@@ -160,13 +161,16 @@ impl Estimator {
             self.baro_ref_m = Some(alt_m + self.nav.p.z);
             return;
         };
-        let z = -(alt_m - base);
+        let h = alt_m - base;
+        self.height.baro_h_m = Some(h);
+        let sd = self.cfg.baro_noise_m;
+        let gnss_ref = self.recent(self.height.t_gnss_hgt, t);
+        let z = -(h - self.height.offset_m);
         let mut r = self.nav.p.z - z;
         // Ground effect (HL1, PX4 EKF2 and ArduPilot EKF3): rotor wash
         // raises the pressure, the barometer reads low, the innovation is
         // negative. A negative one is believed only beyond the dead zone.
         let dz = self.cfg.gnd_effect_dead_zone_m;
-        let sd = self.cfg.baro_noise_m;
         if dz > 0.0 && self.in_ground_effect(t) && r < -sd {
             // PX4's dead zone (an innovation inside it fuses as zero,
             // beyond it shifted by its width), but, as ArduPilot does, one
@@ -183,6 +187,19 @@ impl Estimator {
         if self.fuse_scalar(&pos_row(&self.nav, 2), r, sd * sd, &mut dx) {
             self.apply(&dx);
             self.t_vert = Some(t);
+            self.height.baro_reject_since = None;
+            return;
+        }
+        // Refused while the GNSS height fuses: after a second the
+        // barometer is re-anchored to the GNSS height (the filter's, which
+        // may still be on its way there, plus the GNSS heights' mean
+        // innovation), not refused for good.
+        let first = *self.height.baro_reject_since.get_or_insert(t);
+        if gnss_ref
+            && t >= first
+            && t.duration_since(first).as_micros() >= self.cfg.sensor_timeout_us
+        {
+            self.height.anchor(-self.nav.p.z + self.height.gnss_innov_m);
         }
     }
 
@@ -306,10 +323,16 @@ impl Estimator {
         self.apply(&dx);
         if dims == 3 && ok[2] {
             self.t_vert = Some(t);
+            self.height.t_gnss_hgt = Some(t);
+            self.height.on_gnss_height(rp.z);
+            self.height.gnss_hgt_reject_since = None;
         }
         if ok[0] && ok[1] {
             self.t_gnss_pos = Some(t);
             self.gnss_reject_since = None;
+            if dims == 3 && !ok[2] {
+                return self.gnss_height_refused(t, y.z, g, pos_sd_v, vel_sd);
+            }
             return None;
         }
         // The reset time counts from the last position fused, not from the
@@ -356,6 +379,47 @@ impl Estimator {
             self.t_vert = Some(t);
         }
         Some(self.nav.p - before)
+    }
+
+    /// A 3D fix whose horizontal position fused and whose height was
+    /// refused. After `gnss_reset_after_us` of refused heights (from the
+    /// last fused one) the height and the vertical velocity are reset to
+    /// the fix and the barometer is anchored to it ([`crate::height_aid`]);
+    /// `Some(new minus old position)` then, only its down part non-zero.
+    fn gnss_height_refused(
+        &mut self,
+        t: Timestamp,
+        y_d: f32,
+        g: &GnssFix,
+        pos_sd_v: f32,
+        vel_sd: f32,
+    ) -> Option<Vec3> {
+        let first = *self.height.gnss_hgt_reject_since.get_or_insert(t);
+        let since = self.height.t_gnss_hgt.map_or(first, |l| l.min(first));
+        if t < since
+            || t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us
+            || !g.vel_ned_mps.z.is_finite()
+            || !y_d.is_finite()
+        {
+            return None;
+        }
+        let before = self.nav.p.z;
+        self.nav.p.z = y_d;
+        self.nav.v.z = g.vel_ned_mps.z;
+        for i in [IP + 2, IV + 2] {
+            for j in 0..N {
+                let _ = self.cov.set(i, j, 0.0);
+                let _ = self.cov.set(j, i, 0.0);
+            }
+        }
+        let _ = self.cov.set(IP + 2, IP + 2, pos_sd_v * pos_sd_v);
+        let _ = self.cov.set(IV + 2, IV + 2, vel_sd * vel_sd);
+        self.height.gnss_innov_m = 0.0;
+        self.height.anchor(-self.nav.p.z);
+        self.height.t_gnss_hgt = Some(t);
+        self.height.gnss_hgt_reject_since = None;
+        self.t_vert = Some(t);
+        Some(Vec3::new(0.0, 0.0, self.nav.p.z - before))
     }
 
     /// GNSS velocity of a fix whose position was fused a step earlier.

@@ -118,6 +118,7 @@ pub mod declination;
 pub mod ekf;
 mod fusion;
 pub mod heading_obs;
+pub mod height_aid;
 pub mod mag_check;
 pub mod mag_frozen;
 pub mod magmodel;
@@ -281,6 +282,8 @@ pub struct Estimator {
     heading_obs: heading_obs::HeadingObs,
     /// The declination in use ([`declination`]).
     decl: declination::Declination,
+    /// The barometer's bias against the GNSS height ([`height_aid`]).
+    height: height_aid::HeightAid,
     /// A heading source has set the yaw (PX4's `yaw_align`).
     yaw_aligned: bool,
     /// The yaw is not aligned and not observable this step (PX4's
@@ -433,6 +436,7 @@ impl Estimator {
             mag_frozen: mag_frozen::FrozenCheck::EMPTY,
             heading_obs: heading_obs::HeadingObs::EMPTY,
             decl: declination::Declination::new(cfg.mag_declination_rad),
+            height: height_aid::HeightAid::EMPTY,
             yaw_aligned: false,
             yaw_held: true,
             cov_from: Nav::ZERO,
@@ -789,6 +793,14 @@ impl Estimator {
                 *v = (*v).min(t);
             }
         }
+        self.height.reanchor(t);
+    }
+
+    /// The barometer's bias against the GNSS height, m ([`height_aid`]):
+    /// its height less the filter's.
+    #[must_use]
+    pub const fn baro_bias_m(&self) -> f32 {
+        self.height.baro_bias_m()
     }
 
     /// How long ago the IMU last gave a usable sample, µs, at the step time

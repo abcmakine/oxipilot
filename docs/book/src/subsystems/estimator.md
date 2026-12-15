@@ -139,11 +139,12 @@ Jacobians are analytic and checked against numeric derivatives in tests
 
 ## Resets and the setpoints
 
-Two resets keep the filter running but move its estimate at once:
+Three resets keep the filter running but move its estimate at once:
 
 | Reset | When | `Report` |
 |---|---|---|
 | Position (and velocity) to GNSS | a GNSS position refused by the gate `gnss_reset_after_us` (7 s, PX4 `reset_timeout_max`) after the last one fused (ADR-0037; at once after a longer outage); a 2D fix resets north and east only, the height, the down velocity and their covariance kept (DL464) | `diverged`, `pos_reset_ned_m`: new minus old position, NED, m; `Event::PositionReset { moved_m }` (until 2026-12-02 `EstimatorDiverged`) |
+| Height to GNSS | a 3D fix whose horizontal position fuses but whose height has been refused for `gnss_reset_after_us` (7 s after the last fused height); the height, the down velocity and their covariance are set from the fix, the barometer's offset with them (see [Barometer offset](#barometer-offset), DL-new-baro) | `diverged`, `pos_reset_ned_m` with only its down part non-zero (the hold heights follow it); `Event::PositionReset` |
 | Heading to the compass | the compass refused for at least `mag_reset_after_us` (5 s) and believable then (see [Compass heading reset](#compass-heading-reset)), or its first sample after a start without one (it aligns the yaw, see [Heading alignment](#heading-alignment)) | `heading_reset`, `heading_delta_rad`: new minus old yaw, wrapped; `Event::HeadingReset { delta_deg }` |
 
 The vehicle did not move; the estimate did. So the core carries the delta
@@ -178,6 +179,39 @@ was invalid a second after the jump and AltHold drifted). Tests:
 `position_resets_when_gnss_is_rejected_continuously`,
 `heading_resets_when_the_magnetometer_is_rejected_continuously` (the
 deltas), `a_position_reset_moves_the_held_point_with_the_estimate_not_home`.
+
+### Barometer offset
+
+The barometer, fused at its rate with `baro_noise_m`, leads the height;
+the GNSS height (10 Hz, its `v_acc`) follows. Until 2026-12-15 a
+barometer whose offset drifted took the height with it: in the PX4
+comparison (finding 005, 120 Pa over 24 s in a hover at 10 m) the GNSS
+height was refused from 4 m on, and when the offset ended the barometer
+was refused too; nothing gave the height, SafetyOverride, and the vehicle
+fell from 4 m. Now (`height_aid.rs`, DL-new-baro) the barometer is fused
+less an offset, `Estimator::baro_bias_m`, which two resets set:
+
+- the height reset to GNSS above (a fix whose height is refused for 7 s
+  while its horizontal position fuses) sets it so that the barometer
+  agrees with the new height;
+- a barometer refused for `sensor_timeout_us` (1 s) while the GNSS
+  height fuses is re-anchored to the GNSS height (the filter's plus the
+  mean of the last five or so GNSS height innovations): an offset that
+  jumps or ends is taken.
+
+A slow drift is still followed until the GNSS height has been refused
+for 7 s: in the test's ramp of 10 m over 20 s the height error reached
+9.6 m before the reset brought it to 1.3 m (the GNSS frame's offset at
+that seed); what the resets fix is that it no longer stays off, and no
+longer leaves both sources refused. The offset
+is not tracked continuously: EKF2 does that, with the GNSS height as its
+reference by default, and the EKF2 port has it (E3b below). Tried here, a
+bias measured against the filter's height walked 1.5 m in a minute at
+rest (the barometer was its own reference), and one measured against
+each fix moved the height into the GNSS frame (its origin is one fix).
+Tests: `a_drifting_barometer_does_not_pull_the_height_away_from_a_healthy_gnss_for_good`
+and `after_a_refused_barometer_the_height_recovers_from_gnss` (the
+finding's ramp; without the resets the height stays 9.4 m off).
 
 ## Dead reckoning: how long the position stays valid (ADR-0037)
 

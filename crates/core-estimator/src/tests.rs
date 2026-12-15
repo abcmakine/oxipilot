@@ -78,6 +78,8 @@ struct Scenario {
     gnss_vel_offset: Vec3,
     /// The receiver has a 2D fix only (no height).
     gnss_2d: bool,
+    /// Added to the barometer's altitude, m (a drifting barometer).
+    baro_offset_m: f32,
 }
 
 const DT_US: u64 = 1000;
@@ -103,6 +105,7 @@ impl Scenario {
             mag_off: false,
             gnss_vel_offset: Vec3::ZERO,
             gnss_2d: false,
+            baro_offset_m: 0.0,
         }
     }
 
@@ -154,7 +157,7 @@ impl Scenario {
                     + mn,
             ),
         }];
-        let alt = -self.truth.p.z + bn + 938.0;
+        let alt = -self.truth.p.z + bn + 938.0 + self.baro_offset_m;
         let baro = [BaroSample {
             t,
             id: SensorId(0),
@@ -555,7 +558,13 @@ fn bias_converges_and_covariance_stays_healthy_over_a_long_still_run() {
     // cannot be told apart from tilt).
     assert!((est.nav.ba.z - ba.z).abs() < 0.03, "{:?}", est.nav.ba);
     assert!(heading_error(&est, &sc.truth) < 0.02);
-    assert!(est.nav.p.max_abs() < 1.0 && est.nav.v.max_abs() < 0.2);
+    assert!(
+        est.nav.p.max_abs() < 1.0 && est.nav.v.max_abs() < 0.2,
+        "{:?} {:?} {}",
+        est.nav.p,
+        est.nav.v,
+        est.baro_bias_m()
+    );
     let p = est.covariance();
     assert_eq!(p.asymmetry(), 0.0, "covariance is not symmetric");
     assert!(
@@ -1556,6 +1565,7 @@ fn rotor_wash_on_the_barometer_is_not_followed_while_ground_effect_is_expected()
     assert!(high > 0.5, "high {high}");
 }
 
+mod baro_drift;
 mod declination;
 mod mag_frozen;
 mod mag_reset;
