@@ -218,6 +218,18 @@ fn blind_landing(
     accel: impl Fn(u64, f32) -> f32,
     until: u64,
 ) -> (Option<u64>, f32, f32, Autopilot) {
+    blind_landing_from(None, accel, until, u64::MAX)
+}
+
+/// [`blind_landing`] with `last_height_m` as the last valid height above
+/// home (`None`: never known); the lowest command counts only the steps
+/// before `air_until`.
+fn blind_landing_from(
+    last_height_m: Option<f32>,
+    accel: impl Fn(u64, f32) -> f32,
+    until: u64,
+    air_until: u64,
+) -> (Option<u64>, f32, f32, Autopilot) {
     let mut a = Autopilot::new(Config::sitl());
     let one = |a: &mut Autopilot, k: u64, g: f32| {
         let ts = t(k * 1000);
@@ -244,6 +256,7 @@ fn blind_landing(
     r.channel_count = 4;
     a.rc = Some(r);
     a.rc_t = Some(t(1_000_000));
+    a.last_height_m = last_height_m;
     let (mut lo, mut hi) = (f32::INFINITY, 0.0f32);
     let mut started = None;
     let mut share = 1.0;
@@ -260,34 +273,54 @@ fn blind_landing(
             continue;
         }
         started.get_or_insert(k);
-        lo = lo.min(mean);
+        if k < air_until {
+            lo = lo.min(mean);
+        }
         hi = hi.max(mean);
     }
     (None, lo, hi, a)
 }
 
 #[test]
-fn a_landing_without_a_height_holds_a_sink_thrust_in_the_air_until_its_bound() {
+fn a_landing_without_a_height_holds_a_sink_thrust_in_the_air_past_its_bound() {
     // In the air the accelerometer reads thrust over mass: below hover,
-    // never the floor's 1 g.
-    let (took, lo, hi, a) = blind_landing(|_, share| share * G, 70_000);
+    // never the floor's 1 g. No height was ever known: the 60 s bound
+    // passes, and the final ramp to idle is called off each time the
+    // force falls with it (DL488): no idle while airborne.
+    let (took, lo, hi, a) = blind_landing(|_, share| share * G, 80_000);
+    assert_eq!(took, None, "still flying 78.5 s after the failsafe");
+    assert!(a.mode().allows_armed() && !a.landed);
     let hover = a.hover.get();
-    let idle = motor_idle(&a.params);
-    // Between 2 sigma of a valid hover estimate below and above it until
-    // the bound, then the final ramp to idle.
     let band = 2.0 * blind::HOVER_SIGMA;
     assert!(hi <= hover + band + 0.01, "highest {hi}");
-    let took = took.expect("the bound ends it");
-    // No height was ever known: the 60 s bound, then hover to idle in 5 s
-    // from where it was, at most 2 sigma above hover.
-    let ramp_max_ms = (hover + band - idle) / ((hover - idle) / 5.0) * 1000.0;
-    #[allow(clippy::cast_precision_loss, reason = "test")]
-    let took_ms = took as f32;
-    assert!(
-        took_ms >= 60_000.0 && took_ms <= 60_000.0 + ramp_max_ms + 100.0,
-        "disarmed {took_ms} ms after the failsafe"
+    let (_, floor) = blind::BlindDescent::sink_range(hover);
+    assert!(lo > floor - 0.05, "lowest {lo}, sink floor {floor}");
+}
+
+#[test]
+fn a_wrong_last_height_does_not_cut_the_thrust_in_the_air_when_its_bound_runs_out() {
+    // Finding 005: the last valid height read 1.3 m where the vehicle was
+    // 10.1 m up (a drifting barometer, 8.8 m low). Its bound (1.5 x 1.3 m
+    // at the landing speed, plus 5 s) runs out long before the ground.
+    // The sink thrust stays until the floor carries the vehicle at 40 s;
+    // then the final ramp, which the floor does not call off, ends it.
+    let touch = 1500 + 40_000;
+    let (took, lo, _, a) = blind_landing_from(
+        Some(1.3),
+        |k, share| if k < touch { share * G } else { G },
+        touch + 10_000,
+        touch,
     );
-    assert!(lo > idle - 1e-3, "lowest {lo}");
+    let (_, floor) = blind::BlindDescent::sink_range(a.hover.get());
+    assert!(
+        lo > floor - 0.05,
+        "lowest in the air {lo}, sink floor {floor}"
+    );
+    let took = took.expect("disarmed on the floor");
+    assert!(
+        (40_000..46_500).contains(&took),
+        "disarmed {took} ms after the failsafe (touchdown at 40 000)"
+    );
 }
 
 #[test]
