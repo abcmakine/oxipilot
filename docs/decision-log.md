@@ -541,3 +541,5 @@ marked "not used" was not used on `main` when the log was split
 | DL476 | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
 | DL477 | 2026-12-11 | Worker | The platform layer never depends on `oxi-drivers`: the H7 FRAM parameter store moves to the firmware (`param_fram.rs`) |
 | DL478 | 2026-12-11 | Worker | Firmware `src/`: thin crate roots, one folder per target mounted as `crate::target`, explicit imports, `build.rs` split into `build/memory.rs` and `build/placement.rs` |
+| DL-new-px4compare | 2026-12-15 | Owner | Comparison with PX4 SITL (SIH, WSL) in a harness outside the repository; confirmed bugs fixed without waiting |
+| DL-new-gnss2d | 2026-12-15 | Owner | A 2D GNSS fix keeps the horizontal position in use (PX4 refuses it): a deliberate difference |

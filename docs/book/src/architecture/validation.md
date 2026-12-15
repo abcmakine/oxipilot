@@ -9,6 +9,7 @@ Plan §6.5 names four tools. Status:
 | **Replay** (`replay`) | A logged flight re-runs in the core and gives the same outputs | In use; the log header carries the whole `Config` (ADR-0006) |
 | **SIH** (physics on the MCU) | The core on the real MCU without sensors | Not yet (`sim-physics` is already `no_std` for it) |
 | **HIL** (`platform-hil`) | Real MCU, host physics over a link | ADR-0055 (PX4's HITL): the parameter `SYS_HITL` 1 in the flight image; the messages are in `oxi-mavlink` (HL1), the platform layer and the firmware switch are not yet written |
+| **Comparison with PX4** (outside the repository) | The core's inputs and outputs against PX4's on the same flights, layer by layer, and the same scenarios closed loop | In use since 2026-12-15 (DL-new-px4compare): PX4 SITL with its SIH physics, in `Desktop\oxipilot-compare`; findings come back as fixes in this repository |
 | **Bench on hardware** | Drivers, timing, storage on a real board | GEPRC F405; boot bench and step timing reported over MAVLink |
 
 ## The plants
@@ -110,6 +111,41 @@ plant share their numbers but not their code: the integration, the
 atmosphere, the axes of lift and drag, the servo lag and the hand are
 JSBSim's or the adapter's, so a controller that only flies because of a
 quirk of our plant shows here.
+
+## Comparison with PX4 SITL
+
+The core is held against PX4 itself, not only against a physics model.
+The harness lives outside this repository, in a folder of its own
+(`Desktop\oxipilot-compare` on the owner's machine), so nothing it builds
+or writes touches the project's files; it reads the core's crates by
+path and builds into its own target folder (DL-new-px4compare).
+
+- **PX4** is built from source as SITL (`px4_sitl_default`) in WSL 2
+  (Ubuntu 24.04) and flown with its SIH physics, no Gazebo. PX4 runs as
+  a black box: only its logs, its message definitions and its parameter
+  metadata are read (the reads are in `docs/clean-room-policy.md`).
+- **Open loop.** A ULog reader written for the harness takes the IMU,
+  barometer, magnetometer, GNSS, battery and commands PX4 saw and feeds
+  them to `Autopilot::step`. The estimator is compared against SIH's
+  truth and against EKF2; each control layer (attitude, rate, mixer) is
+  given PX4's own state and set points, so a difference belongs to that
+  layer alone; mode and failsafe decisions are compared by time.
+- **Closed loop.** The same scenario flies on our plant, matched to SIH's
+  vehicle (mass, inertia, arms, thrust, drag, motor lag) and to the
+  sensor noise measured in SIH's log, with PX4's commands, wind, offsets
+  and injected failures replayed at the same times.
+- **Scope.** Every vehicle class PX4's SIH has (quad, hex, airplane,
+  tailsitter, standard VTOL, rover); the classes this project has not
+  built yet keep PX4's logs as reference curves. Conditions: wind and
+  gusts, sensor noise and bias, GNSS loss and 2D fixes, compass
+  interference and a frozen compass, barometer drift, RC loss, low
+  battery, fence breach, missions. Each board's build configuration
+  (state set, loop rate, compiled functions) is run as its own case.
+- **What comes back.** A confirmed bug becomes a fix here, with its own
+  decision row and tests; a deliberate difference from PX4 is recorded
+  as a decision. A closed-loop result rests on our plant matching SIH,
+  so a finding that only shows there is confirmed in HIL before it is
+  called settled.
 
 ## Determinism
 
