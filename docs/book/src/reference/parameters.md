@@ -83,6 +83,8 @@ the class's name.
 | `TKO_ALT_MAX` | float | 2.5 | 0.1 .. 50 | m | no | multirotor | Take-off height: a take-off command (MAVLink NAV_TAKEOFF) that gives no height (NaN) climbs to this height above the ground reference; one that gives a height climbs to that, below the fence ceiling (PX4 MIS_TAKEOFF_ALT) |
 | `LAND_SLOW_ALT` | float | 10 | 0 .. 122 | m | no | multirotor | Automatic landing: height above home below which the descent slows from ALT_VEL_DOWN, reaching FS_DESCENT_VEL at LAND_FINAL_ALT (PX4 MPC_LAND_ALT1); read as at least LAND_FINAL_ALT |
 | `LAND_FINAL_ALT` | float | 5 | 0 .. 122 | m | no | multirotor | Automatic landing: height above home below which the descent is FS_DESCENT_VEL (PX4 MPC_LAND_ALT2) |
+| `LAND_CRAWL_ALT` | float | 1 | 0 .. 122 | m | no | multirotor | Automatic landing: height above the ground, measured by a downward range sensor, below which the descent crawls at LAND_CRAWL_VEL (PX4 MPC_LAND_ALT3); without a valid range sample not used |
+| `LAND_CRAWL_VEL` | float | 0.3 | 0.1 .. 10 | m/s | no | multirotor | Automatic landing: descent rate below LAND_CRAWL_ALT with a valid range sample (PX4 MPC_LAND_CRWL) |
 
 ## Allocation
 

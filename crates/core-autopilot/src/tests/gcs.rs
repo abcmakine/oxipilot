@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! `RC_NEED` 0 (the ground station supervises the flight) and the
-//! commanded take-off (`Command::Takeoff`), at the `step()` contract.
+//! `RC_NEED` 0 (the ground station supervises the flight), at the
+//! `step()` contract; the commanded take-off is `takeoff.rs`.
 //! The flight itself (climb, hover, landing on a plant) is in the SITL
 //! tests (`sim/runner/src/tests_nano.rs`).
 
@@ -262,112 +262,6 @@ fn without_sticks_stabilize_idles_on_the_ground_and_stick_modes_are_refused() {
 }
 
 #[test]
-fn takeoff_is_refused_with_the_reason_that_applies() {
-    let mut a = ap(false);
-    // Before the estimate: not ready, whatever else.
-    let o = command(&mut a, 0, Command::Takeoff { alt_m: 0.3 });
-    assert_eq!(rejected(&o), Some(RejectReason::EstimatorNotReady));
-    let _ = run(&mut a, 1, 500, true);
-    let o = command(&mut a, 501, Command::Takeoff { alt_m: 0.3 });
-    assert_eq!(rejected(&o), Some(RejectReason::NotArmed));
-    let _ = arm(&mut a, 502);
-    for alt_m in [0.0, -1.0, f32::INFINITY] {
-        let o = command(&mut a, 503, Command::Takeoff { alt_m });
-        assert_eq!(rejected(&o), Some(RejectReason::OutOfRange), "{alt_m}");
-        assert_eq!(a.mode(), FlightMode::Stabilize);
-    }
-    // In the air already (set directly: the flight is the SITL's).
-    a.landed = false;
-    let o = command(&mut a, 504, Command::Takeoff { alt_m: 0.3 });
-    assert_eq!(rejected(&o), Some(RejectReason::AlreadyInState));
-    a.landed = true;
-    // Not from a landing, the failsafe or Manual.
-    let o = command(&mut a, 505, Command::Land);
-    assert_eq!(a.mode(), FlightMode::Land, "{:?}", rejected(&o));
-    let o = command(&mut a, 506, Command::Takeoff { alt_m: 0.3 });
-    assert_eq!(rejected(&o), Some(RejectReason::ModeUnsupportedForVehicle));
-}
-
-#[test]
-fn takeoff_is_refused_without_a_height_estimate() {
-    // IMU only: attitude, no height.
-    let mut a = ap(false);
-    let mut o = Outputs::default();
-    for k in 0..1500 {
-        let ts = t(k * 1000);
-        let imu = [ImuSample {
-            t: ts,
-            id: SensorId(0),
-            gyro_rps: Vec3::ZERO,
-            accel_mps2: Vec3::new(0.0, 0.0, -9.806_65),
-            temp_c: 25.0,
-            gyro_clipped: false,
-            accel_clipped: false,
-        }];
-        let c = [gcs(Command::Arm)];
-        o = a.step(
-            ts,
-            &Inputs {
-                imu: &imu,
-                commands: if k == 1400 { &c } else { &[] },
-                gcs_heartbeat: true,
-                ..Inputs::empty()
-            },
-        );
-    }
-    assert!(o.state.flags.supports_attitude_control());
-    assert!(!o.state.flags.vertical_valid);
-    assert_eq!(a.mode(), FlightMode::Stabilize);
-    let c = [gcs(Command::Takeoff { alt_m: 0.3 })];
-    let o = a.step(
-        t(1_500_000),
-        &Inputs {
-            commands: &c,
-            gcs_heartbeat: true,
-            ..Inputs::empty()
-        },
-    );
-    assert_eq!(rejected(&o), Some(RejectReason::MissingSensorForMode));
-    assert_eq!(a.mode(), FlightMode::Stabilize);
-}
-
-#[test]
-fn takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped() {
-    let mut a = ap(false);
-    let _ = run(&mut a, 0, 500, true);
-    let _ = arm(&mut a, 500);
-    let home = a.nav.home_alt_m;
-    let o = command(&mut a, 501, Command::Takeoff { alt_m: 0.3 });
-    assert_eq!(rejected(&o), None);
-    assert_eq!(a.mode(), FlightMode::AltHold);
-    assert!((a.alt_sp - (home + 0.3)).abs() < 1e-4, "{}", a.alt_sp);
-    // Off the ground at once; PX4's take-off ramp starts from no thrust,
-    // so the motors are still at idle.
-    assert!(!a.landed);
-    assert!(a.takeoff_ramp.is_some());
-    assert!(o.actuators.active_motors().iter().all(|m| *m < 0.1));
-    // A given height is the target, however high (DL70: TKO_ALT_MAX is no
-    // ceiling); no height (NaN) climbs to TKO_ALT_MAX (2.5 m).
-    for (alt_m, want) in [(25.0, 25.0), (f32::NAN, 2.5)] {
-        let mut a = ap(false);
-        let _ = run(&mut a, 0, 500, true);
-        let _ = arm(&mut a, 500);
-        let home = a.nav.home_alt_m;
-        let o = command(&mut a, 501, Command::Takeoff { alt_m });
-        assert_eq!(rejected(&o), None);
-        assert!((a.alt_sp - (home + want)).abs() < 1e-4, "{}", a.alt_sp);
-    }
-    // A low target still leaves the ground (AltHold's own take-off
-    // request needs 0.3 m/s; the command asks for the take-off itself).
-    let mut a = ap(false);
-    let _ = run(&mut a, 0, 500, true);
-    let _ = arm(&mut a, 500);
-    let _ = command(&mut a, 501, Command::Takeoff { alt_m: 0.1 });
-    assert_eq!(a.mode(), FlightMode::AltHold);
-    assert!(!a.landed);
-}
-
-#[test]
 fn ground_station_loss_on_the_ground_disarms_and_in_the_air_lands() {
     // On the ground, armed and idle: the failsafe, then the disarm 1 s
     // after (as an RC loss on the ground).
@@ -388,13 +282,15 @@ fn ground_station_loss_on_the_ground_disarms_and_in_the_air_lands() {
     assert_eq!(lost_at, Some(3501));
     assert_eq!(a.mode(), FlightMode::Disarmed);
 
-    // In the air after a take-off, FS_HOLD_T 5 s (the default): the hold
-    // first, as for an RC loss; the action after it (Land, or Return
-    // with a position) is flown in the SITL tests.
+    // In the air after a take-off (with a position: the Takeoff mode's
+    // climb), FS_HOLD_T 5 s (the default): the hold first, as for an RC
+    // loss and as in AltHold; the action after it (Land, or Return with a
+    // position) is flown in the SITL tests.
     let mut a = ap(false);
     let _ = run(&mut a, 0, 500, true);
     let _ = arm(&mut a, 500);
     let _ = command(&mut a, 501, Command::Takeoff { alt_m: 1.0 });
+    assert_eq!(a.mode(), FlightMode::Takeoff);
     assert!(!a.landed);
     let mut o = Outputs::default();
     for k in 502..3600 {
@@ -403,7 +299,9 @@ fn ground_station_loss_on_the_ground_disarms_and_in_the_air_lands() {
     assert!(events(&o).any(|e| e == Event::GroundStationLost) || a.gcs_lost);
     assert_eq!(a.mode(), FlightMode::SafetyOverride);
     assert!(a.fs_hold, "the hold phase comes first");
-    // The heartbeat returns during the hold: back to AltHold.
+    // The heartbeat returns during the hold: back to the take-off, whose
+    // climb the hold replaced: Hold at the height it held (in AltHold, as
+    // before, AltHold at that height).
     let o = still(
         &mut a,
         3600,
@@ -413,7 +311,7 @@ fn ground_station_loss_on_the_ground_disarms_and_in_the_air_lands() {
         },
     );
     assert!(events(&o).any(|e| e == Event::GroundStationRestored));
-    assert_eq!(a.mode(), FlightMode::AltHold);
+    assert_eq!(a.mode(), FlightMode::Hold);
 }
 
 #[test]
@@ -463,8 +361,11 @@ fn with_rc_need_0_a_lost_height_in_althold_is_the_failsafe_not_stabilize() {
     let mut a = ap(false);
     let _ = run(&mut a, 0, 500, true);
     let _ = arm(&mut a, 500);
-    let _ = command(&mut a, 501, Command::Takeoff { alt_m: 1.0 });
-    assert_eq!(a.mode(), FlightMode::AltHold);
+    // Hovering in AltHold (set directly: AltHold from a ground station
+    // needs RC, and with a position a take-off is the Takeoff mode's).
+    a.mode = FlightMode::AltHold;
+    a.landed = false;
+    a.alt_sp = a.estimator.state(t(500_000)).altitude_m() + 1.0;
     let mut ev = EventQueue::new();
     // Without fresh RC frames Stabilize would idle the motors in the air.
     a.height_lost(t(502_000), a.rc_ok(t(502_000)), &mut ev);
@@ -500,23 +401,4 @@ fn a_disarm_works_without_rc_and_the_forced_one_works_in_the_air() {
     );
     assert_eq!(a.mode(), FlightMode::Disarmed);
     assert!(o.actuators.active_motors().iter().all(|m| *m == 0.0));
-}
-
-#[test]
-fn a_take_off_cut_short_by_another_mode_leaves_no_tilt_cap_behind() {
-    let mut a = ap(false);
-    let _ = run(&mut a, 0, 500, true);
-    let _ = arm(&mut a, 500);
-    let o = command(&mut a, 501, Command::Takeoff { alt_m: 2.0 });
-    assert_eq!(a.mode(), FlightMode::AltHold, "{:?}", rejected(&o));
-    assert!(a.takeoff_ramp.is_some());
-    // Land within the ramp's 3 s, then the pilot takes AltHold again.
-    let o = command(&mut a, 502, Command::Land);
-    assert_eq!(a.mode(), FlightMode::Land, "{:?}", rejected(&o));
-    assert!(a.takeoff_ramp.is_none());
-    a.landed = false;
-    // (Set directly: AltHold from a ground station needs RC.)
-    a.set_mode(t(503_000), FlightMode::AltHold, &mut EventQueue::default());
-    assert!(a.tilt_cap_rad().is_infinite());
-    assert!(a.takeoff_ramp.is_none());
 }

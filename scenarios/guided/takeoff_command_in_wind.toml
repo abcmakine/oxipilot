@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# MAVLink NAV_TAKEOFF (Command::Takeoff) with a position, in 5 m/s wind
+# with gusts: the take-off is the Takeoff mode's climb in place to the
+# height asked for (5 m), the horizontal position held against the wind,
+# then Hold there (PX4's NAV_TAKEOFF). The PX4 comparison of 2026-12-15
+# measured a 16 to 43 m drift here when the command climbed in AltHold
+# with the attitude level; PX4 drifted 1.6 to 4.4 m.
+
+[scenario]
+name = "guided_takeoff_command_in_wind"
+description = "NAV_TAKEOFF with a position in 5 m/s wind: climbs in place to the height asked for, holds the point, then Hold"
+vehicle = "quad_x_2kg"
+duration_s = 40.0
+seed = 5702
+wind_ned_mps = [5.0, 0.0, 0.0]
+gust = { sigma_mps = 0.8, tau_s = 3.0 }
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 5.0
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "mode"
+equals = "Takeoff"
+from_s = 5.6
+to_s = 7.0
+
+[[assert]]
+check = "mode"
+equals = "Hold"
+from_s = 15.0
+
+# The height asked for, not more.
+[[assert]]
+check = "max_alt_m"
+min = 4.3
+max = 6.0
+
+[[assert]]
+check = "min_alt_m"
+min = 4.0
+from_s = 15.0
+
+# It climbed in place and holds the take-off point against the wind.
+[[assert]]
+check = "max_home_dist_m"
+max = 2.0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 8.0

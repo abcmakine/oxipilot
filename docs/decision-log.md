@@ -541,3 +541,6 @@ marked "not used" was not used on `main` when the log was split
 | DL476 | 2026-12-11 | Worker | Platform layer: one MCU family per folder (`f4/`, `h7/`, `k3/`), the root only family-neutral; a capability the MCU lacks is absent at build time, first bidirectional DShot capture (`oxi_dshot_capture` from `gpio_dma`) |
 | DL477 | 2026-12-11 | Worker | The platform layer never depends on `oxi-drivers`: the H7 FRAM parameter store moves to the firmware (`param_fram.rs`) |
 | DL478 | 2026-12-11 | Worker | Firmware `src/`: thin crate roots, one folder per target mounted as `crate::target`, explicit imports, `build.rs` split into `build/memory.rs` and `build/placement.rs` |
+| DL-new-takeoffpos | 2026-12-15 | Worker | `NAV_TAKEOFF` with a position climbs in place in the Takeoff mode, then Hold; AltHold without one |
+| DL-new-liftoff | 2026-12-15 | Worker | An automatic take-off request not seen leaving the ground within 5 s, with no climb asked, is landed again (idle disarm, ground link loss) |
+| DL-new-crawl | 2026-12-15 | Worker | `LAND_CRAWL_ALT`/`LAND_CRAWL_VEL`: PX4's crawl band with a valid downward range sample (`Inputs::range`); nothing feeds it yet |

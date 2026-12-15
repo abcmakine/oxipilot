@@ -143,7 +143,7 @@ What it does **not** own:
 | `RTL_LOITER_T` | `core-mission` `params.rs` | the wait over home before the descent, s |
 | `RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS` | `lib.rs` constants, read through the profile | Return has arrived within 1 m of home under 0.5 m/s |
 | `RTL_CHECK_PERIOD`, `RTL_CLIMB_MIN_M`, `RTL_CLIMB_STALL_S`, `RTL_PROGRESS_MIN_M`, `RTL_PROGRESS_STALL_S` | `lib.rs` constants | the progress check: once a second; 0.2 m of climb or 0.6 m of approach counts as progress; 10 bad climb seconds or 20 bad cruise seconds (net of good ones) end Return |
-| `TAKEOFF_DONE_BELOW_M` | `navigator/takeoff.rs` | a take-off item, and the Takeoff mode, is done 0.5 m under its height |
+| `TAKEOFF_DONE_BELOW_M` | `navigator/takeoff.rs` | a take-off item, and the Takeoff mode, is done 0.5 m under its height (half-way up from home for a take-off lower than 1 m) |
 | `TKO_ALT_MAX` | `core-mission` `params.rs` | the Takeoff mode's height above home (PX4's `MIS_TAKEOFF_ALT`), as for `NAV_TAKEOFF` without a height |
 | a waypoint's `accept_radius_m` | the item (0: the profile's) | its arrival radius; its height within the profile's `alt_accept_m` |
 

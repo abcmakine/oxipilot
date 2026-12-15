@@ -251,6 +251,7 @@ impl Autopilot {
                     self.climb_ctrl.reset();
                     self.att_ctrl.reset(st.gyro_rps);
                     self.takeoff_ramp = None;
+                    self.liftoff_since = None;
                     self.last_unallocated = Vec3::ZERO;
                     self.last_collective = 0.0;
                     self.last_collective_sp = 0.0;

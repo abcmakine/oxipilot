@@ -16,8 +16,11 @@ impl Navigator {
     }
 
     /// Whether the take-off has reached `alt_sp`, the height the class
-    /// holds.
-    pub(crate) fn takeoff_done(st: &core_types::State, alt_sp: f32) -> bool {
-        st.altitude_m() >= alt_sp - TAKEOFF_DONE_BELOW_M
+    /// holds: [`TAKEOFF_DONE_BELOW_M`] under it, or half-way up from home
+    /// for a take-off lower than twice that (a 0.3 m take-off is not done
+    /// on the ground).
+    pub(crate) fn takeoff_done(&self, st: &core_types::State, alt_sp: f32) -> bool {
+        let below = TAKEOFF_DONE_BELOW_M.min(0.5 * (alt_sp - self.home_alt_m));
+        st.altitude_m() >= alt_sp - below
     }
 }

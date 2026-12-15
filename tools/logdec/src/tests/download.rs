@@ -140,7 +140,9 @@ fn settings() -> Settings {
 
 #[test]
 fn flights_download_over_a_lossy_link_and_decode_as_written() {
-    let sitl = sitl_log(0.5);
+    // Both flights fit the 256 KB with room: at 0.5 s of SITL they filled
+    // it, and two more parameters erased the first flight's start.
+    let sitl = sitl_log(0.4);
     let normal = normal_log(4, false);
     let flash = boot(boot(Flash::new(4096), &sitl), &normal);
     let vehicle = Vehicle {

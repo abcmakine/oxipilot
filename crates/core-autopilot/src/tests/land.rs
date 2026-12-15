@@ -292,3 +292,80 @@ fn land_without_a_height_estimate_is_refused() {
         }));
     assert_eq!(a.mode(), FlightMode::Stabilize);
 }
+
+/// One still step at `k` ms with the IMU and the range samples `range`.
+fn range_step(a: &mut Autopilot, k: u64, range: &[core_types::RangeSample]) -> Outputs {
+    let mut s = imu(Vec3::ZERO);
+    s.t = t(k * 1000);
+    s.accel_mps2 = Vec3::new(0.0, 0.0, -9.806_65);
+    a.step(
+        t(k * 1000),
+        &Inputs {
+            imu: &[s],
+            range,
+            ..Inputs::empty()
+        },
+    )
+}
+
+/// A downward range sample at `k` ms: `distance_m`, quality `quality`,
+/// the ray along `direction_body`.
+fn ranged(k: u64, distance_m: f32, quality: u8, direction_body: Vec3) -> core_types::RangeSample {
+    core_types::RangeSample {
+        t: t(k * 1000),
+        id: core_types::SensorId(0),
+        distance_m,
+        quality,
+        direction_body,
+    }
+}
+
+#[test]
+fn with_a_valid_range_the_landing_crawls_below_the_band() {
+    let mut a = flying_with_position(1500);
+    let _ = rc_gnss_step(
+        &mut a,
+        3003,
+        rc8(1500, 2000, 1500),
+        &[cmd(CommandSource::GroundStation, Command::Land)],
+    );
+    assert_eq!(a.mode(), FlightMode::Land);
+    let down = Vec3::new(0.0, 0.0, 1.0);
+    // 0.6 m to the ground, under LAND_CRAWL_ALT (1 m): LAND_CRAWL_VEL.
+    let _ = range_step(&mut a, 3004, &[ranged(3004, 0.6, 200, down)]);
+    let st = a.estimator.state(t(3_004_000));
+    assert!((a.land_descent_mps(&st) - 0.3).abs() < 1e-6);
+    // Above the band: the landing rate (FS_DESCENT_VEL 0.7 near home).
+    let _ = range_step(&mut a, 3005, &[ranged(3005, 1.5, 200, down)]);
+    assert!((a.land_descent_mps(&st) - 0.7).abs() < 1e-6);
+    // An invalid sample (quality 0) or one looking sideways is no height:
+    // the last valid one (1.5 m) stands while fresh.
+    let _ = range_step(
+        &mut a,
+        3006,
+        &[
+            ranged(3006, 0.6, 0, down),
+            ranged(3006, 0.6, 200, Vec3::new(1.0, 0.0, 0.0)),
+        ],
+    );
+    assert!((a.land_descent_mps(&st) - 0.7).abs() < 1e-6);
+    // A sensor that stops is dropped after 200 ms.
+    let _ = range_step(&mut a, 3007, &[ranged(3007, 0.6, 200, down)]);
+    assert!((a.land_descent_mps(&st) - 0.3).abs() < 1e-6);
+    let _ = range_step(&mut a, 3300, &[]);
+    assert!((a.land_descent_mps(&st) - 0.7).abs() < 1e-6);
+}
+
+#[test]
+fn without_a_range_the_landing_keeps_todays_speed() {
+    let mut a = flying_with_position(1500);
+    let _ = rc_gnss_step(
+        &mut a,
+        3003,
+        rc8(1500, 2000, 1500),
+        &[cmd(CommandSource::GroundStation, Command::Land)],
+    );
+    let st = a.estimator.state(t(3_003_000));
+    // Near home, under LAND_FINAL_ALT: FS_DESCENT_VEL to the ground.
+    assert!((a.land_descent_mps(&st) - 0.7).abs() < 1e-6);
+}

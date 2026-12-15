@@ -65,14 +65,8 @@ impl Autopilot {
     pub(crate) fn enter_takeoff(&mut self, t: Timestamp, events: &mut EventQueue) {
         let refusal = if self.mode == FlightMode::Takeoff {
             Some(RejectReason::AlreadyInState)
-        } else if self.hop.is_some() {
-            // A hop owns the thrust until it ends.
-            Some(RejectReason::AlreadyInState)
         } else {
-            self.guided_refusal(t).or_else(|| {
-                (!self.fence_step.verdict.geofence.allows_autonomous())
-                    .then_some(RejectReason::ComplianceDenied)
-            })
+            self.position_takeoff_refusal(t)
         };
         if let Some(reason) = refusal {
             events.push(t, Event::CommandRejected { reason });
@@ -81,7 +75,36 @@ impl Autopilot {
         let st = self.estimator.state(t);
         let above_home =
             (st.altitude_m() - self.nav.home_alt_m).max(self.params.landing.takeoff_alt_max_m);
-        let sp = self.nav.takeoff_point(&st, st.pos_ned_m, above_home);
+        self.climb_in_place(t, above_home, events);
+    }
+
+    /// Why a take-off that holds the horizontal position (the Takeoff
+    /// mode) cannot start now: a hop running, a guided refusal, or a
+    /// geofence that allows no automatic flight. `None`: it can.
+    pub(crate) fn position_takeoff_refusal(&self, t: Timestamp) -> Option<RejectReason> {
+        if self.hop.is_some() {
+            // A hop owns the thrust until it ends.
+            Some(RejectReason::AlreadyInState)
+        } else {
+            self.guided_refusal(t).or_else(|| {
+                (!self.fence_step.verdict.geofence.allows_autonomous())
+                    .then_some(RejectReason::ComplianceDenied)
+            })
+        }
+    }
+
+    /// The Takeoff mode's climb: in place (the horizontal position where
+    /// the vehicle is now) to `above_home_m` above home, under the fence
+    /// ceiling, then Hold there (`advance_takeoff`). The caller has
+    /// checked [`Self::position_takeoff_refusal`].
+    pub(crate) fn climb_in_place(
+        &mut self,
+        t: Timestamp,
+        above_home_m: f32,
+        events: &mut EventQueue,
+    ) {
+        let st = self.estimator.state(t);
+        let sp = self.nav.takeoff_point(&st, st.pos_ned_m, above_home_m);
         self.nav.set_current(sp);
         self.nav.under_ceiling(self.compliance.ceiling_m());
         self.follow_current();
@@ -99,7 +122,7 @@ impl Autopilot {
         st: &core_types::State,
         events: &mut EventQueue,
     ) {
-        if navigator::Navigator::takeoff_done(st, self.alt_sp) {
+        if self.nav.takeoff_done(st, self.alt_sp) {
             self.nav.takeoff_to_hold();
             self.set_mode(t, FlightMode::Hold, events);
         }

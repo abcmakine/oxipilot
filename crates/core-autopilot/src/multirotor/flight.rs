@@ -299,9 +299,19 @@ impl Autopilot {
     /// landing stage: `ALT_VEL_DOWN` above `LAND_SLOW_ALT`, `FS_DESCENT_VEL`
     /// below `LAND_FINAL_ALT`, linear in the height above home between them.
     /// `LAND_SLOW_ALT` is read as at least `LAND_FINAL_ALT`. A height that
-    /// is not a number gives the landing rate (the slow side).
+    /// is not a number gives the landing rate (the slow side). PX4's third
+    /// band: with a valid downward range sample (`range.rs`) at most
+    /// `LAND_CRAWL_ALT` above the ground, `LAND_CRAWL_VEL` (never faster
+    /// than the landing rate); without one the landing rate to the ground.
     pub(crate) fn land_descent_mps(&self, st: &core_types::State) -> f32 {
         let slow = self.params.failsafe.descent_vel_mps;
+        let landing = &self.params.landing;
+        if self
+            .ground_range_m()
+            .is_some_and(|h| h <= landing.crawl_alt_m)
+        {
+            return slow.min(landing.crawl_vel_mps);
+        }
         let fast = self.params.altitude.vel_down_mps;
         let low = self.params.landing.final_alt_m;
         let high = self.params.landing.slow_alt_m.max(low);

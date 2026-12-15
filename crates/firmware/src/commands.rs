@@ -421,8 +421,9 @@ pub(crate) enum Done {
     Armed(bool),
     /// In this mode (already being in it counts, as in PX4).
     Mode(FlightMode),
-    /// A take-off: in AltHold and the core refused nothing meanwhile (it
-    /// may have been in AltHold already, on the ground).
+    /// A take-off: in AltHold (no position), Takeoff or Hold (with one),
+    /// and the core refused nothing meanwhile (it may have been in AltHold
+    /// already, on the ground).
     Takeoff,
     /// A thrust hop: still armed and the core refused nothing meanwhile
     /// (the hop's start is its own STATUSTEXT).
@@ -468,7 +469,17 @@ impl Done {
             }
             Self::Mode(m) => o.is_some_and(|o| o.mode == m),
             Self::Guided => !refused && o.is_some_and(|o| o.mode == FlightMode::Hold),
-            Self::Takeoff => !refused && o.is_some_and(|o| o.mode == FlightMode::AltHold),
+            // With a position the take-off is the Takeoff mode's, in
+            // Hold once at its height; without, AltHold's.
+            Self::Takeoff => {
+                !refused
+                    && o.is_some_and(|o| {
+                        matches!(
+                            o.mode,
+                            FlightMode::AltHold | FlightMode::Takeoff | FlightMode::Hold
+                        )
+                    })
+            }
             Self::Hop => !refused && o.is_some_and(Outputs::is_armed),
             Self::Land => {
                 o.is_some_and(|o| o.mode == FlightMode::Land || (!refused && o.is_armed()))

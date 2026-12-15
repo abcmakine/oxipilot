@@ -5,12 +5,19 @@ use crate::*;
 
 impl Autopilot {
     /// `Command::Takeoff`: from the ground, armed, in Stabilize or AltHold
-    /// with a height estimate, AltHold with its height set point at the
-    /// ground reference (`home_alt_m`, frozen at arming: `Outputs::height_m`
-    /// reads zero there) plus `alt_m` (`TKO_ALT_MAX` when `alt_m` is NaN),
-    /// at most the fence ceiling. AltHold's own climb controller and landing detection fly
-    /// it; the attitude is held level (no sticks: centred), no horizontal
-    /// position is used. Stays in AltHold until another command.
+    /// with a height estimate, to the ground reference (`home_alt_m`,
+    /// frozen at arming: `Outputs::height_m` reads zero there) plus `alt_m`
+    /// (`TKO_ALT_MAX` when `alt_m` is NaN), at most the fence ceiling.
+    ///
+    /// With a horizontal position and home, and a geofence that allows
+    /// automatic flight (what the Takeoff mode needs,
+    /// [`Self::position_takeoff_refusal`]), it is the Takeoff mode's climb
+    /// to that height: in place, the horizontal position held against the
+    /// wind, then Hold there (PX4's NAV_TAKEOFF, DL-new-takeoffpos). Without them
+    /// (indoors, no GNSS), AltHold with its height set point there: its
+    /// own climb controller and landing detection fly it, the attitude
+    /// held level (no sticks: centred), no horizontal position used; it
+    /// stays in AltHold until another command.
     pub(crate) fn takeoff(&mut self, t: Timestamp, alt_m: f32, events: &mut EventQueue) {
         // No height given (MAVLink NaN): the take-off height (PX4
         // MIS_TAKEOFF_ALT's meaning, DL70).
@@ -43,6 +50,9 @@ impl Autopilot {
             reject(events, RejectReason::AlreadyInState);
         } else if self.fence_forced {
             reject(events, RejectReason::ComplianceDenied);
+        } else if self.position_takeoff_refusal(t).is_none() {
+            // The fence ceiling clamps the point (`under_ceiling`).
+            self.climb_in_place(t, alt_m, events);
         } else {
             let mut sp = self.nav.home_alt_m + alt_m;
             if let Some(c) = self.compliance.ceiling_m() {
