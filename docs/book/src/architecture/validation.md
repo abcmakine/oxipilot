@@ -9,7 +9,7 @@ Plan §6.5 names four tools. Status:
 | **Replay** (`replay`) | A logged flight re-runs in the core and gives the same outputs | In use; the log header carries the whole `Config` (ADR-0006) |
 | **SIH** (physics on the MCU) | The core on the real MCU without sensors | Not yet (`sim-physics` is already `no_std` for it) |
 | **HIL** (`platform-hil`) | Real MCU, host physics over a link | ADR-0055 (PX4's HITL): the parameter `SYS_HITL` 1 in the flight image; the messages are in `oxi-mavlink` (HL1), the platform layer and the firmware switch are not yet written |
-| **Comparison with PX4** (outside the repository) | The core's inputs and outputs against PX4's on the same flights, layer by layer, and the same scenarios closed loop | In use since 2026-12-15 (DL-new-px4compare): PX4 SITL with its SIH physics, in `Desktop\oxipilot-compare`; findings come back as fixes in this repository |
+| **Comparison with PX4** (outside the repository) | The core's inputs and outputs against PX4's on the same flights, layer by layer, and the same scenarios closed loop | In use since 2026-12-15 (DL479): PX4 SITL with its SIH physics, in `Desktop\oxipilot-compare`; findings come back as fixes in this repository |
 | **Bench on hardware** | Drivers, timing, storage on a real board | GEPRC F405; boot bench and step timing reported over MAVLink |
 
 ## The plants
@@ -118,7 +118,7 @@ The core is held against PX4 itself, not only against a physics model.
 The harness lives outside this repository, in a folder of its own
 (`Desktop\oxipilot-compare` on the owner's machine), so nothing it builds
 or writes touches the project's files; it reads the core's crates by
-path and builds into its own target folder (DL-new-px4compare).
+path and builds into its own target folder (DL479).
 
 - **PX4** is built from source as SITL (`px4_sitl_default`) in WSL 2
   (Ubuntu 24.04) and flown with its SIH physics, no Gazebo. PX4 runs as
