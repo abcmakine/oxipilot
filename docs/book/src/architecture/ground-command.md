@@ -142,13 +142,16 @@ height in param7 (ADR-0024 D2 option B):
    `NotArmed`, `MissingSensorForMode` (no height), `OutOfRange`,
    `FailsafeActive`, `ModeUnsupportedForVehicle` (not Stabilize or
    AltHold), `AlreadyInState` (in the air) or `ComplianceDenied`.
-   Accepted: AltHold with the height set point at the ground reference
-   plus the height (`TKO_ALT_MAX` when none is given), a take-off request until the
-   vehicle has left the ground; AltHold's climb control flies it.
+   Accepted with a position (and what the Takeoff mode needs): the
+   Takeoff mode's climb in place to the height above home
+   (`TKO_ALT_MAX` when none is given), then Hold (DL485). Without one:
+   AltHold with the height set point at the ground reference plus the
+   height, a take-off request until the vehicle has left the ground;
+   AltHold's climb control flies it.
 3. The ACK, 20 ms later on the board: ACCEPTED when the heartbeat's mode
-   is AltHold and the core raised no refusal since the command was handed
-   over (`notices::refusals`: the vehicle may have been in AltHold
-   already), else DENIED with the `refused: <reason>` STATUSTEXT. See
+   is AltHold, Takeoff or Hold and the core raised no refusal since the
+   command was handed over (`notices::refusals`: the vehicle may have
+   been in AltHold already), else DENIED with the `refused: <reason>` STATUSTEXT. See
    [Modes](../subsystems/modes-and-failsafe.md#commanded-take-off).
 
 ### Parameter set

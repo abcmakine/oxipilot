@@ -152,8 +152,18 @@ descent, Return's last phase, a mission's Land) descends in PX4's stages
 in the height above home between the two. `LAND_SLOW_ALT` is read as at
 least `LAND_FINAL_ALT`; `LAND_FINAL_ALT` above the flight gives one rate
 all the way. A descent without a height (the blind descent) keeps
-`FS_DESCENT_VEL`. PX4's third stage (`MPC_LAND_ALT3`, `MPC_LAND_CRWL`)
-needs a distance sensor and is not taken. Measured in SITL
+`FS_DESCENT_VEL`. PX4's third stage (DL487): while a valid
+downward range sample (`Inputs::range`: quality above zero, a finite
+positive distance, the ray within 30 deg of the vertical, at most 200 ms
+old; `range.rs`) puts the ground at most `LAND_CRAWL_ALT` (1 m,
+`MPC_LAND_ALT3`) below, the descent crawls at `LAND_CRAWL_VEL` (0.3 m/s,
+`MPC_LAND_CRWL`; never faster than the landing rate). Without one the
+landing rate holds to the ground, as in PX4. No board or SITL sensor
+feeds `Inputs::range` yet (no driver, no log record, no terrain state in
+the estimator), so today the band is only taken where a platform
+supplies range samples. Tests:
+`with_a_valid_range_the_landing_crawls_below_the_band`,
+`without_a_range_the_landing_keeps_todays_speed` (`tests/land.rs`). Measured in SITL
 (`rtl_command_climbs_returns_home_lands_and_disarms`): a Return from
 PX4's `RTL_RETURN_ALT` of 60 m descends in 44.9 s (67.9 s from the
 command, 30 m out); at one rate of 0.7 m/s the descent took 86 s.
@@ -207,40 +217,71 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
   param7 with `DENIED`), `FailsafeActive`, `ModeUnsupportedForVehicle`
   (any other mode), `AlreadyInState` (in the air), `ComplianceDenied`
   (a fence action in force), in that order.
-- **What it does**: AltHold with the height set point at the ground
-  reference plus `alt_m`. The ground reference is `home_alt_m`, the
-  estimate's height frozen at arming, where `Outputs::height_m` reads
-  zero: 0.3 m means 0.3 m above the ground the vehicle stands on, as the
-  ground station is shown. A command without a height (MAVLink NaN)
-  climbs to `TKO_ALT_MAX` (default 2.5 m, PX4's `MIS_TAKEOFF_ALT`; DL70:
-  no longer a ceiling); the geofence ceiling still clamps. **PX4's take-off ramp** (ADR-0030): the thrust
-  rises from zero over 3 s (the climb set point ramps from `-g / k_p`), the
-  climb integrator held at zero meanwhile; it stands on `THR_HOVER` (a
-  vehicle hovering at 0.7 against the default 0.5 is slow to leave the
-  ground: set it, or fly in Stabilize first, [tuning](../guides/first-flight-tuning.md)).
-  The climb is AltHold's own (`ALT_P` 1.5 /s on the
-  height error, at most 1 m/s, the fence's climb limit on top); the
-  landing detection is AltHold's, with a take-off request held until the
-  vehicle has left the ground (`takeoff_pending`: a low target, under
-  0.2 m, would otherwise ask too little climb to count as one).
-- **Attitude**: level, the yaw damped (sticks centred when there are none;
-  with fresh RC frames the sticks act as in AltHold, the throttle stick
-  included: at the bottom it is a descent). No horizontal position is
-  used or needed: the vehicle drifts with its trim and the air (ADR-0024
-  section 6.4).
-- **After it**: it stays in AltHold until another command (Land, a mode,
-  a disarm) or the failsafe. There is no time limit in the core; the
-  ground station sends Land.
+- **With a position** (a horizontal position and home, no hop running,
+  a geofence that allows automatic flight: what the Takeoff mode needs),
+  it is the [Takeoff mode](#hold-takeoff-and-go-here)'s climb, in place,
+  to `alt_m` above home (`TKO_ALT_MAX` when no height is given), under the
+  fence ceiling: the horizontal position is held against the wind (PX4's
+  `NAV_TAKEOFF`; DL485: in 2 to 5 m/s of wind the AltHold take-off
+  below drifted 16 to 43 m in the PX4 comparison, PX4 1.6 to 4.4 m). It
+  is done 0.5 m under the height (half-way up for a take-off lower than
+  1 m) and Hold takes over there. The failsafes act as in AltHold (the
+  link-loss hold, the battery action); a lost position is the failsafe's
+  descent, as in Hold. A link restored during the hold gives back
+  Takeoff, which is then Hold at the height the hold kept.
+- **Without a position** (indoors, no GNSS): AltHold with the height set point at the
+  ground reference plus `alt_m`. The ground reference is `home_alt_m`,
+  the estimate's height frozen at arming, where `Outputs::height_m`
+  reads zero: 0.3 m means 0.3 m above the ground the vehicle stands on,
+  as the ground station is shown. A command without a height (MAVLink
+  NaN) climbs to `TKO_ALT_MAX` (default 2.5 m, PX4's `MIS_TAKEOFF_ALT`;
+  DL70: no longer a ceiling); the geofence ceiling still clamps. **PX4's
+  take-off ramp** (ADR-0030): the thrust rises from zero over 3 s (the
+  climb set point ramps from `-g / k_p`), the climb integrator held at
+  zero meanwhile; it stands on `THR_HOVER` (a vehicle hovering at 0.7
+  against the default 0.5 is slow to leave the ground: set it, or fly in
+  Stabilize first, [tuning](../guides/first-flight-tuning.md)). The
+  climb is AltHold's own (`ALT_P` 1.5 /s on the height error, at most 1
+  m/s, the fence's climb limit on top); the landing detection is
+  AltHold's, with a take-off request held until the vehicle has left the
+  ground (`takeoff_pending`: a low target, under 0.2 m, would otherwise
+  ask too little climb to count as one).
+  - **Attitude**: level, the yaw damped (sticks centred when there are none;
+    with fresh RC frames the sticks act as in AltHold, the throttle stick
+    included: at the bottom it is a descent). No horizontal position is
+    used or needed: the vehicle drifts with its trim and the air (ADR-0024
+    section 6.4).
+  - **After it**: it stays in AltHold until another command (Land, a mode,
+    a disarm) or the failsafe. There is no time limit in the core; the
+    ground station sends Land.
+- **Not left the ground** (DL486): with an automatic throttle
+  the request ends the landed state, but the take-off counts only once
+  the vehicle is seen leaving the ground (a climb above 0.15 m/s, the
+  lift-off wobble, or a rise of 0.2 m). Without one 5 s after the
+  request, with no climb asked any more (the throttle stick called the
+  AltHold take-off off: its set point is back on the ground), the take-off
+  ramp over and the vehicle still, it is landed again: the idle disarm
+  (`DISARM_IDLE_T`) and the link loss on the ground (the disarm, not
+  Return) apply as they do before a take-off. The position take-off is
+  the Takeoff mode's, which reads no sticks: the stick does not call it
+  off.
 - **Bench profile** (props off): the take-off is accepted, the vehicle
   cannot climb, so the climb controller winds the motors up to the bench
   limit (50 %); Land brings them down and the landing detection disarms.
   The bench profile's 60 s arm limit still disarms.
 - Tests: `takeoff_is_refused_with_the_reason_that_applies`,
   `takeoff_is_refused_without_a_height_estimate`,
-  `takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped`
-  (`crates/core-autopilot/src/tests/gcs.rs`); SITL
-  `nano_takes_off_by_command_hovers_and_lands_without_any_rc`; scenario
-  `scenarios/gcs/commanded_hop_and_land.toml`.
+  `takeoff_climbs_in_althold_to_the_ground_reference_plus_the_height_clamped`,
+  `take_off_with_a_position_holds_the_point_against_wind`,
+  `take_off_without_a_position_still_climbs_in_althold`,
+  `take_off_ends_in_hold_at_the_requested_height`,
+  `a_take_off_that_never_leaves_the_ground_disarms_after_disarm_idle_t`,
+  `rc_loss_on_the_ground_after_an_aborted_take_off_disarms_and_never_climbs`
+  (`crates/core-autopilot/src/tests/takeoff.rs`); SITL
+  `nano_takes_off_by_command_hovers_and_lands_without_any_rc`; scenarios
+  `scenarios/gcs/commanded_hop_and_land.toml` (no GNSS: AltHold) and
+  `scenarios/guided/takeoff_command_in_wind.toml` (5 m/s wind: in place,
+  then Hold).
 
 ### Thrust hop
 

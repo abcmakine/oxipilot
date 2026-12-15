@@ -117,6 +117,7 @@ use multirotor::motors::{bench_scale, motor_idle};
 use multirotor::{blind, ground, liftoff};
 pub use multirotor::{hop, hover};
 use rc::{expo, mode_switch_position};
+mod range;
 mod rc;
 mod supervise;
 
@@ -242,6 +243,15 @@ const GCS_TIMEOUT: Duration = Duration::from_millis(3000);
 /// Manual throttle: a rise this far above the height the vehicle last
 /// idled at on the ground is a take-off, however slow the climb, m.
 const TAKEOFF_RISE_M: f32 = 0.5;
+/// Automatic throttle: a take-off request that has not been seen leaving
+/// the ground (no climb above [`STILL_CLIMB_MPS`], no lift-off wobble, no
+/// rise of [`LIFTOFF_RISE_M`]) this long after it, with no climb asked any
+/// more and the vehicle still, was not one: landed again, s (the take-off
+/// ramp's [`TAKEOFF_RAMP_S`] and 2 s; DL486).
+const LIFTOFF_TIMEOUT: Duration = Duration::from_millis(5000);
+/// Automatic throttle: a rise this far above the height the vehicle stood
+/// at confirms a take-off, m.
+const LIFTOFF_RISE_M: f32 = 0.2;
 /// Arming is refused beyond this tilt (not level, or upside down). Fixed,
 /// not `STAB_TILT_MAX`: that one is how far the stick tilts the vehicle, a
 /// handling choice that says nothing about the ground being level; tuned
@@ -571,6 +581,13 @@ pub struct Autopilot {
     accel_mps2: Vec3,
     /// Commanded take-off ramp progress, 0..1 (`None`: no ramp).
     takeoff_ramp: Option<f32>,
+    /// An automatic take-off request ended the landed state at this time
+    /// and the vehicle has not yet been seen leaving the ground
+    /// (DL486; `update_landed`).
+    liftoff_since: Option<Timestamp>,
+    /// The last valid downward range sample's time and height above the
+    /// ground, m, while fresh (`range.rs`).
+    ground_range: Option<(Timestamp, f32)>,
     /// In the air for the hover estimate: not landed and once more than
     /// [`HOVER_IN_AIR_M`] above where it last stood (PX4's estimator waits
     /// for 1 m above the ground, the land detector's "not landed" being no
@@ -728,6 +745,8 @@ impl Autopilot {
             accel_z_mps2: f32::NAN,
             accel_mps2: Vec3::new(f32::NAN, f32::NAN, f32::NAN),
             takeoff_ramp: None,
+            liftoff_since: None,
+            ground_range: None,
             in_air: false,
             imu_lost: true,
             imu_reported: false,
@@ -1065,6 +1084,9 @@ impl Autopilot {
         if self.fence_step.remote_id_failed {
             out.events.push(t, Event::RemoteIdFailed);
         }
+
+        // 3b'. The ground under the vehicle from a range sensor.
+        self.update_ground_range(t, input.range);
 
         // 3c. Battery, before commands: arming sees the current level.
         let ch = self.battery.update(

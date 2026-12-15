@@ -133,7 +133,7 @@ impl Navigator {
         alt_sp: f32,
     ) -> bool {
         match item {
-            Some(MissionItem::Takeoff { .. }) => Self::takeoff_done(st, alt_sp),
+            Some(MissionItem::Takeoff { .. }) => self.takeoff_done(st, alt_sp),
             Some(MissionItem::Waypoint {
                 hold_s,
                 accept_radius_m,

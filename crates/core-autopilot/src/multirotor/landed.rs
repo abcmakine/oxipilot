@@ -41,7 +41,11 @@ impl Autopilot {
     /// Landing and take-off detection.
     ///
     /// **Take-off:** a take-off request (`wants_up`) or a clear climb ends
-    /// the landed state. **Landing:** while a descent is wanted
+    /// the landed state. With an automatic throttle a request alone is
+    /// confirmed by a climb, the lift-off wobble or a rise of
+    /// [`LIFTOFF_RISE_M`]; unconfirmed after [`LIFTOFF_TIMEOUT`] with no
+    /// climb asked and the vehicle still, it is landed again (DL486).
+    /// **Landing:** while a descent is wanted
     /// (`wants_down`: low thrust or a negative climb setpoint), a vertical
     /// speed of about zero for `LANDING_CONFIRM` *suggests* the ground is
     /// holding the vehicle. It is not proof: a vehicle whose climb is
@@ -88,8 +92,40 @@ impl Autopilot {
                 self.landed = false;
                 self.landed_by_imu = false;
                 self.landing_since = None;
+                // A request alone has not lifted anything yet.
+                self.liftoff_since = (!climbing && !self.manual_throttle()).then_some(t);
             }
             return;
+        }
+        if let Some(since) = self.liftoff_since {
+            // DL486: a commanded take-off the throttle stick called
+            // off (AltHold's set point brought back to the ground) left the
+            // vehicle "in the air" on the ground, where neither the idle
+            // disarm nor the ground's link-loss rule applied and an RC
+            // loss flew Return from there. A take-off is confirmed by a
+            // climb, the lift-off wobble or a rise; unconfirmed after
+            // `LIFTOFF_TIMEOUT` with no climb asked and the vehicle still,
+            // it is landed again.
+            let rise = self.estimator.state(t).altitude_m() - self.landed_alt_m;
+            let lifted = self.manual_throttle()
+                || climb > STILL_CLIMB_MPS
+                || self.motion.lifting()
+                || rise > LIFTOFF_RISE_M;
+            if lifted {
+                self.liftoff_since = None;
+            } else if !wants_up
+                && still
+                && self.takeoff_ramp.is_none()
+                && t >= since
+                && t.duration_since(since) >= LIFTOFF_TIMEOUT
+            {
+                self.liftoff_since = None;
+                self.landed = true;
+                self.landing_since = None;
+                self.touchdown = 1.0;
+                self.att_ctrl.clear_integrator();
+                return;
+            }
         }
         // HL3: the IMU's way to the touchdown, independent of the height
         // estimate (ArduPilot's land detector reads no EKF height; PX4 has

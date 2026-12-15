@@ -522,7 +522,8 @@ mod tests {
         // RC_RTL_HI (DL357, switch bands), RC_ARM_LO and RC_ARM_HI
         // (DL358, arm switch band), GYRO_RPM_EN, GYRO_RPM_HMC and
         // GYRO_RPM_MIN (the gyro's RPM notch), GF_PREDICT (ADR-0057
-        // NP6) and EKF_MAG_DECL (DL481), which the image predates;
+        // NP6), EKF_MAG_DECL (DL481), LAND_CRAWL_ALT and LAND_CRAWL_VEL
+        // (DL487), which the image predates;
         // with the plane class (ADR-0052) also FW_AIRFRAME, the three
         // FW_TRIM_* and FRAME_CLASS, and FW5's 7 stabilize, 12 rate and
         // 3 failsafe FW_* parameters, FW8's 8 altitude-hold and 4 launch
@@ -530,7 +531,7 @@ mod tests {
         // (ADR-0054) the 32 NN_* parameters.
         let plane = if cfg!(feature = "plane") { 39 } else { 0 };
         let nn = if cfg!(feature = "nn") { 32 } else { 0 };
-        assert_eq!(Params::COUNT, 136 + plane + nn);
+        assert_eq!(Params::COUNT, 138 + plane + nn);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();

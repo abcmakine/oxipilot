@@ -28,5 +28,12 @@ oxi_params::group! {
         /// Automatic landing: height above home below which the descent is FS_DESCENT_VEL (PX4
         /// MPC_LAND_ALT2)
         pub final_alt_m: f32 = 5.0 as "LAND_FINAL_ALT", range 0.0..=122.0, unit "m";
+        /// Automatic landing: height above the ground, measured by a downward range sensor, below
+        /// which the descent crawls at LAND_CRAWL_VEL (PX4 MPC_LAND_ALT3); without a valid range
+        /// sample not used
+        pub crawl_alt_m: f32 = 1.0 as "LAND_CRAWL_ALT", range 0.0..=122.0, unit "m";
+        /// Automatic landing: descent rate below LAND_CRAWL_ALT with a valid range sample (PX4
+        /// MPC_LAND_CRWL)
+        pub crawl_vel_mps: f32 = 0.3 as "LAND_CRAWL_VEL", range 0.1..=10.0, unit "m/s";
     }
 }

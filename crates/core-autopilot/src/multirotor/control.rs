@@ -519,6 +519,7 @@ impl Autopilot {
             FlightMode::Disarmed => {
                 // Disarmed: safe output.
                 self.takeoff_ramp = None;
+                self.liftoff_since = None;
                 self.att_ctrl.reset(st.gyro_rps);
                 self.last_unallocated = Vec3::ZERO;
                 self.last_collective = 0.0;
