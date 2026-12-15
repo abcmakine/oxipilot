@@ -547,6 +547,6 @@ marked "not used" was not used on `main` when the log was split
 | DL482 | 2026-12-15 | Worker | A frozen compass (unchanged while the gyro turns) is not fused; what it taught the filter is undone; the gyro bias limit stays |
 | DL483 | 2026-12-15 | Worker | In a GNSS-aided hover a consistent compass that agrees with the world model and comes back after silence may reset the heading |
 | DL484 | 2026-12-15 | Worker | A barometer or GNSS height refused for long is reset or re-anchored to GNSS, so the height never loses both sources; continuous baro bias left to the EKF2 port |
-| DL-new-takeoffpos | 2026-12-15 | Worker | `NAV_TAKEOFF` with a position climbs in place in the Takeoff mode, then Hold; AltHold without one |
-| DL-new-liftoff | 2026-12-15 | Worker | An automatic take-off request not seen leaving the ground within 5 s, with no climb asked, is landed again (idle disarm, ground link loss) |
-| DL-new-crawl | 2026-12-15 | Worker | `LAND_CRAWL_ALT`/`LAND_CRAWL_VEL`: PX4's crawl band with a valid downward range sample (`Inputs::range`); nothing feeds it yet |
+| DL485 | 2026-12-15 | Worker | `NAV_TAKEOFF` with a position climbs in place in the Takeoff mode, then Hold; AltHold without one |
+| DL486 | 2026-12-15 | Worker | An automatic take-off request not seen leaving the ground within 5 s, with no climb asked, is landed again (idle disarm, ground link loss) |
+| DL487 | 2026-12-15 | Worker | `LAND_CRAWL_ALT`/`LAND_CRAWL_VEL`: PX4's crawl band with a valid downward range sample (`Inputs::range`); nothing feeds it yet |

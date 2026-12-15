@@ -247,7 +247,7 @@ const TAKEOFF_RISE_M: f32 = 0.5;
 /// the ground (no climb above [`STILL_CLIMB_MPS`], no lift-off wobble, no
 /// rise of [`LIFTOFF_RISE_M`]) this long after it, with no climb asked any
 /// more and the vehicle still, was not one: landed again, s (the take-off
-/// ramp's [`TAKEOFF_RAMP_S`] and 2 s; DL-new-liftoff).
+/// ramp's [`TAKEOFF_RAMP_S`] and 2 s; DL486).
 const LIFTOFF_TIMEOUT: Duration = Duration::from_millis(5000);
 /// Automatic throttle: a rise this far above the height the vehicle stood
 /// at confirms a take-off, m.
@@ -583,7 +583,7 @@ pub struct Autopilot {
     takeoff_ramp: Option<f32>,
     /// An automatic take-off request ended the landed state at this time
     /// and the vehicle has not yet been seen leaving the ground
-    /// (DL-new-liftoff; `update_landed`).
+    /// (DL486; `update_landed`).
     liftoff_since: Option<Timestamp>,
     /// The last valid downward range sample's time and height above the
     /// ground, m, while fresh (`range.rs`).

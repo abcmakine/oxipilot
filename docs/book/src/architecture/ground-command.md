@@ -144,7 +144,7 @@ height in param7 (ADR-0024 D2 option B):
    AltHold), `AlreadyInState` (in the air) or `ComplianceDenied`.
    Accepted with a position (and what the Takeoff mode needs): the
    Takeoff mode's climb in place to the height above home
-   (`TKO_ALT_MAX` when none is given), then Hold (DL-new-takeoffpos). Without one:
+   (`TKO_ALT_MAX` when none is given), then Hold (DL485). Without one:
    AltHold with the height set point at the ground reference plus the
    height, a take-off request until the vehicle has left the ground;
    AltHold's climb control flies it.

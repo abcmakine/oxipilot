@@ -13,7 +13,7 @@ impl Autopilot {
     /// automatic flight (what the Takeoff mode needs,
     /// [`Self::position_takeoff_refusal`]), it is the Takeoff mode's climb
     /// to that height: in place, the horizontal position held against the
-    /// wind, then Hold there (PX4's NAV_TAKEOFF, DL-new-takeoffpos). Without them
+    /// wind, then Hold there (PX4's NAV_TAKEOFF, DL485). Without them
     /// (indoors, no GNSS), AltHold with its height set point there: its
     /// own climb controller and landing detection fly it, the attitude
     /// held level (no sticks: centred), no horizontal position used; it

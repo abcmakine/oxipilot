@@ -44,7 +44,7 @@ impl Autopilot {
     /// the landed state. With an automatic throttle a request alone is
     /// confirmed by a climb, the lift-off wobble or a rise of
     /// [`LIFTOFF_RISE_M`]; unconfirmed after [`LIFTOFF_TIMEOUT`] with no
-    /// climb asked and the vehicle still, it is landed again (DL-new-liftoff).
+    /// climb asked and the vehicle still, it is landed again (DL486).
     /// **Landing:** while a descent is wanted
     /// (`wants_down`: low thrust or a negative climb setpoint), a vertical
     /// speed of about zero for `LANDING_CONFIRM` *suggests* the ground is
@@ -98,7 +98,7 @@ impl Autopilot {
             return;
         }
         if let Some(since) = self.liftoff_since {
-            // DL-new-liftoff: a commanded take-off the throttle stick called
+            // DL486: a commanded take-off the throttle stick called
             // off (AltHold's set point brought back to the ground) left the
             // vehicle "in the air" on the ground, where neither the idle
             // disarm nor the ground's link-loss rule applied and an RC

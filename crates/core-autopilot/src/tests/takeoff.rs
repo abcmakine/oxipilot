@@ -421,7 +421,7 @@ fn sticks(throttle_us: u16) -> RcInput {
 /// take-off command, and the stick at the bottom for 20 ms more, which
 /// calls the take-off off (AltHold's height set point back to the
 /// ground), then centred, as a pilot who arms with the stick down and
-/// lets the ground station take off (DL-new-liftoff). The time, ms.
+/// lets the ground station take off (DL486). The time, ms.
 fn aborted_take_off(a: &mut Site) -> u64 {
     a.rc = Some(sticks(1000));
     let _ = run(a, 0, 3000, true);

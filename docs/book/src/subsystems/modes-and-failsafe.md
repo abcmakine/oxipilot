@@ -152,7 +152,7 @@ descent, Return's last phase, a mission's Land) descends in PX4's stages
 in the height above home between the two. `LAND_SLOW_ALT` is read as at
 least `LAND_FINAL_ALT`; `LAND_FINAL_ALT` above the flight gives one rate
 all the way. A descent without a height (the blind descent) keeps
-`FS_DESCENT_VEL`. PX4's third stage (DL-new-crawl): while a valid
+`FS_DESCENT_VEL`. PX4's third stage (DL487): while a valid
 downward range sample (`Inputs::range`: quality above zero, a finite
 positive distance, the ray within 30 deg of the vertical, at most 200 ms
 old; `range.rs`) puts the ground at most `LAND_CRAWL_ALT` (1 m,
@@ -222,7 +222,7 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
   it is the [Takeoff mode](#hold-takeoff-and-go-here)'s climb, in place,
   to `alt_m` above home (`TKO_ALT_MAX` when no height is given), under the
   fence ceiling: the horizontal position is held against the wind (PX4's
-  `NAV_TAKEOFF`; DL-new-takeoffpos: in 2 to 5 m/s of wind the AltHold take-off
+  `NAV_TAKEOFF`; DL485: in 2 to 5 m/s of wind the AltHold take-off
   below drifted 16 to 43 m in the PX4 comparison, PX4 1.6 to 4.4 m). It
   is done 0.5 m under the height (half-way up for a take-off lower than
   1 m) and Hold takes over there. The failsafes act as in AltHold (the
@@ -254,7 +254,7 @@ ADR-0024 D2 option B), for a flight without a pilot on the sticks:
   - **After it**: it stays in AltHold until another command (Land, a mode,
     a disarm) or the failsafe. There is no time limit in the core; the
     ground station sends Land.
-- **Not left the ground** (DL-new-liftoff): with an automatic throttle
+- **Not left the ground** (DL486): with an automatic throttle
   the request ends the landed state, but the take-off counts only once
   the vehicle is seen leaving the ground (a climb above 0.15 m/s, the
   lift-off wobble, or a rise of 0.2 m). Without one 5 s after the

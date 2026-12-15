@@ -523,7 +523,7 @@ mod tests {
         // (DL358, arm switch band), GYRO_RPM_EN, GYRO_RPM_HMC and
         // GYRO_RPM_MIN (the gyro's RPM notch), GF_PREDICT (ADR-0057
         // NP6), EKF_MAG_DECL (DL481), LAND_CRAWL_ALT and LAND_CRAWL_VEL
-        // (DL-new-crawl), which the image predates;
+        // (DL487), which the image predates;
         // with the plane class (ADR-0052) also FW_AIRFRAME, the three
         // FW_TRIM_* and FRAME_CLASS, and FW5's 7 stabilize, 12 rate and
         // 3 failsafe FW_* parameters, FW8's 8 altitude-hold and 4 launch

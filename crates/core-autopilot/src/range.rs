@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The height to the ground from a downward range sensor (lidar, sonar),
-//! for the landing's crawl band (DL-new-crawl, PX4's `MPC_LAND_ALT3`
+//! for the landing's crawl band (DL487, PX4's `MPC_LAND_ALT3`
 //! "if a valid distance sensor measurement to the ground is available").
 //! Read here, not fused: the estimator has no terrain state.
 
