@@ -91,5 +91,8 @@ oxi_params::group! {
         /// PositionHold: horizontal jerk; the braking acceleration near the geofence is taken as
         /// reached 2 POS_ACC_HOR / POS_JERK_MAX late (PX4 MPC_JERK_MAX)
         pub jerk_max_mps3: f32 = 8.0 as "POS_JERK_MAX", range 0.5..=500.0, unit "m/s^3";
+        /// Mission: horizontal cruise speed between waypoints, until a DO_CHANGE_SPEED changes it;
+        /// capped by POS_VEL_MAX, reached and shed at POS_ACC_HOR (PX4 MPC_XY_CRUISE)
+        pub cruise_mps: f32 = 5.0 as "MIS_VEL_CRUISE", range 0.5..=15.0, unit "m/s";
     }
 }

@@ -23,6 +23,22 @@ impl Navigator {
         self.mis_done = false;
     }
 
+    /// A `DO_CHANGE_SPEED` (item or command): a positive ground speed is
+    /// the mission's from now on, and the point being flown to's; not
+    /// positive or NaN (MAVLink's -1) changes nothing.
+    pub(crate) fn change_speed(&mut self, speed_mps: f32) {
+        if speed_mps > 0.0 && speed_mps.is_finite() {
+            self.mis_speed_mps = speed_mps;
+            self.triplet.current.cruise_mps = speed_mps;
+        }
+    }
+
+    /// A mission starts: its speed is the class's until a
+    /// `DO_CHANGE_SPEED` changes it.
+    pub(crate) const fn mission_started(&mut self) {
+        self.mis_speed_mps = f32::NAN;
+    }
+
     /// The item being flown (none past the end).
     pub(crate) fn current_item(&self, mission: &Mission) -> Option<MissionItem> {
         if self.mis_done {
@@ -53,6 +69,12 @@ impl Navigator {
         if item == MissionItem::ReturnToLaunch {
             return ItemStart::Return;
         }
+        if let MissionItem::ChangeSpeed { speed_mps } = item {
+            // Not a point: the vehicle keeps going where it was going, at
+            // the new speed from here on.
+            self.change_speed(speed_mps);
+            return ItemStart::Targets;
+        }
         // The item starts here, at the height of the target before it
         // (what a Land item keeps: the step the item before ends on still
         // holds that height).
@@ -61,7 +83,8 @@ impl Navigator {
             st.pos_ned_m.y,
             self.triplet.current.pos_ned_m.z,
         );
-        let sp = self.item_setpoint(item, st, from);
+        let mut sp = self.item_setpoint(item, st, from);
+        sp.cruise_mps = self.mis_speed_mps;
         self.set_current(sp);
         self.triplet.next = self
             .mis_index
@@ -104,7 +127,7 @@ impl Navigator {
                 None => Setpoint::INVALID,
             },
             MissionItem::Land => self.point(SetpointKind::Land, from, st),
-            MissionItem::ReturnToLaunch => Setpoint::INVALID,
+            MissionItem::ReturnToLaunch | MissionItem::ChangeSpeed { .. } => Setpoint::INVALID,
         }
     }
 
@@ -155,6 +178,8 @@ impl Navigator {
                 self.mis_reached
                     .is_some_and(|r| t.duration_since(r) >= hold)
             }
+            // Applied when it started.
+            Some(MissionItem::ChangeSpeed { .. }) => true,
             Some(MissionItem::Land | MissionItem::ReturnToLaunch) | None => false,
         }
     }

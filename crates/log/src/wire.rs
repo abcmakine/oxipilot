@@ -420,6 +420,10 @@ impl Wire for MissionItem {
             }
             Self::Land => 2u8.put(w),
             Self::ReturnToLaunch => 3u8.put(w),
+            Self::ChangeSpeed { speed_mps } => {
+                4u8.put(w);
+                speed_mps.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -436,6 +440,9 @@ impl Wire for MissionItem {
             },
             2 => Self::Land,
             3 => Self::ReturnToLaunch,
+            4 => Self::ChangeSpeed {
+                speed_mps: Wire::get(r)?,
+            },
             t => return Err(DecodeError::BadTag(t)),
         })
     }
@@ -900,6 +907,10 @@ impl Wire for Command {
                 alt_m.put(w);
                 amsl.put(w);
             }
+            Self::ChangeSpeed { speed_mps } => {
+                15u8.put(w);
+                speed_mps.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
@@ -938,6 +949,9 @@ impl Wire for Command {
             14 => Self::ChangeAltitude {
                 alt_m: Wire::get(r)?,
                 amsl: Wire::get(r)?,
+            },
+            15 => Self::ChangeSpeed {
+                speed_mps: Wire::get(r)?,
             },
             t => return Err(DecodeError::BadTag(t)),
         })

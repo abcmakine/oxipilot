@@ -109,6 +109,14 @@ pub enum Command {
         /// `alt_m` is above mean sea level, not above home.
         amsl: bool,
     },
+    /// Change the horizontal speed (MAVLink `DO_CHANGE_SPEED`): the
+    /// mission's cruise speed from now on, in Mission or Hold the point
+    /// being flown to as well.
+    ChangeSpeed {
+        /// Ground speed, m/s; not positive or NaN (MAVLink's -1): no
+        /// change.
+        speed_mps: f32,
+    },
     /// Emergency stop: the actuators go to the safe state immediately.
     ///
     /// In the air this command drops the vehicle; therefore it is accepted only from the `Rc` and

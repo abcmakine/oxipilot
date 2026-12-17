@@ -27,12 +27,19 @@
 //!   extra sink), and no new probe starts for [`BACKOFF`]. This is the
 //!   core's touchdown ramp (HL1) with the accelerometer standing in for the
 //!   vertical speed.
-//! - **Time bound:** the descent ends by itself after the time to fall the
-//!   last known height at the sink acceleration, times [`BOUND_MARGIN`]
-//!   plus [`BOUND_EXTRA_S`], at most [`BOUND_MAX_S`]; with no height ever
-//!   known, [`BOUND_MAX_S`] (Betaflight lands a failsafe on a fixed throttle
-//!   for a fixed time, 60 s by default). Then the thrust ramps to idle at
-//!   HL1's rate (hover to idle in 5 s) and the vehicle disarms.
+//! - **Time bound:** after the time to fall the last known height at the
+//!   sink acceleration, times [`BOUND_MARGIN`] plus [`BOUND_EXTRA_S`], at
+//!   most [`BOUND_MAX_S`] (with no height ever known, [`BOUND_MAX_S`];
+//!   Betaflight lands a failsafe on a fixed throttle for a fixed time, 60 s
+//!   by default), the thrust ramps to idle at HL1's rate (hover to idle in
+//!   5 s) and the vehicle disarms. The ramp is a slow probe too: no idle
+//!   while the accelerometer says the vehicle is airborne. When the force
+//!   falls [`ABORT_MPS2`] under 1 g the ramp is called off, the sink thrust
+//!   comes back and the ramp starts again after [`BACKOFF`]. The last
+//!   known height can be wrong by metres (a drifting barometer, PX4
+//!   comparison finding 005: the bound ran out 4 m up and the ramp cut the
+//!   thrust in the air). With the IMU silent nothing says airborne, and the
+//!   ramp goes on as before.
 //!
 //! Time and the measurements are arguments; nothing here reads a clock.
 
@@ -241,8 +248,20 @@ impl BlindDescent {
         }
         .clamp(floor, ceiling);
         let sink = self.sink;
-        // The bound passed: ramp from where it is, then disarm.
-        if el >= self.bound_s || self.final_from.is_some() {
+        // The bound passed: ramp from where it is, then disarm; called off
+        // while the accelerometer shows the air (the force falls with the
+        // thrust), and tried again after the back-off.
+        let waiting = self.backoff_until.is_some_and(|b| t < b);
+        if self.final_from.is_some() || (el >= self.bound_s && !waiting) {
+            if self.final_from.is_some() && accel_mps2.is_finite() && self.force < G - ABORT_MPS2 {
+                self.final_from = None;
+                self.probe = None;
+                self.settled_since = None;
+                self.aborted = self.aborted.saturating_add(1);
+                self.backoff_until = Some(t.saturating_add(BACKOFF));
+                self.last = sink;
+                return Step::Fly(sink);
+            }
             let (at, from) = *self.final_from.get_or_insert((t, self.last.min(sink)));
             let rate = (hover - idle).max(0.01) / FINAL_RAMP_S;
             let v = from - rate * secs(at, t);

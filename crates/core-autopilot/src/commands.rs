@@ -464,6 +464,16 @@ impl Autopilot {
                     reject(events, RejectReason::OutOfRange);
                 }
             }
+            // The mission's speed (and the point being flown to's) in
+            // Mission and Hold; the other modes fly no automatic speed. A
+            // mission started later begins at the cruise speed.
+            Command::ChangeSpeed { speed_mps } => {
+                if matches!(self.mode, FlightMode::Mission | FlightMode::Hold) {
+                    self.nav.change_speed(speed_mps);
+                } else {
+                    reject(events, RejectReason::ModeUnsupportedForVehicle);
+                }
+            }
             // SafetyOverride is forced by the core, never asked for.
             Command::SetMode(FlightMode::SafetyOverride) => {
                 let reason = if self.attitude_ok(t) {

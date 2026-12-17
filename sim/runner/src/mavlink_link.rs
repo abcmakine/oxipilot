@@ -87,7 +87,8 @@ const fn takeoff(c: &CommandLong) -> Option<Command> {
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 value that forces a disarm.
 const FORCE_DISARM: f32 = 21196.0;
 
-/// `DO_REPOSITION` and `DO_CHANGE_ALTITUDE` (ADR-0057 NP4) with the
+/// `DO_REPOSITION`, `DO_CHANGE_ALTITUDE` (ADR-0057 NP4) and
+/// `DO_CHANGE_SPEED` with the
 /// board's decoder (`oxi_mavlink::guided`): the integer point of a
 /// `COMMAND_INT` when the command came as one. `None`: another command;
 /// `Err`: the `MAV_RESULT` of values not taken.
@@ -110,6 +111,9 @@ pub fn guided_command(c: &CommandLong, int: Option<&CommandInt>) -> Option<Resul
         None => guided::reposition_long(c).map(|r| r.map(reposition)),
     }
     .or_else(|| guided::change_altitude(c).map(|r| r.map(change)))
+    .or_else(|| {
+        guided::change_speed(c).map(|r| r.map(|speed_mps| Command::ChangeSpeed { speed_mps }))
+    })
 }
 
 /// SITL ↔ ground station bridge.
