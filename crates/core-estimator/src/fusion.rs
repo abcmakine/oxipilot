@@ -163,6 +163,7 @@ impl Estimator {
         };
         let h = alt_m - base;
         self.height.baro_h_m = Some(h);
+        self.height.t_baro = Some(t);
         let sd = self.cfg.baro_noise_m;
         let gnss_ref = self.recent(self.height.t_gnss_hgt, t);
         let z = -(h - self.height.offset_m);
@@ -383,8 +384,10 @@ impl Estimator {
 
     /// A 3D fix whose horizontal position fused and whose height was
     /// refused. After `gnss_reset_after_us` of refused heights (from the
-    /// last fused one) the height and the vertical velocity are reset to
-    /// the fix and the barometer is anchored to it ([`crate::height_aid`]);
+    /// last fused one), or at once when the barometer is refused too and
+    /// agrees with the fix on [`crate::height_aid::AGREE_FIXES`] fixes in a
+    /// row, the height and the vertical velocity are reset to the fix and
+    /// the barometer is anchored to it ([`crate::height_aid`]);
     /// `Some(new minus old position)` then, only its down part non-zero.
     fn gnss_height_refused(
         &mut self,
@@ -396,11 +399,18 @@ impl Estimator {
     ) -> Option<Vec3> {
         let first = *self.height.gnss_hgt_reject_since.get_or_insert(t);
         let since = self.height.t_gnss_hgt.map_or(first, |l| l.min(first));
-        if t < since
-            || t.duration_since(since).as_micros() < self.cfg.gnss_reset_after_us
-            || !g.vel_ned_mps.z.is_finite()
-            || !y_d.is_finite()
-        {
+        let sd_b = self.cfg.baro_noise_m;
+        let baro_refused =
+            self.height.baro_reject_since.is_some() && self.recent(self.height.t_baro, t);
+        let agree = self.height.on_refused_gnss_height(
+            -y_d,
+            -self.nav.p.z,
+            baro_refused,
+            crate::height_aid::AGREE_SIGMA * libm::sqrtf(sd_b * sd_b + pos_sd_v * pos_sd_v),
+        );
+        let timed_out =
+            t >= since && t.duration_since(since).as_micros() >= self.cfg.gnss_reset_after_us;
+        if !(timed_out || agree) || !g.vel_ned_mps.z.is_finite() || !y_d.is_finite() {
             return None;
         }
         let before = self.nav.p.z;
@@ -418,6 +428,7 @@ impl Estimator {
         self.height.anchor(-self.nav.p.z);
         self.height.t_gnss_hgt = Some(t);
         self.height.gnss_hgt_reject_since = None;
+        self.height.agree_n = 0;
         self.t_vert = Some(t);
         Some(Vec3::new(0.0, 0.0, self.nav.p.z - before))
     }

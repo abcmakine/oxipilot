@@ -1151,6 +1151,11 @@ offset that only resets set (`core-estimator/src/height_aid.rs`,
 DL484). A slow drift is still followed for up to 7 s past the GNSS
 height's refusal; tracking it continuously, with the GNSS height as the
 reference as `EKF2_HGT_REF` does, stays with the port.
+A third reset (DL491, 2026-12-16): a refused barometer that
+agrees with refused GNSS heights resets the height at once, before the
+1 s validity window lapses. In EKF2 this case does not arise the same
+way (the barometer's bias tracks the GNSS reference); the port replaces
+it.
 
 ### E5 notes (interim, 2026-12-15)
 
