@@ -10,9 +10,17 @@ mod download;
 mod flights;
 
 use super::*;
-use core_types::{Inputs, LinkQuality, SensorId, Vec3};
-use oxi_log::{BlockWriter, NoteReason, write_header_frames, write_note, write_outputs};
+use core_autopilot::params::Table as _;
+use core_types::{
+    BaroSample, ImuSample, Inputs, LinkQuality, Outputs, ParamValue, RcInput, SensorId, Timestamp,
+    Vec3,
+};
+use oxi_log::{
+    BlockWriter, Frames, LogHeader, NoteReason, write_header_frames, write_note, write_outputs,
+};
 use std::cell::RefCell;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 #[derive(Clone, Default)]
