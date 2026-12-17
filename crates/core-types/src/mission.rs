@@ -28,6 +28,14 @@ pub enum MissionItem {
         /// Horizontal distance that counts as arrived, m.
         accept_radius_m: f32,
     },
+    /// Change the horizontal speed from here on (MAVLink
+    /// `DO_CHANGE_SPEED`); done at once, the vehicle stays where it is
+    /// going.
+    ChangeSpeed {
+        /// Ground speed for the items after this one, m/s; not positive
+        /// (MAVLink's -1): no change.
+        speed_mps: f32,
+    },
     /// Land where the vehicle is, then disarm.
     Land,
     /// Return to home and land (the mission ends).

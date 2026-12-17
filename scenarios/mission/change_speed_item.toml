@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Mission speed: a DO_CHANGE_SPEED item of 9 m/s after the take-off, then
+# two 80 m legs. At the default cruise speed (5 m/s) the mission would not
+# be finished by 40 s; at 9 m/s it is. Light wind.
+
+[scenario]
+name = "mission_change_speed_item"
+description = "Mission with a DO_CHANGE_SPEED item: the two 80 m legs after it are flown at 9 m/s and the last waypoint is reached early"
+vehicle = "quad_x_2kg"
+duration_s = 60.0
+seed = 571
+wind_ned_mps = [1.5, 0.5, 0.0]
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 4.0
+kind = "mission"
+items = [
+  { item = "takeoff", alt_m = 10.0 },
+  { item = "change_speed", speed_mps = 9.0 },
+  { item = "waypoint", north_m = 80.0, east_m = 0.0, alt_m = 10.0, accept_radius_m = 2.0 },
+  { item = "waypoint", north_m = 80.0, east_m = 80.0, alt_m = 10.0, accept_radius_m = 2.0 },
+]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "mission_start"
+
+[[assert]]
+check = "events"
+event = "CommandRejected"
+max = 0
+
+[[assert]]
+check = "events"
+event = "MissionItemStarted"
+min = 4
+max = 4
+
+# Finished early: only at the asked speed.
+[[assert]]
+check = "events"
+event = "MissionFinished"
+min = 1
+max = 1
+to_s = 40.0
+
+# Out to the last waypoint (113 m from home), not past it.
+[[assert]]
+check = "max_home_dist_m"
+min = 110.0
+max = 117.0
+
+[[assert]]
+check = "max_alt_m"
+min = 9.0
+max = 11.5

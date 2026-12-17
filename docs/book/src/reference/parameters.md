@@ -59,6 +59,7 @@ the class's name.
 | `POS_TILT_MAX` | float | 45 | 5 .. 45 | deg | no | multirotor | PositionHold/Return: maximum tilt (PX4 MPC_TILTMAX_AIR) |
 | `POS_ACC_HOR` | float | 3 | 2 .. 15 | m/s^2 | no | multirotor | PositionHold: horizontal braking acceleration; the outward speed near the geofence radius is the one that stops at this rate in the distance left (PX4 MPC_ACC_HOR) |
 | `POS_JERK_MAX` | float | 8 | 0.5 .. 500 | m/s^3 | no | multirotor | PositionHold: horizontal jerk; the braking acceleration near the geofence is taken as reached 2 POS_ACC_HOR / POS_JERK_MAX late (PX4 MPC_JERK_MAX) |
+| `MIS_VEL_CRUISE` | float | 5 | 0.5 .. 15 | m/s | no | multirotor | Mission: horizontal cruise speed between waypoints, until a DO_CHANGE_SPEED changes it; capped by POS_VEL_MAX, reached and shed at POS_ACC_HOR (PX4 MPC_XY_CRUISE) |
 
 ## Failsafe
 

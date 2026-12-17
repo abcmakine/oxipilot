@@ -144,6 +144,9 @@ fn valid(it: &MissionItem) -> bool {
                 && (0.0..=MAX_HOLD_S).contains(&hold_s)
                 && accept_radius_m.is_finite()
         }
+        // Any finite speed: not positive is "no change", a high one is
+        // capped by the class when flown.
+        MissionItem::ChangeSpeed { speed_mps } => speed_mps.is_finite(),
         MissionItem::Land | MissionItem::ReturnToLaunch => true,
     }
 }

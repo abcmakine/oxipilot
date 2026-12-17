@@ -125,6 +125,8 @@ What it does **not** own:
    against the fence's radius and ceiling first (`guided.rs`).
    Hold carries the reposition's ground speed in `current.cruise_mps`;
    the multirotor's position hold flies no faster (at most its 3 m/s).
+   A mission waypoint carries the mission's speed in `current.cruise_mps`
+   (NaN until a `DO_CHANGE_SPEED`): see "Mission speed" below.
 3. The class's step in Mission calls `advance_mission`: the navigator
    says whether the current item is done (`item_done`) and which comes
    next (`next_item`); in Return `advance_return` moves through the
@@ -146,6 +148,31 @@ What it does **not** own:
 | `TAKEOFF_DONE_BELOW_M` | `navigator/takeoff.rs` | a take-off item, and the Takeoff mode, is done 0.5 m under its height (half-way up from home for a take-off lower than 1 m) |
 | `TKO_ALT_MAX` | `core-mission` `params.rs` | the Takeoff mode's height above home (PX4's `MIS_TAKEOFF_ALT`), as for `NAV_TAKEOFF` without a height |
 | a waypoint's `accept_radius_m` | the item (0: the profile's) | its arrival radius; its height within the profile's `alt_accept_m` |
+| `MIS_VEL_CRUISE` | `core-control` `params.rs` (`PositionHold` group) | the mission's horizontal cruise speed, m/s (default 5, PX4's `MPC_XY_CRUISE`) |
+
+## Mission speed
+
+A mission flies its legs at `MIS_VEL_CRUISE` (5 m/s, as PX4's
+`MPC_XY_CRUISE`) until a `DO_CHANGE_SPEED` changes it. That is a mission
+item (`MissionItem::ChangeSpeed`, done at once: the vehicle keeps going
+where it was going) or a command (`Command::ChangeSpeed`, taken in
+Mission and Hold, refused in other modes). The navigator keeps the speed
+(`mis_speed_mps`, NaN: the parameter) for every later waypoint, puts it
+in `current.cruise_mps` (the point being flown to takes a command's new
+speed at once), and forgets it when a mission is started again. A speed
+that is not positive (MAVLink's -1) changes nothing; the speed type is a
+ground speed (an airspeed is taken as one, as PX4's multirotor does; a
+climb or descent speed is refused as unsupported), and the throttle is
+not read.
+
+The multirotor flies it in `multirotor/flight.rs`
+(`mission_speed_limit`): the position loop's speed is capped at the
+cruise speed, under `POS_VEL_MAX`, reached at `POS_ACC_HOR` from the
+speed flown and shed at `POS_ACC_HOR` along the braking curve
+(`sqrt(2 a d)`), so it stops on each waypoint. A fast mission on short
+legs does not reach its cruise speed, and its waypoints are still
+reached. Hold (a reposition) and Return keep the 3 m/s hold limit; a
+`DO_CHANGE_SPEED` in Hold slows it, never past 3 m/s.
 
 ADR-0056 section 7b makes the constants parameters, one `group!` per
 navigator module, in the stage that first needs to change one.
