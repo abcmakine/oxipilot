@@ -114,9 +114,15 @@ A build of format 1 refuses an `OXP2` image (`BadFormat`) and boots on the
 defaults: going back to an older firmware after a save loses the saved
 table, calibration included.
 
-The store holds `param_flash::MAX_LEN` bytes (4096 since DL124: 194
-parameters at 21 bytes each; 2048, room for 97, before; the table has
-100). The image is encoded straight into the reset-surviving save buffer
+The store holds `param_flash::MAX_LEN` bytes for the core's table. On the
+F4 that is 5120 since DL492: 243 parameters at 21 bytes each, as a plane
+image with the neural-network door has 209; 4096 (194) from DL124, 2048
+(97) before. The room is a chosen constant, not the sector's size (128 KB):
+it costs RAM, as the reset-surviving save buffer carries the whole payload,
+and that RAM comes out of the stack (8192 left the F405 under its 32 KB
+stack minimum).
+The H7's FRAM store keeps 4096: its slots sit at fixed offsets of
+`SLOT_LEN`, so a larger record would move them. The image is encoded straight into the reset-surviving save buffer
 (`request_save` hands the encoder its room), so no copy of it is made on
 a stack. A table that outgrows it fails the firmware build
 (`crates/firmware/src/params.rs`), and a save that cannot be done answers
@@ -206,9 +212,9 @@ unit). The same store runs over every medium (ADR-0050): the F4's flash
 and an FRAM program a 4-byte unit, the H7's flash a 32-byte ECC word.
 
 A slot is the payload, laid out today exactly as the single-slot store
-was (the core's table, an `OXP1` or `OXP2` blob, at 0 with 4096 B kept; the OSD
-settings, same blob format, at 4096 with 512 B kept; before DL124 2048 and
-2048), and a trailer at the **end of the slot** (format version 3,
+was (the core's table, an `OXP1` or `OXP2` blob, at 0 with 5120 B kept on the F4, 4096 on the H7's FRAM; the OSD
+settings, same blob format, right after it with 512 B kept; before DL124 2048 and
+2048, then 4096 and 512 until DL492), and a trailer at the **end of the slot** (format version 3,
 ADR-0050). The trailer describes the slot, so a reader never uses its own
 build constants to find anything:
 
@@ -327,7 +333,7 @@ read as an incomplete save; every cut of the background erase.
 **Two records in a slot: the core's table and the OSD settings**
 (ADR-0027). The OSD settings are a table of the platform's own
 (`oxi_osd::settings`, same blob format), not the core's and not in the
-log header, written at offset `param_flash::MAX_LEN` (4096, 512 B kept)
+log header, written at offset `param_flash::MAX_LEN` (5120 on the F4, 4096 on the H7; 512 B kept)
 of the slot and read from wherever the slot's trailer places it. One
 save writes both (the ground station's Save and the automatic
 `THR_HOVER` save); a missing or damaged OSD record loads its defaults and

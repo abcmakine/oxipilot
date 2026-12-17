@@ -236,7 +236,8 @@ pub fn boot_text() -> &'static str {
 }
 
 // The table must fit the store, or saving would silently do nothing (the
-// store had 1024 bytes, then 2048, 4096 since DL124: room for 194).
+// store had 1024 bytes, then 2048, 4096 since DL124, 5120 on the F4 since
+// DL492: room for 243; the H7's FRAM keeps 4096, room for 194).
 // Adding parameters beyond this fails the build, not a flight.
 const _: () = assert!(
     oxi_params::STORAGE_OVERHEAD + Params::COUNT * oxi_params::ENTRY_LEN <= param_flash::MAX_LEN
