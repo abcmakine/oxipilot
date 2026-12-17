@@ -24,7 +24,8 @@ None of these refuses an arm or triggers anything.
 | Implausible | with the count fixed, a filtered voltage above cells x `BAT_DET_V` is a sensor or bus fault, not a new count: `SensorRejected { kind: Battery }` once per pack; the levels keep the fixed count |
 | Warning | filtered voltage under `BAT_WARN_V` x cells for 2 s (`CONFIRM`): `BatteryWarning` once per pack (`battery low: 13.95 V`) |
 | Critical | under `BAT_CRIT_V` x cells (at most the warning level) for 2 s: `BatteryCritical` once per pack (`BATTERY CRITICAL: 13.10 V`), and the action below |
-| Arming | refused while the filtered voltage is under the warning level, without the 2 s (`BatteryLow`, `arm refused: battery low (BAT_WARN_V)`) |
+| Emergency | under `BAT_EMERG_V` x cells (at most the critical level) for 2 s: latched once per pack, the warning and critical levels with it if not raised yet, and the action below. No event of its own yet: the Land it starts is the mode change (`ModeChanged`) |
+| Arming | refused while the filtered voltage is under the warning level, without the 2 s, and on a pack that reached the emergency level (a pack recovers without a load; replace it) (`BatteryLow`, `arm refused: battery low (BAT_WARN_V)`) |
 
 A pack that goes away (under 2.5 V) and comes back starts again: counted,
 levels re-armed. Only disarmed: armed, a reading under 2.5 V is a glitch
@@ -77,6 +78,30 @@ does not change it and a geofence breach does not replace it (the
 operator modes stay locked out while outside the fence). The pilot can
 take over with a mode change, as in PX4. On the ground nothing happens
 (arming is refused under the warning level anyway).
+
+## The emergency action (`battery_emergency`, DL-new)
+
+PX4's third level (`BAT_EMERGEN_THR`): with `BAT_CRIT_ACT` 1 or 2, the
+emergency level in the air lands where it is (`enter_land`; without a
+height estimate the failsafe descent), replacing Return or any other mode;
+with 0 it only warns, as at critical. Once a flight, and it counts as the
+critical action too (both can latch in one step, as on a pack that drops
+fast). A landing under way is kept; the pilot can take over with a mode
+change. PX4 sets its levels as a state of charge; here, as for the other
+two, it is a voltage a cell (default 3.2 V, under `BAT_CRIT_V` 3.3 V).
+Tests: `the_emergency_battery_level_during_return_lands_where_it_is`,
+`an_unknown_or_unreadable_battery_never_triggers_the_emergency_landing`
+(no sample, NaN, 0 V, negative: unknown is not empty),
+`the_emergency_level_comes_after_critical_once_and_stays_latched`,
+`the_emergency_level_is_never_above_the_critical_level`.
+
+**Timing against PX4 (comparison D12).** In the comparison's drain-to-empty
+case each level came exactly 2.0 s after PX4's (warning 114.3 against
+112.3 s, critical 122.3 against 120.3 s). That is `CONFIRM`, the 2 s a
+level must hold, which keeps a throttle punch out (see Sag above); the
+filter alone would not give the same shift on both levels. It is kept.
+PX4 then held its action for its failsafe delay before acting (Land at
+125.3 s), while the critical action here acts at once (122.3 s).
 
 ## Simulation
 

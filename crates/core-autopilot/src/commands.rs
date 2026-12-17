@@ -269,6 +269,7 @@ impl Autopilot {
                     self.tilt_since = None;
                     self.crash.arm(t);
                     self.bat_handled = false;
+                    self.bat_emerg_handled = false;
                     self.bat_forced = false;
                     // Every flight starts from the stored hover thrust (a
                     // ground station may have reset it since the last one).

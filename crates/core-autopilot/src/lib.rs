@@ -664,6 +664,9 @@ pub struct Autopilot {
     /// The critical battery level was handled in this flight (`BAT_CRIT_ACT`
     /// acted, or it is 0); reset at arming.
     bat_handled: bool,
+    /// The emergency battery level was handled in this flight (Land, or
+    /// `BAT_CRIT_ACT` 0); reset at arming.
+    bat_emerg_handled: bool,
     /// The battery action (Land, Return, descent) is in force: a geofence
     /// breach does not replace it.
     bat_forced: bool,
@@ -782,6 +785,7 @@ impl Autopilot {
             esc_rpm_ok_t: None,
             battery: battery::Monitor::new(),
             bat_handled: false,
+            bat_emerg_handled: false,
             bat_forced: false,
             #[cfg(feature = "nn")]
             nn: multirotor::nn::Nn::new(),
