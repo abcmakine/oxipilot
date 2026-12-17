@@ -555,3 +555,4 @@ marked "not used" was not used on `main` when the log was split
 | DL490 | 2026-12-16 | Worker | `BAT_EMERG_V`: a battery emergency level under critical lands in place (Return included) and refuses arming on that pack |
 | DL491 | 2026-12-16 | Worker | A refused barometer that agrees with refused GNSS heights resets the height at once, before its validity lapses |
 | DL492 | 2026-12-16 | Worker | The F4 parameter store keeps 5120 B for the core's table (243 parameters): a plane image with the NN door (209) now builds within the F405 stack minimum; the H7 FRAM keeps 4096 (finding 006) |
+| DL-new | 2026-12-18 | Worker | Eleven large core files split by topic, code moved only: core-autopilot `battery`, `lib`, `params`, `tests/fence`; core-estimator `lib`, `tests`, `ekf/filter`, `ekf/tests_e3`; core-vehicle `lib`; params `store`, `store/tests` |

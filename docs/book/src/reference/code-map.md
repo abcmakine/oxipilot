@@ -45,7 +45,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Accelerometer calibration | `crates/core-autopilot/src/accel_cal.rs` `AccelCal::add`, `side_of`, `result`; commands.rs `accel_cal_progress`; `Estimator::set_accel_cal` |
 | Compass calibration | `crates/core-autopilot/src/mag_cal.rs` `MagCal::add`, `result`, `solve6`; commands.rs `mag_cal_progress`; `Estimator::set_mag_cal`; firmware `notices.rs` (`MAG_OCTANT`, `MAG_CAL`) |
 | GNSS and compass drivers | `crates/drivers/src/gnss/ubx.rs` (`Driver`), `ubx_setup.rs` (`Setup`), `crates/drivers/src/mag/` (`probe`); firmware `gnss.rs`, `mag.rs` |
-| Estimator start-up, flags, reset | `crates/core-estimator/src/lib.rs` `accumulate_init`, `try_finish_init`, `flags`, `healthy`, `update` |
+| Estimator start-up, flags, reset | `crates/core-estimator/src/` `init.rs` (`accumulate_init`, `try_finish_init`), `state_view.rs` (`flags`), `health.rs`, `update` in `lib.rs` |
 | Parameter checks | `crates/params` `Table::set` (`check`); commands.rs `apply_params` |
 | Time going backwards | lib.rs `step` phase 1 (`TimeRegression`, `handle_commands` with `clock_fault`) |
 

@@ -713,7 +713,7 @@ Fusions do not meet each other either. A measurement that arrives is
 kept in `Pending` and waits for its turn; each step fuses at most one
 **source**, taken round-robin from the `SRC_*` list in
 `crates/core-estimator/src/lib.rs` (the fusions themselves and their
-Jacobian rows are in `fusion.rs`, the configuration in `config.rs`): GNSS position, GNSS velocity (of the
+Jacobian rows are in `fusion.rs`, the scalar update in `scalar.rs`, the configuration in `config.rs`): GNSS position, GNSS velocity (of the
 fix whose position went a step earlier), barometer, magnetometer, the
 pseudo-measurements (zero velocity on the ground, drag in the air) and
 the pseudo fixed position. A source is at most three scalar updates; a
@@ -800,7 +800,7 @@ Module `core_estimator::ekf`:
 | `gnss.rs` | GNSS velocity and horizontal position at the horizon: the receiver delay, the gates, start, fusion, the reset or stop after 7 s, `GPS_MODE` 0 and 1, the receiver fault; the queue of scalar operations |
 | `reset.rs` | the horizontal velocity, horizontal position and yaw resets with their deltas, and the local origin |
 | `aiding.rs` | fake position (which aligns the tilt before GNSS), the dead-reckoning status, the position and velocity accuracy and the valid flags with their hysteresis |
-| `filter.rs` | `Ekf<N>`: the current half, the delayed half, the queues and the correction between them, and the schedule of one unit per step |
+| `filter.rs` | `Ekf<N>`: the current half, the delayed half, the queues and the correction between them, and the schedule of one unit per step; `filter/config.rs` the configuration, `filter/current.rs` the current half's calls, `filter/delayed.rs` the delayed half's units |
 | `magmodel` | a re-export of the crate's [world magnetic model](#world-magnetic-model) (`core_estimator::magmodel`, E4); the filter has no table of its own |
 
 The arithmetic is generic over the number of error states; a build
@@ -892,7 +892,7 @@ the simulator's hover with GNSS, the horizontal position within 0.21 m
 of the truth and the velocity within 0.09 m/s
 (`ekf2_filter_with_gnss_holds_position_and_velocity_in_a_hover`); the
 filter's RAM is 9 840 B for 24 states (9 640 B before E3b). ADR-0037's
-tests run against the new filter in `ekf/tests_e3.rs`.
+tests run against the new filter in `ekf/tests_e3/adr0037.rs`.
 
 ### GNSS height and the height reference (E3b)
 

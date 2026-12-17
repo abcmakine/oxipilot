@@ -7,7 +7,7 @@ kept identical in the core and in the simulator. Background:
 
 ## Steps
 
-1. **Geometry, core.** In `crates/core-vehicle/src/lib.rs`: a `Frame`
+1. **Geometry, core.** In `crates/core-vehicle/src/frame.rs`: a `Frame`
    variant with the next code (codes are stored in `FRAME_TYPE` and in
    logs: never renumber), a `const` table of `(forward, right, yaw sign)`
    per motor on a unit arm, the arm in `Frame::geometry`, and the variant
