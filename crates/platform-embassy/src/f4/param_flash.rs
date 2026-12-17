@@ -42,12 +42,15 @@ pub struct Sector {
     pub length: usize,
 }
 
-/// Bytes kept for the core's table: 4096 (DL124) leaves room for the
-/// estimator's parameters to come (`COUNT` 100 takes 2110). The same
-/// value is in the H7's FRAM store (`crates/firmware/src/targets/stm32/param_fram.rs`):
-/// the firmware picks one of the two by a `path` attribute, so a shared
-/// definition would need a module of its own.
-pub const MAX_LEN: usize = 4096;
+/// Bytes kept for the core's table: 5120 (DL-new), room for 243
+/// parameters at 21 B each. 4096 (DL124, 194) was outgrown by a plane
+/// image with the neural-network door (209). The room is not tied to the
+/// sector (128 KB) but costs RAM: `PENDING` carries the whole payload
+/// across the reset. A slot written with 4096 still loads, as its trailer
+/// says where its records are. The H7's FRAM store
+/// (`crates/firmware/src/targets/stm32/param_fram.rs`) keeps 4096: its
+/// slots sit at fixed offsets of `SLOT_LEN`, so its value is not this one.
+pub const MAX_LEN: usize = 5120;
 /// Bytes kept for the OSD settings record, right after the core's.
 pub const OSD_MAX_LEN: usize = 512;
 /// A slot's payload: both records.

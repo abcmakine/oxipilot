@@ -242,11 +242,11 @@ file yet.
 `FW_R_RMAX` and the like), speed control (TECS with an airspeed
 sensor, FW9), navigation to home. **The parameter store:** with FW8's
 12 parameters a plane build that also carries the neural-network door
-has 205 parameters, past the F4 store's 194 entries (4096 bytes); the
-firmware's compile-time check refuses that image, so a plane board
-needs a larger store or no `nn` before it builds (no board file has the
-plane class yet; the core's host tests encode the table into an 8192-byte
-buffer for that reason). A long 45-degree bank on the trainer makes the estimator reset
+has 209 parameters. The F4 store has kept 5120 bytes (243 entries)
+since DL-new, so an F405 plane image with `nn` builds; the H7's FRAM
+store still keeps 4096 (194), so a Cube plane image needs `[nn] backend =
+"none"` in its board file until that store grows (no board file has the
+plane class yet). A long 45-degree bank on the trainer makes the estimator reset
 its position once (no wind or sideslip fusion), which the bank scenarios
 allow. The kill switch is covered by core tests only: the SITL's four RC
 channels leave no channel for it.
