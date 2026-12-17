@@ -81,10 +81,12 @@ use core_vehicle::{MultirotorParams, Vehicle};
 use params::{Group as _, Params, Table as _};
 
 mod accel_cal;
+mod accessors;
 mod arming;
 pub mod battery;
 mod clock;
 mod commands;
+mod construct;
 mod failsafe;
 mod fence;
 mod guided;
@@ -681,178 +683,6 @@ pub struct Autopilot {
 }
 
 impl Autopilot {
-    /// New instance. The initial mode is always [`FlightMode::Disarmed`].
-    #[must_use]
-    pub fn new(config: Config) -> Self {
-        Self {
-            mode: FlightMode::Disarmed,
-            last_t: None,
-            regressed_steps: 0,
-            steps: 0,
-            estimator: Estimator::new(EstimatorConfig {
-                // PX4: drag fusion off unless the user sets its coefficient
-                // (ADR-0030); not from a vehicle model.
-                drag_coeff_per_s: drag_coeff(&config.params),
-                // Until a GNSS position gives the world magnetic model's
-                // (ADR-0041 decision 5: the saved value).
-                mag_declination_rad: config.params.estimator.mag_decl_deg
-                    * (core::f32::consts::PI / 180.0),
-                ..EstimatorConfig::multirotor_default()
-            }),
-            att_ctrl: AttitudeController::new(
-                AttitudeGains {
-                    filter_hz: config.params.rate.gyro_lpf_hz,
-                    d_filter_hz: config.params.rate.gyro_dlpf_hz,
-                    ..AttitudeGains::multirotor_default()
-                },
-                config.loop_rate_hz,
-            ),
-            climb_ctrl: ClimbRateController::multirotor_default(),
-            mixer: vehicle_mixer(&config.vehicle),
-            unit: unit_vehicle(&config.vehicle),
-            authority: authority(&Mixer::new(&unit_vehicle(&config.vehicle).effectiveness())),
-            last_unallocated: Vec3::ZERO,
-            last_collective: 0.0,
-            last_collective_sp: 0.0,
-            last_actuators: config.vehicle.safe_state(),
-            #[cfg(feature = "plane")]
-            plane: plane::PlaneState::new(),
-            last_sat: SaturationFlags::default(),
-            rc: None,
-            rc_t: None,
-            rc_lost: false,
-            rc_fresh: false,
-            rc_used: true,
-            gcs_t: None,
-            gcs_lost: false,
-            takeoff_pending: false,
-            yaw_sp: 0.0,
-            landed: true,
-            fs_since: None,
-            fs_prior: FlightMode::Disarmed,
-            fs_hold: false,
-            landing_since: None,
-            touchdown: 1.0,
-            blind: None,
-            last_height_m: None,
-            stick_landing: false,
-            near_ground: false,
-            accel_clip_t: None,
-            imu_ground: ground::GroundCue::new(),
-            motion: liftoff::MotionCue::new(),
-            imu_probe: false,
-            landed_by_imu: false,
-            low_thrust_s: 0.0,
-            manual_low_s: 0.0,
-            below_arming: false,
-            switches: rc::Switches::new(),
-            mode_pos: None,
-            hover: hover::HoverThrust::new(stored_hover(&config.params)),
-            hover_learned_s: 0.0,
-            accel_z_mps2: f32::NAN,
-            accel_mps2: Vec3::new(f32::NAN, f32::NAN, f32::NAN),
-            takeoff_ramp: None,
-            liftoff_since: None,
-            ground_range: None,
-            in_air: false,
-            imu_lost: true,
-            imu_reported: false,
-            imu_future_said: false,
-            first_t: None,
-            imu_id: core_types::SensorId(0),
-            gyro_cal: None,
-            accel_cal: None,
-            mag_cal: None,
-            landed_alt_m: 0.0,
-            idle_since: None,
-            armed_at: None,
-            hop: None,
-            tilt_since: None,
-            crash: multirotor::guards::crash::CrashGuards::new(),
-            alt_sp: 0.0,
-            vel_ctrl: HorizontalVelocityController::multirotor_default(),
-            stick_acc: StickAccelerationXy::new(),
-            pos_sp_ne: [0.0; 2],
-            tilt_sat: false,
-            nav: navigator::Navigator::new(multirotor::navigation::NAV_PROFILE),
-            compliance: Compliance::new(config.compliance),
-            params: config.params,
-            mission: Mission::new(),
-            fence_plan: core_compliance::FencePlan::new(),
-            fence_step: StepResult::default(),
-            fence_input: FenceInput::default(),
-            fence_forced: false,
-            brake_to_stop: false,
-            mis_speed_lim_mps: 0.0,
-            level_landing: false,
-            outputs_held: false,
-            overloaded: false,
-            esc_rpm_ok_t: None,
-            battery: battery::Monitor::new(),
-            bat_handled: false,
-            bat_emerg_handled: false,
-            bat_forced: false,
-            #[cfg(feature = "nn")]
-            nn: multirotor::nn::Nn::new(),
-            config,
-        }
-    }
-
-    /// Initial configuration.
-    #[must_use]
-    pub const fn config(&self) -> &Config {
-        &self.config
-    }
-
-    /// The normalised collective that holds the vehicle in a hover
-    /// (`THR_HOVER`, 0.5 by default, learned in flight).
-    #[must_use]
-    pub const fn hover_thrust(&self) -> f32 {
-        self.hover.get()
-    }
-
-    /// Current mode.
-    #[must_use]
-    pub const fn mode(&self) -> FlightMode {
-        self.mode
-    }
-
-    /// Whether the IMU is lost: no usable sample for longer than the
-    /// estimator integrates across (50 ms), as of the last step and its
-    /// samples. `true` from the start until the first sample: health is
-    /// evidence, not the absence of a fault. `Event::SensorTimeout` is
-    /// raised once per loss: armed at 50 ms, disarmed at 1 s.
-    #[must_use]
-    pub const fn imu_lost(&self) -> bool {
-        self.imu_lost
-    }
-
-    /// Number of accepted steps (that advanced time).
-    #[must_use]
-    pub const fn step_count(&self) -> u64 {
-        self.steps
-    }
-
-    /// The battery monitor: filtered voltage, cells, level (telemetry).
-    #[must_use]
-    pub const fn battery(&self) -> &battery::Monitor {
-        &self.battery
-    }
-
-    /// The estimator (read-only, for diagnostics and tests).
-    #[must_use]
-    pub const fn estimator(&self) -> &Estimator {
-        &self.estimator
-    }
-
-    /// The attitude target of the last step's attitude loop; `None` when
-    /// none ran (idle on the ground, rate-only control, disarmed). For
-    /// diagnostics and the simulation's touchdown measurements (HL2).
-    #[must_use]
-    pub const fn attitude_setpoint(&self) -> Option<core_types::Quat> {
-        self.att_ctrl.attitude_setpoint()
-    }
-
     /// One control step.
     ///
     /// No side effects, no I/O, no sleep, no allocation, no panic. The same `t` and
