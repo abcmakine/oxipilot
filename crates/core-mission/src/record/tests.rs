@@ -55,13 +55,14 @@ fn wp(k: i32) -> MissionItem {
     }
 }
 
-fn mission(n: i32) -> [MissionItem; 6] {
+fn mission(n: i32) -> [MissionItem; 7] {
     [
         MissionItem::Takeoff { alt_m: 10.0 },
         wp(n),
         wp(n + 1),
         MissionItem::Land,
         MissionItem::ReturnToLaunch,
+        MissionItem::ChangeSpeed { speed_mps: 7.5 },
         wp(n + 2),
     ]
 }
@@ -123,10 +124,10 @@ fn a_reboot_keeps_each_plan_exactly() {
     let mut mi = [MissionItem::Land; 100];
     let mut fi = [FenceItem::EMPTY; 20];
     let mut ri = [RallyPoint::EMPTY; 8];
-    assert_eq!(load(&mut m, &l, &mut k2, &mut mi), 6);
+    assert_eq!(load(&mut m, &l, &mut k2, &mut mi), 7);
     assert_eq!(load(&mut m, &l, &mut k2, &mut fi), 4);
     assert_eq!(load(&mut m, &l, &mut k2, &mut ri), 2);
-    assert_eq!(mi[..6], mission(0));
+    assert_eq!(mi[..7], mission(0));
     assert_eq!(fi[..4], fence());
     assert_eq!(ri[..2], rally());
     assert_eq!(k2, kept);
@@ -151,7 +152,7 @@ fn a_clear_is_kept_and_empties_only_its_plan() {
     save(&mut m, &l, &mut kept, &rally()).unwrap();
     save::<FenceItem, _>(&mut m, &l, &mut kept, &[]).unwrap();
     let (_, a, b, c) = boot(&mut m, &l);
-    assert_eq!((a, b, c), (6, 0, 2));
+    assert_eq!((a, b, c), (7, 0, 2));
 }
 
 #[test]
@@ -171,8 +172,8 @@ fn a_power_cut_at_any_byte_keeps_the_plan_saved_before() {
         save(&mut m, &l, &mut k, &mission(20)).unwrap();
         let mut out = [MissionItem::Land; 100];
         let mut k2 = Kept::default();
-        assert_eq!(load(&mut m, &l, &mut k2, &mut out), 6, "cut at {cut}");
-        assert_eq!(out[..6], mission(10), "cut at {cut}");
+        assert_eq!(load(&mut m, &l, &mut k2, &mut out), 7, "cut at {cut}");
+        assert_eq!(out[..7], mission(10), "cut at {cut}");
     }
     // Uncut, the new one loads.
     let mut m = Ram {
@@ -181,8 +182,8 @@ fn a_power_cut_at_any_byte_keeps_the_plan_saved_before() {
     };
     save(&mut m, &l, &mut kept, &mission(20)).unwrap();
     let mut out = [MissionItem::Land; 100];
-    assert_eq!(load(&mut m, &l, &mut Kept::default(), &mut out), 6);
-    assert_eq!(out[..6], mission(20));
+    assert_eq!(load(&mut m, &l, &mut Kept::default(), &mut out), 7);
+    assert_eq!(out[..7], mission(20));
 }
 
 #[test]

@@ -1722,6 +1722,8 @@ pub mod mission_type {
 pub mod frame {
     /// Global, altitude above mean sea level (float lat/lon variant).
     pub const GLOBAL: u8 = 0;
+    /// `MAV_FRAME_MISSION`: an item that is not a point (a `DO_` command).
+    pub const MISSION: u8 = 2;
     /// Global, altitude above mean sea level, integer lat/lon.
     pub const GLOBAL_INT: u8 = 5;
     /// Global, altitude relative to home (float lat/lon variant).
@@ -1749,6 +1751,9 @@ pub mod cmd {
     pub const NAV_TAKEOFF: u16 = 22;
     /// DO_SET_MODE (param1 base_mode, param2 custom_mode).
     pub const DO_SET_MODE: u16 = 176;
+    /// `MAV_CMD_DO_CHANGE_SPEED` (param1 `SPEED_TYPE`, param2 the speed,
+    /// -1 no change; param3 throttle).
+    pub const DO_CHANGE_SPEED: u16 = 178;
     /// `MAV_CMD_DO_CHANGE_ALTITUDE` (param1 the height, param2 its
     /// `MAV_FRAME`).
     pub const DO_CHANGE_ALTITUDE: u16 = 186;

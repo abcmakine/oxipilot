@@ -57,9 +57,11 @@
 //! command = "takeoff"           # arm | disarm | takeoff | land | return
 //!                               # | set_mode | thrust_hop | mission_start
 //!                               # | reposition | change_altitude
+//!                               # | change_speed
 //! alt_m = 0.3                   # takeoff, change_altitude; reposition
 //!                               # optional (above home)
 //! # reposition: north_m, east_m (of the origin), ground_speed_mps optional
+//! # change_speed: ground_speed_mps (not positive: no change)
 //! # thrust_hop: ceiling = 0.74 (level motor command), ramp_s, hold_s
 //!
 //! [[events]]
@@ -81,7 +83,8 @@
 //!   { item = "waypoint", north_m = 20.0, east_m = 0.0, alt_m = 10.0,
 //!     hold_s = 1.0, accept_radius_m = 1.5 },   # above home (the last
 //!   { item = "land" },                          # two optional, 0)
-//! ]                             # (or { item = "return" })
+//! ]                             # (or { item = "return" }, or
+//!                               # { item = "change_speed", speed_mps = 8.0 })
 //! # then command = "mission_start" runs it from its first item
 //!
 //! [[events]]
@@ -561,6 +564,12 @@ pub enum MissionEntry {
     Land,
     /// `MissionItem::ReturnToLaunch`.
     Return,
+    /// `MissionItem::ChangeSpeed`: the ground speed from here on, m/s
+    /// (not positive: no change).
+    ChangeSpeed {
+        /// Ground speed, m/s.
+        speed_mps: f32,
+    },
 }
 
 /// Earth radius of the simulated GNSS receiver, m (`sim_sensors`).
@@ -608,6 +617,7 @@ impl MissionEntry {
             }
             Self::Land => MissionItem::Land,
             Self::Return => MissionItem::ReturnToLaunch,
+            Self::ChangeSpeed { speed_mps } => MissionItem::ChangeSpeed { speed_mps },
         }
     }
 
@@ -629,6 +639,7 @@ impl MissionEntry {
                     && finite_in(hold_s, 0.0, 3600.0)
                     && finite_in(accept_radius_m, 0.0, 1000.0)
             }
+            Self::ChangeSpeed { speed_mps } => finite_in(speed_mps, -1.0, 100.0),
             Self::Land | Self::Return => true,
         }
     }
@@ -660,6 +671,9 @@ pub enum CommandName {
     Reposition,
     /// `Command::ChangeAltitude` (needs `alt_m`, above home).
     ChangeAltitude,
+    /// `Command::ChangeSpeed` (needs `ground_speed_mps`; not positive: no
+    /// change).
+    ChangeSpeed,
 }
 
 /// Event kind.
@@ -1250,8 +1264,22 @@ impl FaultEvent {
                 "north_m and east_m go with command = \"reposition\" (and it requires both)".into(),
             );
         }
-        if self.ground_speed_mps.is_some() && !reposition {
-            return Err("ground_speed_mps goes with command = \"reposition\"".into());
+        let speed = self.command == Some(CommandName::ChangeSpeed);
+        if (self.ground_speed_mps.is_some() && !(reposition || speed))
+            || (speed && self.ground_speed_mps.is_none())
+        {
+            return Err(
+                "ground_speed_mps goes with command = \"reposition\" or \"change_speed\" \
+                 (which requires one)"
+                    .into(),
+            );
+        }
+        if speed
+            && !self
+                .ground_speed_mps
+                .is_some_and(|v| finite_in(v, -1.0, 100.0))
+        {
+            return Err("change_speed: ground_speed_mps finite, -1..=100".into());
         }
         if reposition
             && ![self.north_m, self.east_m, self.alt_m, self.ground_speed_mps]
@@ -1444,6 +1472,9 @@ impl FaultEvent {
                     Some(CommandName::ChangeAltitude) => Command::ChangeAltitude {
                         alt_m: self.alt_m.unwrap_or(f32::NAN),
                         amsl: false,
+                    },
+                    Some(CommandName::ChangeSpeed) => Command::ChangeSpeed {
+                        speed_mps: self.ground_speed_mps.unwrap_or(f32::NAN),
                     },
                     // Validation rejects this.
                     None => return,

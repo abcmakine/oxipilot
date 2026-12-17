@@ -602,3 +602,21 @@ fn a_fence_with_a_polygon_cut_short_is_refused_and_the_fence_stays() {
     assert_eq!(shelf.fence(), fence.as_slice());
     assert_eq!(shelf.fence_version(), v, "the core is not handed a fence");
 }
+
+#[test]
+fn a_change_of_speed_item_goes_both_ways_and_a_climb_speed_is_refused() {
+    let m = convert::mission_to_mav(3, MissionItem::ChangeSpeed { speed_mps: 9.0 });
+    assert_eq!(
+        (m.command, m.param1, m.param2),
+        (cmd::DO_CHANGE_SPEED, 1.0, 9.0)
+    );
+    assert_eq!(
+        convert::mission_from_mav(&m),
+        Ok(MissionItem::ChangeSpeed { speed_mps: 9.0 })
+    );
+    let climb = MissionItemInt { param1: 2.0, ..m };
+    assert_eq!(
+        convert::mission_from_mav(&climb),
+        Err(mission_result::UNSUPPORTED)
+    );
+}
