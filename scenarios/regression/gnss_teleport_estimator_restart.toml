@@ -48,11 +48,14 @@ check = "events"
 event = "EstimatorDiverged"
 max = 1
 
+# The 12.7 km reset, and since DL-new-agree a height reset 3.5 s later:
+# the barometer and the GNSS height agree and are both refused against
+# the estimate's height (its `moved_m` is horizontal, so 0).
 [[assert]]
 check = "events"
 event = "PositionReset"
 min = 1
-max = 1
+max = 2
 
 # The heading survives the restart (0.29 degree measured; the
 # declination comes from the model at the new GNSS origin, DL481).

@@ -551,3 +551,4 @@ marked "not used" was not used on `main` when the log was split
 | DL486 | 2026-12-15 | Worker | An automatic take-off request not seen leaving the ground within 5 s, with no climb asked, is landed again (idle disarm, ground link loss) |
 | DL487 | 2026-12-15 | Worker | `LAND_CRAWL_ALT`/`LAND_CRAWL_VEL`: PX4's crawl band with a valid downward range sample (`Inputs::range`); nothing feeds it yet |
 | DL488 | 2026-12-15 | Worker | The blind descent does not go to idle on its time bound while the IMU shows the air (finding 005) |
+| DL-new-agree | 2026-12-16 | Worker | A refused barometer that agrees with refused GNSS heights resets the height at once, before its validity lapses |
