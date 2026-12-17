@@ -198,6 +198,15 @@ less an offset, `Estimator::baro_bias_m`, which two resets set:
   height fuses is re-anchored to the GNSS height (the filter's plus the
   mean of the last five or so GNSS height innovations): an offset that
   jumps or ends is taken.
+- a barometer refused against the estimate whose height (less its
+  offset) agrees with refused GNSS heights on two fixes in a row (within
+  three sigma of the two together, and both more than that from the
+  estimate) resets the height to the fix at once
+  (DL491). Before, when the offset ended, both sources were
+  refused against an estimate 3.2 m off, nothing fused for 1 s, the
+  height lost its validity and Hold started a blind descent with a
+  healthy fix (finding 005's rerun). Test:
+  `a_barometer_and_gnss_that_agree_reset_the_height_before_it_lapses`.
 
 A slow drift is still followed until the GNSS height has been refused
 for 7 s: in the test's ramp of 10 m over 20 s the height error reached

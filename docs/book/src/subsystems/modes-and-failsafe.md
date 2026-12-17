@@ -21,7 +21,8 @@ in the hold returns the previous mode, the hold over returns home when
 home and position are known, else the vehicle descends where it is. Other
 losses go to SafetyOverride without the hold, a lost position in
 PositionHold falls back to AltHold, a lost height in AltHold to Stabilize
-when RC frames are fresh. A critical battery lands (or returns), a fence
+when RC frames are fresh. A critical battery lands (or returns), an
+emergency battery lands, a fence
 breach returns or lands. Every armed mode ends in Disarmed: a detected
 landing, a disarm on the ground, the kill switch, a forced disarm, a
 crash guard or idling on the ground. The sections below give each rule
@@ -35,7 +36,8 @@ Attitude lost (not Manual; a silent IMU is a lost attitude), IMU silent
 (every mode, Manual too; disarmed after 1 s of it), position lost (Return,
 Mission; after 5 s of dead reckoning, 1 s while the receiver contradicts
 the estimate, ADR-0037), height lost (Land; AltHold/PositionHold without
-RC) -> SafetyOverride. Battery critical -> Land or Return. Fence breach ->
+RC) -> SafetyOverride. Battery critical -> Land or Return; battery
+emergency -> Land (Return included). Fence breach ->
 Return or SafetyOverride (a landing under way is kept); 20 m further out
 than the breach -> the forced landing (SafetyOverride), 20 m more -> its
 level descent. Return without progress (20 s) or climb (10 s) -> Land (the
@@ -394,7 +396,7 @@ path from the ground station is in
 | 11 | `ComplianceDenied` (3) | Remote ID required and not broadcasting ([Compliance](compliance.md)) | `compliance (Remote ID/fence)` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready`; SITL `required_remote_id_gates_arming` |
 | 11a | `NoPosition` (28) | `ARM_POS_REQ` 0 and no horizontal position (no GNSS fix yet); with 1 (default) the arm is accepted and says `no position: horizontal fence and Return off` (`Event::ArmedWithoutPosition`, ADR-0035 amendment) | `no position (ARM_POS_REQ 0)` | `the_strict_parameter_refuses_to_arm_without_a_position`; scenario `strict_arm_needs_position.toml` |
 | 11b | `NnModelMismatch` (29), `NnBudget` (30), `NnNoSource` (31) | only in an NN-capable image with `NN_ENABLE` 1 and `NN_STRICT` 1, for the first port in active mode (`NN_<PORT>_MODE` 2) that fails its boot check (`NN off: ...`), whose last refused result was another model's, or that has no fresh valid result (the monitor: nothing watches); ports off or in shadow and `NN_STRICT` 0 never refuse ([Neural networks](../guides/add-neural-network.md#the-boot-check-and-nn_strict), ADR-0054 section 19) | `NN model mismatch (NN_STRICT 1)`, `NN over budget or late (NN_STRICT 1)`, `NN port has no result (NN_STRICT 1)` | `nn_strict_0_never_refuses`, `an_active_port_without_a_result_refuses_arming`, `another_models_result_refuses_arming`, `a_runner_of_another_model_refuses_arming`, `a_runner_over_the_budget_or_too_slow_refuses_arming`, `a_port_its_source_does_not_feed_refuses_arming`, `an_active_monitor_that_watches_nothing_refuses_arming`, `a_shadow_port_never_refuses` |
-| 12 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell; never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
+| 12 | `BatteryLow` (24) | a battery is known and its filtered voltage is under `BAT_WARN_V` a cell, or the pack reached the emergency level (`BAT_EMERG_V`; until it is replaced); never without a battery sample ([Battery](battery.md)) | `battery low (BAT_WARN_V)` | `arming_is_refused_under_the_battery_warning_level`, `arming_is_refused_on_a_pack_that_reached_the_emergency_level`, `no_battery_sample_or_usb_power_never_blocks_arming`; SITL `arming_is_refused_under_the_warning_level_and_allowed_on_a_charged_pack` |
 | 13 | `RcMissing` (11) | `RC_NEED` 1 (default) and no RC frame within `RC_TIMEOUT_T`, or the receiver's failsafe flag | `no RC` | `arm_conditions_are_checked_in_order_when_the_estimate_is_ready` |
 | 14 | `NoGroundStation` (27) | `RC_NEED` 0 and no ground-station HEARTBEAT within 3 s (`Inputs::gcs_heartbeat`): nothing would notice the supervising link go silent | `no ground station heartbeat` | `rc_need_0_arms_without_any_rc_and_needs_the_ground_station_instead` |
 | 15 | `RcChannels` (16) | two RC functions share a channel (`RC_MAP_*`, `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`), or an assigned arm, kill or return switch has an empty band (`RC_ARM_LO` >= `RC_ARM_HI`, `RC_KILL_LO` >= `RC_KILL_HI`, `RC_RTL_LO` >= `RC_RTL_HI`) | `RC channel shared or switch LO >= HI` | `two_rc_functions_on_one_channel_refuse_arming`, `an_empty_switch_band_refuses_arming`, `an_empty_arm_band_refuses_arming_from_the_switch_and_the_ground_station` |
@@ -791,7 +793,11 @@ cell for 2 s) lands where it is by default (`BAT_CRIT_ACT` 1; 2 returns,
 Return is replaced, and neither RC loss nor a geofence breach replaces it
 afterwards while its mode is flown. A pilot who left it (from the
 battery's Return or Land to another mode) has a later fence breach acted
-on as any other (DL467). Details: [Battery monitoring](battery.md), ADR-0023.
+on as any other (DL467). Under `BAT_EMERG_V` a cell for 2 s (the
+emergency level, PX4's `BAT_EMERGEN_THR`) it lands where it is whatever
+the critical action chose, Return included (`BAT_CRIT_ACT` 0 still only
+warns), once a flight; a pack that reached it is refused at arming until
+it is replaced (DL490). Details: [Battery monitoring](battery.md), ADR-0023.
 
 A geofence breach in the air forces the configured action (Return, else
 the SafetyOverride landing; or the landing directly with the action

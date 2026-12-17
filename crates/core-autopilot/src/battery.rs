@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! Battery monitor (roadmap B2, ADR-0023): the pack voltage filtered, the
-//! cell count, and the warning and critical levels.
+//! cell count, and the warning, critical and emergency levels.
 //!
 //! - **No sample is no battery.** A board without a sensor sends none,
 //!   and a pack voltage under [`PRESENT_V`] is a board on USB power or a
@@ -29,6 +29,9 @@
 //!   the pack for a fraction of a second, which neither the filter nor
 //!   the confirmation lets through. Each level raises its event once per
 //!   pack (a pack that goes away and comes back starts again).
+//! - **Emergency** (`BAT_EMERG_V`, PX4's `BAT_EMERGEN_THR`) is the third
+//!   level, under critical: latched once per pack like critical, and a
+//!   reached level raises the ones above it with it.
 
 pub mod params;
 
@@ -57,7 +60,8 @@ pub const DETECT_CELL_MAX_V: f32 = 4.25;
 /// Most cells counted.
 pub const MAX_CELLS: u8 = 12;
 
-/// Levels from the parameters: `BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`.
+/// Levels from the parameters: `BAT_CELLS`, `BAT_WARN_V`, `BAT_CRIT_V`,
+/// `BAT_EMERG_V`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Thresholds {
     /// Cells in series; 0 counts them from the voltage.
@@ -69,6 +73,9 @@ pub struct Thresholds {
     pub warn_cell_v: f32,
     /// Critical voltage per cell, V (taken as at most the warning level).
     pub crit_cell_v: f32,
+    /// Emergency voltage per cell, V (taken as at most the critical
+    /// level).
+    pub emerg_cell_v: f32,
 }
 
 /// What an update found.
@@ -80,6 +87,8 @@ pub struct Change {
     pub warning: Option<f32>,
     /// The critical level was reached (once per pack): filtered voltage.
     pub critical: Option<f32>,
+    /// The emergency level was reached (once per pack): filtered voltage.
+    pub emergency: Option<f32>,
     /// The filtered voltage is above what the counted cells can hold
     /// (once per pack): the sensor and the filtered voltage.
     pub implausible: Option<(SensorId, f32)>,
@@ -96,6 +105,8 @@ pub enum Level {
     Warning,
     /// At or under the critical level (confirmed).
     Critical,
+    /// At or under the emergency level (confirmed).
+    Emergency,
 }
 
 /// The monitor.
@@ -108,8 +119,10 @@ pub struct Monitor {
     cells: u8,
     warn_since: Option<Timestamp>,
     crit_since: Option<Timestamp>,
+    emerg_since: Option<Timestamp>,
     warned: bool,
     critical: bool,
+    emergency: bool,
     current_a: Option<f32>,
     /// Armed at least once on this pack: the count is fixed.
     armed_once: bool,
@@ -163,6 +176,7 @@ impl Monitor {
             &mut self.stable_since,
             &mut self.warn_since,
             &mut self.crit_since,
+            &mut self.emerg_since,
         ] {
             crate::clock::not_after(s, t);
         }
@@ -179,8 +193,10 @@ impl Monitor {
             cells: 0,
             warn_since: None,
             crit_since: None,
+            emerg_since: None,
             warned: false,
             critical: false,
+            emergency: false,
             current_a: None,
             armed_once: false,
             implausible: false,
@@ -259,6 +275,7 @@ impl Monitor {
             self.v_filt = f32::NAN;
             self.warn_since = None;
             self.crit_since = None;
+            self.emerg_since = None;
         }
         if armed {
             self.armed_once = true;
@@ -295,6 +312,7 @@ impl Monitor {
             self.cells = count_cells(self.v_filt, th.detect_cell_v);
             self.warn_since = None;
             self.crit_since = None;
+            self.emerg_since = None;
             change.detected = Some((self.cells, self.v_filt));
         } else if self.cells > 0
             && !self.implausible
@@ -311,7 +329,10 @@ impl Monitor {
         }
         let n = f32::from(self.cells);
         let warn_v = th.warn_cell_v * n;
-        let crit_v = th.crit_cell_v.min(th.warn_cell_v) * n;
+        let crit_cell_v = th.crit_cell_v.min(th.warn_cell_v);
+        let crit_v = crit_cell_v * n;
+        // `min` takes the critical level for a NaN emergency level.
+        let emerg_v = th.emerg_cell_v.min(crit_cell_v) * n;
         let confirmed = |since: &mut Option<Timestamp>, under: bool| {
             if !under {
                 *since = None;
@@ -332,6 +353,20 @@ impl Monitor {
                 change.warning = Some(self.v_filt);
             }
             change.critical = Some(self.v_filt);
+        }
+        if confirmed(&mut self.emerg_since, self.v_filt < emerg_v) && !self.emergency {
+            self.emergency = true;
+            // Under the critical level too: the levels above it are raised
+            // with it, in order.
+            if !self.warned {
+                self.warned = true;
+                change.warning = Some(self.v_filt);
+            }
+            if !self.critical {
+                self.critical = true;
+                change.critical = Some(self.v_filt);
+            }
+            change.emergency = Some(self.v_filt);
         }
         change
     }
@@ -364,6 +399,12 @@ impl Monitor {
         self.critical
     }
 
+    /// The emergency level was reached on this pack (latched).
+    #[must_use]
+    pub const fn is_emergency(&self) -> bool {
+        self.emergency
+    }
+
     /// Whether the filtered voltage is under the warning level now, with
     /// no confirmation time (arming: on the ground there is no sag). False
     /// while the battery is unknown.
@@ -379,6 +420,8 @@ impl Monitor {
     pub const fn level(&self) -> Level {
         if self.cells == 0 || self.present_since.is_none() {
             Level::Unknown
+        } else if self.emergency {
+            Level::Emergency
         } else if self.critical {
             Level::Critical
         } else if self.warned {
@@ -399,6 +442,7 @@ mod tests {
         cells: 0,
         warn_cell_v: 3.5,
         crit_cell_v: 3.3,
+        emerg_cell_v: 3.1,
     };
 
     fn at(ms: u64) -> Timestamp {
@@ -734,5 +778,71 @@ mod tests {
             found = found.or(m.update(at(ms), &[sample(ms, 22.0)], th, true).detected);
         }
         assert_eq!(found.map(|d| d.0), Some(6));
+    }
+
+    #[test]
+    fn the_emergency_level_comes_after_critical_once_and_stays_latched() {
+        // 4S falling from 3.6 to 3.0 V a cell over 20 s, held, then the
+        // load goes and the pack recovers to 3.4 V a cell.
+        let mut m = Monitor::new();
+        let mut emergencies = 0;
+        let (mut critical_ms, mut emergency_ms) = (None, None);
+        for ms in (0..50_000).step_by(100) {
+            #[allow(clippy::cast_precision_loss, reason = "test")]
+            let k = (ms as f32 / 20_000.0).min(1.0);
+            let v = if ms < 40_000 {
+                4.0 * (3.6 - 0.6 * k)
+            } else {
+                13.6
+            };
+            // Counted disarmed in the first 3 s, then flown.
+            let c = m.update(at(ms), &[sample(ms, v)], TH, ms >= 3000);
+            if c.critical.is_some() {
+                critical_ms = Some(ms);
+            }
+            if let Some(e) = c.emergency {
+                emergencies += 1;
+                emergency_ms = Some(ms);
+                assert!(e < 4.0 * 3.1, "{e}");
+            }
+        }
+        assert_eq!(emergencies, 1);
+        assert!(
+            critical_ms < emergency_ms,
+            "{critical_ms:?} {emergency_ms:?}"
+        );
+        assert!(m.is_emergency() && m.is_critical());
+        assert_eq!(m.level(), Level::Emergency);
+    }
+
+    #[test]
+    fn the_emergency_level_is_never_above_the_critical_level() {
+        // BAT_EMERG_V set above BAT_CRIT_V, or not a number: the critical
+        // level (3.3 V a cell) is used. 3.25 V a cell reaches it; 3.35 V
+        // a cell, under the warning level only, does not.
+        for emerg in [3.4, f32::NAN] {
+            let th = Thresholds {
+                cells: 4,
+                emerg_cell_v: emerg,
+                ..TH
+            };
+            let mut m = Monitor::new();
+            let mut first = None;
+            for ms in (0..20_000).step_by(100) {
+                let v = if ms < 3000 { 16.0 } else { 4.0 * 3.25 };
+                let c = m.update(at(ms), &[sample(ms, v)], th, true);
+                if c.emergency.is_some() && first.is_none() {
+                    first = Some(ms);
+                }
+            }
+            assert_eq!(m.level(), Level::Emergency, "{emerg}");
+            assert!(first.is_some(), "{emerg}");
+            let mut m = Monitor::new();
+            for ms in (0..20_000).step_by(100) {
+                let v = if ms < 3000 { 16.0 } else { 4.0 * 3.35 };
+                let _ = m.update(at(ms), &[sample(ms, v)], th, true);
+            }
+            assert_eq!(m.level(), Level::Warning, "{emerg}");
+        }
     }
 }

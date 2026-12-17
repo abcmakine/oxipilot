@@ -68,3 +68,29 @@ fn after_a_refused_barometer_the_height_recovers_from_gnss() {
     let e = est.nav.p.z - sc.truth.p.z;
     assert!(e.abs() < 0.5, "height error {e}");
 }
+
+#[test]
+fn a_barometer_and_gnss_that_agree_reset_the_height_before_it_lapses() {
+    let (mut sc, mut est) = hovering(false);
+    // A faster ramp (10 m in 8 s): the estimate follows the barometer and
+    // the GNSS height is refused, but the 7 s GNSS height reset has not
+    // come yet when the offset ends. The barometer and the GNSS height
+    // then agree, and both are refused against the estimate.
+    let _ = drift(&mut sc, &mut est, 10.0, 8_000, 0);
+    assert!(
+        (est.nav.p.z - sc.truth.p.z).abs() > 4.0,
+        "the estimate followed the barometer"
+    );
+    sc.baro_offset_m = 0.0;
+    let mut lapsed = false;
+    let mut reset = false;
+    for _ in 0..3_000 {
+        let rep = sc.step(&mut est, Vec3::ZERO, Vec3::ZERO);
+        reset |= rep.pos_reset_ned_m.is_some_and(|d| d.z.abs() > 1.0);
+        lapsed |= !est.state(sc.t()).flags.vertical_valid;
+    }
+    assert!(reset, "the height was reset");
+    assert!(!lapsed, "the height stayed valid");
+    let e = est.nav.p.z - sc.truth.p.z;
+    assert!(e.abs() < 0.5, "height error {e}");
+}
