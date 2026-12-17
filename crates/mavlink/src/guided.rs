@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The guided commands of ADR-0057 NP4, decoded once for the firmware and
 //! the SITL: `DO_REPOSITION` ("go here" from the map, best as
-//! `COMMAND_INT`) and `DO_CHANGE_ALTITUDE`. The values are checked here;
+//! `COMMAND_INT`), `DO_CHANGE_ALTITUDE` and `DO_CHANGE_SPEED` (also a
+//! mission item: [`change_speed_value`]). The values are checked here;
 //! whether the vehicle can take them now is the core's.
 
 use crate::{CommandInt, CommandLong, cmd, frame, result};
@@ -149,6 +150,35 @@ pub fn change_altitude(c: &CommandLong) -> Option<Result<ChangeAltitude, u8>> {
     })
 }
 
+/// `DO_CHANGE_SPEED`'s value from its `SPEED_TYPE` (param1) and speed
+/// (param2): a ground speed, m/s, not positive for "no change" (-1, also
+/// a speed that is not a number). The multirotor flies a ground speed: an
+/// airspeed (type 0) is taken as one, as PX4's multirotor does; a climb
+/// or descent speed (2, 3) or another type is `Err(UNSUPPORTED)`. The
+/// throttle (param3) is not used.
+///
+/// # Errors
+/// `UNSUPPORTED` for a speed type other than air or ground speed.
+pub fn change_speed_value(speed_type: f32, speed: f32) -> Result<f32, u8> {
+    // A type sent as a float: 0 airspeed, 1 ground speed.
+    if speed_type == 0.0 || speed_type == 1.0 {
+        Ok(if speed.is_finite() && speed > 0.0 {
+            speed
+        } else {
+            -1.0
+        })
+    } else {
+        Err(result::UNSUPPORTED)
+    }
+}
+
+/// `DO_CHANGE_SPEED` (`COMMAND_LONG`, or `COMMAND_INT` through
+/// [`CommandInt::to_long`]): [`change_speed_value`] of param1 and param2.
+#[must_use]
+pub fn change_speed(c: &CommandLong) -> Option<Result<f32, u8>> {
+    (c.command == cmd::DO_CHANGE_SPEED).then(|| change_speed_value(c.param1, c.param2))
+}
+
 /// Rounds half away from zero without `std` (no `libm` dependency here).
 fn libm_round(v: f32) -> f32 {
     #[allow(
@@ -278,5 +308,27 @@ mod tests {
         };
         assert_eq!(change_altitude(&c), None);
         assert_eq!(reposition_long(&c), None);
+    }
+
+    #[test]
+    fn a_change_of_speed_takes_a_ground_or_air_speed_and_minus_one_as_no_change() {
+        let c = |t: f32, v: f32| CommandLong {
+            command: cmd::DO_CHANGE_SPEED,
+            param1: t,
+            param2: v,
+            param3: 40.0,
+            ..CommandLong::default()
+        };
+        assert_eq!(change_speed(&c(1.0, 8.0)), Some(Ok(8.0)));
+        assert_eq!(change_speed(&c(0.0, 6.5)), Some(Ok(6.5)));
+        assert_eq!(change_speed(&c(1.0, -1.0)), Some(Ok(-1.0)));
+        assert_eq!(change_speed(&c(1.0, f32::NAN)), Some(Ok(-1.0)));
+        // A climb speed is not the multirotor's horizontal speed.
+        assert_eq!(change_speed(&c(2.0, 3.0)), Some(Err(result::UNSUPPORTED)));
+        let other = CommandLong {
+            command: cmd::DO_CHANGE_ALTITUDE,
+            ..c(1.0, 8.0)
+        };
+        assert_eq!(change_speed(&other), None);
     }
 }

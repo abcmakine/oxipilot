@@ -455,7 +455,7 @@ pub fn seconds(s: f32) -> Duration {
 }
 
 /// The battery levels (`BAT_CELLS`, `BAT_DET_V`, `BAT_WARN_V`,
-/// `BAT_CRIT_V`).
+/// `BAT_CRIT_V`, `BAT_EMERG_V`).
 #[must_use]
 pub const fn battery(p: &Params) -> crate::battery::Thresholds {
     crate::battery::Thresholds {
@@ -463,6 +463,7 @@ pub const fn battery(p: &Params) -> crate::battery::Thresholds {
         detect_cell_v: p.battery.detect_cell_v,
         warn_cell_v: p.battery.warn_cell_v,
         crit_cell_v: p.battery.crit_cell_v,
+        emerg_cell_v: p.battery.emerg_cell_v,
     }
 }
 
@@ -523,7 +524,9 @@ mod tests {
         // (DL358, arm switch band), GYRO_RPM_EN, GYRO_RPM_HMC and
         // GYRO_RPM_MIN (the gyro's RPM notch), GF_PREDICT (ADR-0057
         // NP6), EKF_MAG_DECL (DL481), LAND_CRAWL_ALT and LAND_CRAWL_VEL
-        // (DL487), which the image predates;
+        // (DL487), MIS_VEL_CRUISE (DL489), BAT_EMERG_V (the battery
+        // emergency level, D12), which
+        // the image predates;
         // with the plane class (ADR-0052) also FW_AIRFRAME, the three
         // FW_TRIM_* and FRAME_CLASS, and FW5's 7 stabilize, 12 rate and
         // 3 failsafe FW_* parameters, FW8's 8 altitude-hold and 4 launch
@@ -531,7 +534,7 @@ mod tests {
         // (ADR-0054) the 32 NN_* parameters.
         let plane = if cfg!(feature = "plane") { 39 } else { 0 };
         let nn = if cfg!(feature = "nn") { 32 } else { 0 };
-        assert_eq!(Params::COUNT, 138 + plane + nn);
+        assert_eq!(Params::COUNT, 140 + plane + nn);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();

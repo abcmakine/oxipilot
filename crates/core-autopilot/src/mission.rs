@@ -88,6 +88,7 @@ impl Autopilot {
             self.landing_since = None;
             self.idle_since = None;
             self.set_mode(t, FlightMode::Mission, events);
+            self.nav.mission_started();
             self.begin_item(t, from, events);
         }
     }

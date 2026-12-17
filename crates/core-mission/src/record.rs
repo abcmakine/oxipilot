@@ -116,6 +116,9 @@ impl Item for MissionItem {
             ),
             Self::Land => (2, [[0; 4]; 5]),
             Self::ReturnToLaunch => (3, [[0; 4]; 5]),
+            Self::ChangeSpeed { speed_mps } => {
+                (4, [speed_mps.to_le_bytes(), [0; 4], [0; 4], [0; 4], [0; 4]])
+            }
         };
         set_tag(out, t);
         for (k, v) in w.into_iter().enumerate() {
@@ -137,6 +140,7 @@ impl Item for MissionItem {
             },
             2 => Self::Land,
             3 => Self::ReturnToLaunch,
+            4 => Self::ChangeSpeed { speed_mps: f(0) },
             _ => return None,
         })
     }

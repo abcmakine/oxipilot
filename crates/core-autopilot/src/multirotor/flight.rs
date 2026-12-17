@@ -211,13 +211,18 @@ impl Autopilot {
             ];
             let n = libm::sqrtf(v[0] * v[0] + v[1] * v[1]);
             // Hold flies a reposition at the speed it asked for, if
-            // slower (ADR-0057 NP4).
+            // slower (ADR-0057 NP4); a mission at its cruise speed.
             let cruise = self.nav.triplet.current.cruise_mps;
-            let v_lim = if self.mode == FlightMode::Hold && cruise > 0.0 {
+            let v_lim = if self.mode == FlightMode::Mission {
+                self.mission_speed_limit(n / POS_P, vel, dt)
+            } else if self.mode == FlightMode::Hold && cruise > 0.0 {
                 cruise.min(POS_HOLD_MAX_MPS)
             } else {
                 POS_HOLD_MAX_MPS
             };
+            if self.mode != FlightMode::Mission {
+                self.mis_speed_lim_mps = libm::sqrtf(vel[0] * vel[0] + vel[1] * vel[1]);
+            }
             if n > v_lim && n.is_finite() {
                 [v[0] * v_lim / n, v[1] * v_lim / n]
             } else if n.is_finite() {
@@ -267,6 +272,28 @@ impl Autopilot {
             att: attitude_from_euler(roll, pitch, self.yaw_sp),
             yaw_rate_ff_rps: yaw_rate,
         }
+    }
+
+    /// Mission: the horizontal speed limit `dist_m` from the target
+    /// (PX4's cruise with its acceleration limits): the leg's cruise speed
+    /// (a `DO_CHANGE_SPEED`'s, else `MIS_VEL_CRUISE`) under `POS_VEL_MAX`,
+    /// reached at `POS_ACC_HOR` and shed at it to stop on the target.
+    fn mission_speed_limit(&mut self, dist_m: f32, vel: [f32; 2], dt: f32) -> f32 {
+        let p = &self.params.position;
+        let asked = self.nav.triplet.current.cruise_mps;
+        let cruise = if asked > 0.0 { asked } else { p.cruise_mps };
+        let acc = p.acc_hor_mps2;
+        let brake = libm::sqrtf(2.0 * acc * dist_m.max(0.0));
+        let target = cruise.min(p.vel_max_mps).min(brake);
+        // Up at the acceleration, from at least the speed flown; down at
+        // once (the braking curve already sheds it at the acceleration).
+        let flown = libm::sqrtf(vel[0] * vel[0] + vel[1] * vel[1]);
+        let up = self.mis_speed_lim_mps.max(flown.min(target)) + acc * dt.max(0.0);
+        let lim = target.min(up).max(0.0);
+        self.mis_speed_lim_mps = if lim.is_finite() { lim } else { 0.0 };
+        // Never under the hold speed's reach of a close target: the
+        // position loop settles it.
+        self.mis_speed_lim_mps.max(POS_P * dist_m.min(0.5))
     }
 
     /// AltHold vertical-speed target (up positive), m/s.

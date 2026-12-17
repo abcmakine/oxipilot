@@ -648,6 +648,10 @@ pub struct Autopilot {
     /// follows the vehicle until it is slow, so it lands where it stops
     /// (PX4), not back at the breach point (ADR-0035).
     brake_to_stop: bool,
+    /// Mission: the horizontal speed limit as it ramps up to the cruise
+    /// speed at `POS_ACC_HOR`, m/s; follows the vehicle's speed outside
+    /// Mission.
+    mis_speed_lim_mps: f32,
     /// The failsafe's descent is level, without the position loop, even
     /// with a position (D7c): a forced landing that kept going out, whose
     /// position loop is not to be trusted (a wrong heading flies it away).
@@ -664,6 +668,9 @@ pub struct Autopilot {
     /// The critical battery level was handled in this flight (`BAT_CRIT_ACT`
     /// acted, or it is 0); reset at arming.
     bat_handled: bool,
+    /// The emergency battery level was handled in this flight (Land, or
+    /// `BAT_CRIT_ACT` 0); reset at arming.
+    bat_emerg_handled: bool,
     /// The battery action (Land, Return, descent) is in force: a geofence
     /// breach does not replace it.
     bat_forced: bool,
@@ -776,12 +783,14 @@ impl Autopilot {
             fence_input: FenceInput::default(),
             fence_forced: false,
             brake_to_stop: false,
+            mis_speed_lim_mps: 0.0,
             level_landing: false,
             outputs_held: false,
             overloaded: false,
             esc_rpm_ok_t: None,
             battery: battery::Monitor::new(),
             bat_handled: false,
+            bat_emerg_handled: false,
             bat_forced: false,
             #[cfg(feature = "nn")]
             nn: multirotor::nn::Nn::new(),

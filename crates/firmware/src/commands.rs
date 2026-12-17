@@ -114,7 +114,8 @@ pub(crate) fn core_command(
     None
 }
 
-/// `DO_REPOSITION` and `DO_CHANGE_ALTITUDE` as core commands; `None`
+/// `DO_REPOSITION`, `DO_CHANGE_ALTITUDE` and `DO_CHANGE_SPEED` as core
+/// commands; `None`
 /// for another command.
 fn guided_command(
     c: &CommandLong,
@@ -139,6 +140,9 @@ fn guided_command(
         None => guided::reposition_long(c).map(|r| r.map(reposition)),
     }
     .or_else(|| guided::change_altitude(c).map(|r| r.map(change)))
+    .or_else(|| {
+        guided::change_speed(c).map(|r| r.map(|speed_mps| Command::ChangeSpeed { speed_mps }))
+    })
 }
 
 /// `MAV_CMD_COMPONENT_ARM_DISARM` param2 magic value that forces a disarm.
@@ -312,6 +316,8 @@ pub(crate) async fn handle_command(
                     Some("refused: reposition point or frame")
                 } else if c.command == cmd::DO_CHANGE_ALTITUDE {
                     Some("refused: altitude not a number, frame not 0/3")
+                } else if c.command == cmd::DO_CHANGE_SPEED {
+                    Some("refused: speed type (param1) not 0 or 1")
                 } else {
                     None
                 };
@@ -431,6 +437,9 @@ pub(crate) enum Done {
     /// A reposition or a change of altitude: in Hold and the core
     /// refused nothing meanwhile.
     Guided,
+    /// A change of speed: in Mission or Hold and the core refused nothing
+    /// meanwhile.
+    Speed,
     /// Land: in Land (already in it counts), or, during a thrust hop
     /// (which Land ends without a mode change), still armed and nothing
     /// refused.
@@ -453,6 +462,7 @@ impl Done {
             Command::Takeoff { .. } => Some(Self::Takeoff),
             Command::ThrustHop { .. } => Some(Self::Hop),
             Command::Reposition { .. } | Command::ChangeAltitude { .. } => Some(Self::Guided),
+            Command::ChangeSpeed { .. } => Some(Self::Speed),
             _ => None,
         }
     }
@@ -469,6 +479,10 @@ impl Done {
             }
             Self::Mode(m) => o.is_some_and(|o| o.mode == m),
             Self::Guided => !refused && o.is_some_and(|o| o.mode == FlightMode::Hold),
+            Self::Speed => {
+                !refused
+                    && o.is_some_and(|o| matches!(o.mode, FlightMode::Mission | FlightMode::Hold))
+            }
             // With a position the take-off is the Takeoff mode's, in
             // Hold once at its height; without, AltHold's.
             Self::Takeoff => {

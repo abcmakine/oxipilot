@@ -114,9 +114,13 @@ impl Autopilot {
             // ADR-0054: NN_STRICT 1 and an active network port that is
             // not fed, or fed by another model (never with NN_STRICT 0).
             Some(r)
-        } else if self.battery.below_warning(params::battery(&self.params)) {
+        } else if self.battery.below_warning(params::battery(&self.params))
+            || self.battery.is_emergency()
+        {
             // Only with a battery sample: no sensor and USB power never
-            // block arming.
+            // block arming. A pack that reached the emergency level is
+            // refused until it is replaced, even once its voltage has
+            // recovered without the load.
             Some(RejectReason::BatteryLow)
         } else if self.rc_needed() && !self.rc_ok(t) {
             Some(RejectReason::RcMissing)

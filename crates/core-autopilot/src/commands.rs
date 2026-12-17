@@ -269,6 +269,7 @@ impl Autopilot {
                     self.tilt_since = None;
                     self.crash.arm(t);
                     self.bat_handled = false;
+                    self.bat_emerg_handled = false;
                     self.bat_forced = false;
                     // Every flight starts from the stored hover thrust (a
                     // ground station may have reset it since the last one).
@@ -461,6 +462,16 @@ impl Autopilot {
                     self.reposition(t, g, f32::NAN, f32::NAN, events);
                 } else {
                     reject(events, RejectReason::OutOfRange);
+                }
+            }
+            // The mission's speed (and the point being flown to's) in
+            // Mission and Hold; the other modes fly no automatic speed. A
+            // mission started later begins at the cruise speed.
+            Command::ChangeSpeed { speed_mps } => {
+                if matches!(self.mode, FlightMode::Mission | FlightMode::Hold) {
+                    self.nav.change_speed(speed_mps);
+                } else {
+                    reject(events, RejectReason::ModeUnsupportedForVehicle);
                 }
             }
             // SafetyOverride is forced by the core, never asked for.
