@@ -79,7 +79,7 @@ operator modes stay locked out while outside the fence). The pilot can
 take over with a mode change, as in PX4. On the ground nothing happens
 (arming is refused under the warning level anyway).
 
-## The emergency action (`battery_emergency`, DL-new)
+## The emergency action (`battery_emergency`, DL490)
 
 PX4's third level (`BAT_EMERGEN_THR`): with `BAT_CRIT_ACT` 1 or 2, the
 emergency level in the air lands where it is (`enter_land`; without a

@@ -797,7 +797,7 @@ on as any other (DL467). Under `BAT_EMERG_V` a cell for 2 s (the
 emergency level, PX4's `BAT_EMERGEN_THR`) it lands where it is whatever
 the critical action chose, Return included (`BAT_CRIT_ACT` 0 still only
 warns), once a flight; a pack that reached it is refused at arming until
-it is replaced (DL-new). Details: [Battery monitoring](battery.md), ADR-0023.
+it is replaced (DL490). Details: [Battery monitoring](battery.md), ADR-0023.
 
 A geofence breach in the air forces the configured action (Return, else
 the SafetyOverride landing; or the landing directly with the action

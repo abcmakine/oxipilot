@@ -552,4 +552,4 @@ marked "not used" was not used on `main` when the log was split
 | DL487 | 2026-12-15 | Worker | `LAND_CRAWL_ALT`/`LAND_CRAWL_VEL`: PX4's crawl band with a valid downward range sample (`Inputs::range`); nothing feeds it yet |
 | DL488 | 2026-12-15 | Worker | The blind descent does not go to idle on its time bound while the IMU shows the air (finding 005) |
 | DL489 | 2026-12-16 | Worker | Missions fly at `MIS_VEL_CRUISE` (5 m/s) and take `DO_CHANGE_SPEED` as an item and a command (-1: no change), within `POS_VEL_MAX` and `POS_ACC_HOR` |
-| DL-new | 2026-12-16 | Worker | `BAT_EMERG_V`: a battery emergency level under critical lands in place (Return included) and refuses arming on that pack |
+| DL490 | 2026-12-16 | Worker | `BAT_EMERG_V`: a battery emergency level under critical lands in place (Return included) and refuses arming on that pack |
