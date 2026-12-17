@@ -4,31 +4,34 @@
 //! dispatch. The transports are the target's (`targets/stm32/transport.rs`,
 //! `targets/k3/transport.rs`).
 
+mod download;
+mod frame;
+mod parameters;
+mod stream;
+
 use core::fmt::Write as _;
 use core::sync::atomic::Ordering;
 
-use oxi_log::download::{Reply, Request};
+use oxi_log::download::Request;
 use oxi_mavlink::{
-    CommandInt, CommandLong, Data90, Endpoint, Frame, Heartbeat, LogData, LogEntry, LogRequestData,
-    LogRequestEnd, LogRequestList, MAX_FRAME_LEN, ManualControl, ParamRequestList,
-    ParamRequestRead, ParamSet, Parser, SetMode, StatusText, Text50, cmd, encode, result, severity,
+    Endpoint, MAX_FRAME_LEN, Parser, StatusText, Text50, cmd, encode, result, severity,
 };
 
 #[cfg(oxi_traffic)]
 use crate::adsb;
 use crate::boot::FW_CRC;
-use crate::commands::{handle_command, is_armed, send_ack};
+use crate::commands::{is_armed, send_ack};
 #[cfg(feature = "nn")]
 use crate::nn;
 #[cfg(any(oxi_family = "stm32h7", oxi_family = "k3"))]
 use crate::sensors;
 use crate::shared::{
-    BARO_STEP_MAX_US, BENCH, GCS_HEARTBEATS, IMU_ERRORS, MAV_TYPE_GCS, MOTOR_COUNT, NO_RID,
-    OUTPUTS, PLAIN_STEP_MAX_US, RADIO_UP_BYTES, RADIO_UP_FRAMES, WANT_DFU, WANT_REBOOT,
+    BARO_STEP_MAX_US, BENCH, GCS_HEARTBEATS, IMU_ERRORS, MOTOR_COUNT, NO_RID, OUTPUTS,
+    PLAIN_STEP_MAX_US, RADIO_UP_BYTES, WANT_DFU, WANT_REBOOT,
 };
 use crate::target::firmware_line;
 use crate::target::reset::reboot;
-use crate::target::transport::{RX_CHUNK, RX_LINES, Transport, WriteError, write};
+use crate::target::transport::{RX_CHUNK, RX_LINES, Transport, write};
 use crate::telemetry::{
     TextBuf, attitude, baro_status, extra_text, heartbeat, height_message, load_text,
     prearm_refusal, status, sys_status, timing, worst_text, yaw_osc_text,
@@ -37,6 +40,10 @@ use crate::{
     bdshot, bench, escid, gnss, log, mag, motors, notices, osd, params, plans, ports, rc, syslink,
     vtx,
 };
+
+use download::send_log_replies;
+use frame::handle_frame;
+use stream::send_stream;
 
 pub(crate) const VEHICLE: Endpoint = Endpoint {
     sysid: 1,
@@ -657,202 +664,6 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
 /// The telemetry pace of the link loop.
 pub(crate) const TELEMETRY_TICK: embassy_time::Duration = embassy_time::Duration::from_millis(40);
 
-/// How long one link iteration sends the log stream at most (ADR-0028):
-/// with the 5 ms poll the telemetry is never more than about 20 ms late.
-pub(crate) const STREAM_SEND_WINDOW: embassy_time::Duration =
-    embassy_time::Duration::from_millis(15);
-
-/// Sends the queued log stream as LOGGING_DATA for up to
-/// [`STREAM_SEND_WINDOW`] (ADR-0028), timing each write.
-pub(crate) async fn send_stream(
-    class: &mut Transport,
-    seq: &mut u8,
-    tx: &mut log::StreamTx,
-) -> Result<(), WriteError> {
-    let until = embassy_time::Instant::now() + STREAM_SEND_WINDOW;
-    while embassy_time::Instant::now() < until {
-        let Some(m) = tx.next() else {
-            break;
-        };
-        let mut b = [0u8; MAX_FRAME_LEN];
-        let n = encode(&m, *seq, VEHICLE, &mut b);
-        *seq = seq.wrapping_add(1);
-        let t0 = embassy_time::Instant::now();
-        if let Err(e) = write(class, &b[..n]).await {
-            log::stream_lost();
-            return Err(e);
-        }
-        tx.sent(
-            &m,
-            u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX),
-        );
-    }
-    Ok(())
-}
-
-/// How long one link iteration sends log download replies.
-pub(crate) const LOG_SEND_WINDOW: embassy_time::Duration = embassy_time::Duration::from_millis(35);
-
-/// LOG_REQUEST_LIST / LOG_REQUEST_DATA / LOG_REQUEST_END: queued for the
-/// log writer, which answers from the flash (`log.rs`). While armed only
-/// the end is taken; a list request gets a warning instead. False when the
-/// frame is none of these.
-pub(crate) async fn handle_log(f: &Frame, class: &mut Transport, seq: &mut u8) -> bool {
-    let r = if let Some(m) = f.parse::<LogRequestList>() {
-        Request::List {
-            start: m.start,
-            end: m.end,
-        }
-    } else if let Some(m) = f.parse::<LogRequestData>() {
-        Request::Data {
-            id: m.id,
-            ofs: m.ofs,
-            count: m.count,
-        }
-    } else if f.parse::<LogRequestEnd>().is_some() {
-        Request::End
-    } else {
-        return false;
-    };
-    if r != Request::End && is_armed() {
-        if matches!(r, Request::List { .. }) {
-            let st = StatusText {
-                severity: severity::WARNING,
-                text: Text50::from_text("log download: not while armed"),
-            };
-            let mut b = [0u8; MAX_FRAME_LEN];
-            let n = encode(&st, *seq, VEHICLE, &mut b);
-            *seq = seq.wrapping_add(1);
-            let _ = write(class, &b[..n]).await;
-        }
-        return true;
-    }
-    // A full queue drops the request: the ground asks again.
-    let _ = log::download_request(r);
-    true
-}
-
-/// Sends the writer's download replies for up to [`LOG_SEND_WINDOW`].
-pub(crate) async fn send_log_replies(
-    class: &mut Transport,
-    seq: &mut u8,
-) -> Result<(), WriteError> {
-    let until = embassy_time::Instant::now() + LOG_SEND_WINDOW;
-    let mut idle = 0;
-    while embassy_time::Instant::now() < until {
-        let Some(r) = log::download_reply() else {
-            // The writer fills the queue every millisecond; a few empty
-            // looks mean there is nothing to send now.
-            idle += 1;
-            if idle > 3 {
-                break;
-            }
-            embassy_time::Timer::after_millis(1).await;
-            continue;
-        };
-        idle = 0;
-        let mut b = [0u8; MAX_FRAME_LEN];
-        let n = match r {
-            Reply::Entry {
-                id,
-                num_logs,
-                last_log_num,
-                size,
-            } => encode(
-                &LogEntry {
-                    time_utc: 0,
-                    size,
-                    id,
-                    num_logs,
-                    last_log_num,
-                },
-                *seq,
-                VEHICLE,
-                &mut b,
-            ),
-            Reply::Data {
-                id,
-                ofs,
-                count,
-                data,
-            } => encode(
-                &LogData {
-                    ofs,
-                    id,
-                    count,
-                    data: Data90(data),
-                },
-                *seq,
-                VEHICLE,
-                &mut b,
-            ),
-        };
-        *seq = seq.wrapping_add(1);
-        write(class, &b[..n]).await?;
-    }
-    Ok(())
-}
-
-/// The OSD settings' MAVLink identity (ADR-0027): same system, component
-/// 157. It sends only `PARAM_VALUE` (no heartbeat).
-pub(crate) const OSD_ENDPOINT: Endpoint = Endpoint {
-    sysid: VEHICLE.sysid,
-    compid: osd::COMPONENT,
-};
-
-/// PARAM_REQUEST_LIST / PARAM_REQUEST_READ / PARAM_SET, to the autopilot
-/// or, addressed exactly to component 157, to the OSD settings (a
-/// broadcast is answered by the autopilot alone, ADR-0027).
-pub(crate) async fn handle_params(f: &Frame, class: &mut Transport, seq: &mut u8) {
-    let (osd, reply) = if let Some(m) = f.parse::<ParamRequestList>() {
-        let osd = m.target_component == osd::COMPONENT;
-        let n = if osd { osd::count() } else { params::count() };
-        for i in 0..n {
-            send_param(osd, i, class, seq).await;
-        }
-        (osd, None)
-    } else if let Some(r) = f.parse::<ParamRequestRead>() {
-        let osd = r.target_component == osd::COMPONENT;
-        let by_name = if osd {
-            osd::index_of(r.param_id)
-        } else {
-            params::index_of(r.param_id)
-        };
-        (osd, usize::try_from(r.param_index).ok().or(by_name))
-    } else if let Some(s) = f.parse::<ParamSet>() {
-        if s.target_component == osd::COMPONENT {
-            // Applied at once (the OSD task reads the table each frame).
-            (true, osd::request_set(s.param_id, s.param_value))
-        } else {
-            let i = params::request_set(s.param_id, s.param_value);
-            // The answer carries the value in effect: let the loop apply it.
-            embassy_time::Timer::after_millis(5).await;
-            (false, i)
-        }
-    } else {
-        return;
-    };
-    if let Some(i) = reply {
-        send_param(osd, i, class, seq).await;
-    }
-}
-
-/// `PARAM_VALUE` of index `i`: the autopilot's, or the OSD settings' sent
-/// as component 157.
-pub(crate) async fn send_param(osd: bool, i: usize, class: &mut Transport, seq: &mut u8) {
-    let (m, from) = if osd {
-        (osd::value(i), OSD_ENDPOINT)
-    } else {
-        (params::value(i), VEHICLE)
-    };
-    let Some(m) = m else { return };
-    let mut b = [0u8; MAX_FRAME_LEN];
-    let n = encode(&m, *seq, from, &mut b);
-    *seq = seq.wrapping_add(1);
-    let _ = write(class, &b[..n]).await;
-}
-
-/// One received frame, handled the same on both transports.
 /// The version line ([`crate::version::text`]), written at once.
 async fn send_version_text(class: &mut Transport, seq: &mut u8) {
     let st = crate::version::text();
@@ -860,39 +671,4 @@ async fn send_version_text(class: &mut Transport, seq: &mut u8) {
     let n = encode(&st, *seq, VEHICLE, &mut b);
     *seq = seq.wrapping_add(1);
     let _ = write(class, &b[..n]).await;
-}
-
-pub(crate) async fn handle_frame(f: &Frame, radio: bool, class: &mut Transport, seq: &mut u8) {
-    if radio {
-        let _ = RADIO_UP_FRAMES.fetch_add(1, Ordering::Relaxed);
-    } else {
-        class.note_frame();
-    }
-    // A companion's result (ADR-0054 NNc): result instance 1.
-    #[cfg(feature = "nn")]
-    if nn::companion_frame(f) {
-        return;
-    }
-    if let Some(c) = f.parse::<CommandLong>() {
-        handle_command(&c, None, class, seq).await;
-    } else if let Some(m) = f.parse::<SetMode>() {
-        // The same handler and rules as `DO_SET_MODE` (answered with its
-        // COMMAND_ACK, as PX4 does).
-        let c = CommandLong::from_set_mode(&m);
-        handle_command(&c, None, class, seq).await;
-    } else if let Some(i) = f.parse::<CommandInt>() {
-        // The same handler, the integer point kept for the guided
-        // commands (ADR-0057 NP4).
-        handle_command(&i.to_long(), Some(&i), class, seq).await;
-    } else if let Some(m) = f.parse::<ManualControl>() {
-        let _ = rc::virtual_sticks(m.sticks(), syslink::rssi_dbm());
-    } else if let Some(h) = f.parse::<Heartbeat>() {
-        if h.mav_type == MAV_TYPE_GCS {
-            let _ = GCS_HEARTBEATS.fetch_add(1, Ordering::Relaxed);
-        }
-    } else if plans::handle(f, radio, class, seq).await {
-        // The mission, fence and rally plans (ADR-0057 NP1).
-    } else if radio || !handle_log(f, class, seq).await {
-        handle_params(f, class, seq).await;
-    }
 }
