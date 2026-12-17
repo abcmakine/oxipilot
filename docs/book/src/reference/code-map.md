@@ -74,7 +74,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | VTX power and channel | firmware `vtx.rs`; `oxi_drivers::vtx` (`Levels::pick`, `BANDS_MHZ`) |
 | What the OSD draws and where | `oxi_osd::render::render` (elements, warning order in firmware `osd.rs` `snapshot`); positions `oxi_osd::settings` (`DEFS`, `pack`) |
 | OSD chip life (probe, re-init, standard) | firmware `osd.rs` `task`, `start`; `oxi_drivers::osd::max7456` (`check`, `flush`) |
-| OSD settings over MAVLink (component 157) and their storage | firmware `link.rs` `handle_params`, `send_param`; `osd.rs` `request_set`, `value`, `boot`, `encode`; `platform_embassy::param_flash` (`stored_osd`, written at `MAX_LEN`, read where the slot's trailer places it) |
+| OSD settings over MAVLink (component 157) and their storage | firmware `link/parameters.rs` `handle_params`, `send_param`; `osd.rs` `request_set`, `value`, `boot`, `encode`; `platform_embassy::param_flash` (`stored_osd`, written at `MAX_LEN`, read where the slot's trailer places it) |
 
 ## Formats and tools
 
@@ -84,7 +84,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | What the board logs (`LOG_MODE`) | firmware `log.rs` `Feed::step`, `encoder`, `run` |
 | Replay verdict | `tools/replay/src/lib.rs` `replay` (`DEFAULT_TOL`, `NotReplayable`) |
 | Board file schema and lint | `crates/board/src/board.rs`, `lint.rs` `lint`; `tools/boardlint` |
-| Board image format | `crates/board/src/image.rs` (`OXB1`, `VERSION`, `BoardImage::decode`, `build`) |
+| Board image format | `crates/board/src/image.rs` (`OXB1`, `VERSION`), `image/base.rs` (`BoardImage::decode`), `image/build.rs` (`build`) |
 | Firmware stamp | `crates/board/src/fwstamp.rs` (`verify`); `tools/fwstamp` |
 | Control-step code gate | `tools/hotpath` (one baseline per board, `tools/hotpath/baseline/<board>.txt`, ADR-0026, ADR-0049) |
 | Control loop load (1 s average, arming overload rule) | `crates/board/src/load.rs` (`LoadWindow`, `OVERLOAD_PERCENT`); used in `TIM6_DAC`, `crates/firmware/src/targets/stm32/mod.rs` |

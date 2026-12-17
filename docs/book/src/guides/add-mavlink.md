@@ -27,8 +27,10 @@ first; the contract the ground station relies on is the
    - sending: build it in the telemetry loop (the `frames` array has one
      slot per message kind and the loop runs every ~40 ms; pace it with
      `tick` as `RC_CHANNELS` and `SERVO_OUTPUT_RAW` are);
-   - receiving: frames that are not `COMMAND_LONG` go to `handle_params`;
-     add a `parse::<YourMessage>()` branch there or next to it.
+   - receiving: `handle_frame` (`link/frame.rs`) dispatches a received
+     frame; frames that are not `COMMAND_LONG` go to `handle_params`
+     (`link/parameters.rs`); add a `parse::<YourMessage>()` branch there
+     or next to it.
    Never touch the control state from the I/O executor: hand data to the
    control loop through a `Topic` (as `COMMANDS` and `params::CHANGES`)
    and read its results from `OUTPUTS` or `params::TABLE`.
