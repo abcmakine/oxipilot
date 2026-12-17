@@ -8,14 +8,14 @@ first; the contract the ground station relies on is the
 
 ## A new message
 
-1. **Definition.** In `crates/mavlink/src/lib.rs` add a `msg!` block:
+1. **Definition.** In the file of its area under `crates/mavlink/src/messages/` add a `msg!` block:
    name, `id`, `crc` (the `CRC_EXTRA` byte), `len` (payload bytes without
    extensions) and the fields **in wire order**: sorted by type size,
    largest first, as the MAVLink serialization rules order them;
    extension fields are left out. The macro writes and reads the fields
    in exactly the declared order, little-endian.
 2. **CRC extra.** Compute it, do not copy it: add the message to the test
-   in `crates/mavlink/src/tests.rs` that calls `crc_extra(name, fields)`
+   in `crates/mavlink/src/tests/crc.rs` that calls `crc_extra(name, fields)`
    with the `common.xml` C types and names in wire order, and compares it
    with the constant. (`RC_CHANNELS` and `SERVO_OUTPUT_RAW` are not in
    that test yet.)
@@ -35,7 +35,7 @@ first; the contract the ground station relies on is the
 5. **SITL.** Mirror it in `sim/runner/src/mavlink_link.rs`
    (`MavlinkBridge::handle` for incoming, `after_step` for outgoing), so
    the ground station sees one behaviour on both, and add a test in
-   `sim/runner/src/mavlink_link/tests.rs`.
+   `sim/runner/src/mavlink_link/tests_<topic>.rs`.
 6. **Contract.** Add the message to the "Messages by side" table in
    [MAVLink contract](../reference/mavlink.md).
 7. **OxiDeck** uses the `mavlink` crate's common dialect, so a common
@@ -45,14 +45,14 @@ first; the contract the ground station relies on is the
 ## A new `COMMAND_LONG` command
 
 1. **Number.** Use the `MAV_CMD` of `common.xml` when one has the same
-   meaning; add it to `pub mod cmd` in `crates/mavlink/src/lib.rs`. A
+   meaning; add it to `pub mod cmd` in `crates/mavlink/src/enums.rs`. A
    project-only command uses a `MAV_CMD_USER_*` number and a named constant
    in the firmware (as `CMD_ESC_BEEP`, 31010).
 2. **Decide where it runs.**
    - **The core decides** (it changes flight state, or must be in the log
      and replay): add a `Command` variant (see
      [Add an event or a reject reason](add-event-or-reason.md) for the log
-     side: `Command` has its own wire tag in `crates/log/src/wire.rs`,
+     side: `Command` has its own wire tag in `crates/log/src/wire/command.rs`,
      next free number, never reused, and `SCHEMA_VERSION` goes up), handle
      it in `Autopilot::handle_command`, and map the MAVLink fields to it
      in `core_command` (`crates/firmware/src/commands.rs`). Check exact values
@@ -79,7 +79,7 @@ first; the contract the ground station relies on is the
 | Miss | Caught by |
 |---|---|
 | Wrong `CRC_EXTRA` | `test`, if the message is in the CRC test; otherwise only a ground station that drops the frame |
-| Field order or type wrong | nothing reliable: the round trips in `crates/mavlink/src/tests.rs` pass for any order that encodes and decodes alike; check the declared order against `common.xml` by hand, and a ground station on the desk |
+| Field order or type wrong | nothing reliable: the round trips in `crates/mavlink/src/tests/round_trip.rs` pass for any order that encodes and decodes alike; check the declared order against `common.xml` by hand, and a ground station on the desk |
 | New `Command` without a log tag | build (the wire `match` is exhaustive) |
 | Scenario or SITL behaviour | `test`, `scenarios` |
 | Board handling | nothing automatic: firmware is checked on the desk ([Testing](../contributing/testing.md#on-the-board)) |

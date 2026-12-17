@@ -53,7 +53,7 @@ outputs every 50th step (`sim-runner --log-out-every 50`) a flight costs
 **Schema version** (`oxi_log::SCHEMA_VERSION`, now **33**). It changes with any
 field added to the header, to `Inputs` or to `Outputs`, or a new wire tag
 (an event, a reject reason, a command, a flight mode, a frame;
-`crates/log/src/wire.rs`). A log of a different version is refused, never
+`crates/log/src/wire/`). A log of a different version is refused, never
 misread. A tag is never reused.
 
 **Schema 33, the parameter table in its own frames** (DL414). Up to

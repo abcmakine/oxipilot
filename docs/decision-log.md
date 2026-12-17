@@ -553,3 +553,4 @@ marked "not used" was not used on `main` when the log was split
 | DL488 | 2026-12-15 | Worker | The blind descent does not go to idle on its time bound while the IMU shows the air (finding 005) |
 | DL489 | 2026-12-16 | Worker | Missions fly at `MIS_VEL_CRUISE` (5 m/s) and take `DO_CHANGE_SPEED` as an item and a command (-1: no change), within `POS_VEL_MAX` and `POS_ACC_HOR` |
 | DL490 | 2026-12-16 | Worker | `BAT_EMERG_V`: a battery emergency level under critical lands in place (Return included) and refuses arming on that pack |
+| DL-new | 2026-12-18 | Worker | The mavlink, log, plain, logdec and sim-runner files over 900 lines are split by topic, moves only; public paths kept by re-exports |
