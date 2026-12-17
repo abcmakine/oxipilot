@@ -202,7 +202,7 @@ less an offset, `Estimator::baro_bias_m`, which two resets set:
   offset) agrees with refused GNSS heights on two fixes in a row (within
   three sigma of the two together, and both more than that from the
   estimate) resets the height to the fix at once
-  (DL-new-agree). Before, when the offset ended, both sources were
+  (DL491). Before, when the offset ended, both sources were
   refused against an estimate 3.2 m off, nothing fused for 1 s, the
   height lost its validity and Hold started a blind descent with a
   healthy fix (finding 005's rerun). Test:

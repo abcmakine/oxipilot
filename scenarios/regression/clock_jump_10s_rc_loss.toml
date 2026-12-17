@@ -98,7 +98,7 @@ to_s = 11.5
 
 # The jump leaves the height estimate metres off while the barometer and
 # the GNSS height agree; both are refused until they reset it (11.6 s,
-# DL-new-agree). With the height valid again the failsafe moves on to
+# DL491). With the height valid again the failsafe moves on to
 # Return at 15.5 s (before, the height had lapsed and it stayed here).
 [[assert]]
 check = "mode"
