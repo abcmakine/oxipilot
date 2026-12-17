@@ -42,7 +42,7 @@ pub struct Sector {
     pub length: usize,
 }
 
-/// Bytes kept for the core's table: 5120 (DL-new), room for 243
+/// Bytes kept for the core's table: 5120 (DL492), room for 243
 /// parameters at 21 B each. 4096 (DL124, 194) was outgrown by a plane
 /// image with the neural-network door (209). The room is not tied to the
 /// sector (128 KB) but costs RAM: `PENDING` carries the whole payload

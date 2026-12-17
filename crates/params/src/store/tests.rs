@@ -1620,7 +1620,7 @@ fn the_background_erase_leaves_what_only_the_operator_may_replace() {
     assert_eq!((h.erases, k.erases), ([0, 0], [0, 0]));
 }
 
-/// The F4 store's core record before and after it grew (DL124, DL-new):
+/// The F4 store's core record before and after it grew (DL124, DL492):
 /// 4096 B, then 5120 B, each followed by the 512 B OSD record.
 const F4_4096: Layout = [Region::new(0, 4096), Region::new(4096, 512)];
 const F4_5120: Layout = [Region::new(0, 5120), Region::new(5120, 512)];

@@ -115,7 +115,7 @@ defaults: going back to an older firmware after a save loses the saved
 table, calibration included.
 
 The store holds `param_flash::MAX_LEN` bytes for the core's table. On the
-F4 that is 5120 since DL-new: 243 parameters at 21 bytes each, as a plane
+F4 that is 5120 since DL492: 243 parameters at 21 bytes each, as a plane
 image with the neural-network door has 209; 4096 (194) from DL124, 2048
 (97) before. The room is a chosen constant, not the sector's size (128 KB):
 it costs RAM, as the reset-surviving save buffer carries the whole payload,
@@ -214,7 +214,7 @@ and an FRAM program a 4-byte unit, the H7's flash a 32-byte ECC word.
 A slot is the payload, laid out today exactly as the single-slot store
 was (the core's table, an `OXP1` or `OXP2` blob, at 0 with 5120 B kept on the F4, 4096 on the H7's FRAM; the OSD
 settings, same blob format, right after it with 512 B kept; before DL124 2048 and
-2048, then 4096 and 512 until DL-new), and a trailer at the **end of the slot** (format version 3,
+2048, then 4096 and 512 until DL492), and a trailer at the **end of the slot** (format version 3,
 ADR-0050). The trailer describes the slot, so a reader never uses its own
 build constants to find anything:
 

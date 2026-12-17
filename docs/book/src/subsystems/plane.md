@@ -243,7 +243,7 @@ file yet.
 sensor, FW9), navigation to home. **The parameter store:** with FW8's
 12 parameters a plane build that also carries the neural-network door
 has 209 parameters. The F4 store has kept 5120 bytes (243 entries)
-since DL-new, so an F405 plane image with `nn` builds; the H7's FRAM
+since DL492, so an F405 plane image with `nn` builds; the H7's FRAM
 store still keeps 4096 (194), so a Cube plane image needs `[nn] backend =
 "none"` in its board file until that store grows (no board file has the
 plane class yet). A long 45-degree bank on the trainer makes the estimator reset
