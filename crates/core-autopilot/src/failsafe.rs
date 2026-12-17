@@ -21,6 +21,10 @@ impl Autopilot {
             self.end_hop(t, HopEnd::BatteryCritical, events);
             return;
         }
+        if !self.bat_emerg_handled && self.battery.is_emergency() && !self.landed {
+            self.battery_emergency(t, events);
+            return;
+        }
         if self.bat_handled || !self.battery.is_critical() || self.landed {
             return;
         }
@@ -38,6 +42,30 @@ impl Autopilot {
                 self.enter_return(t, events);
             }
         } else if self.attitude_ok(t) && self.estimator.state(t).flags.vertical_valid {
+            self.enter_land(t, events);
+        } else {
+            // No height estimate: the failsafe's level descent.
+            self.enter_failsafe(t, false, events);
+        }
+    }
+
+    /// The emergency battery level in the air (`BAT_EMERG_V`, PX4's
+    /// emergency level): lands where it is, replacing Return or any other
+    /// mode; `BAT_CRIT_ACT` 0 only warns, as at the critical level. Once a
+    /// flight, and it handles the critical level with it (both may latch
+    /// in the same step). A landing already under way is kept; the pilot
+    /// can take over with a mode change, as from the critical landing.
+    fn battery_emergency(&mut self, t: Timestamp, events: &mut EventQueue) {
+        self.bat_emerg_handled = true;
+        self.bat_handled = true;
+        let act = self.params.battery.crit_act;
+        let landing = self.landing_now();
+        if act == 0 || landing {
+            self.bat_forced = self.bat_forced || (landing && act != 0);
+            return;
+        }
+        self.bat_forced = true;
+        if self.attitude_ok(t) && self.estimator.state(t).flags.vertical_valid {
             self.enter_land(t, events);
         } else {
             // No height estimate: the failsafe's level descent.

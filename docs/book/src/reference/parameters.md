@@ -104,6 +104,7 @@ the class's name.
 | `BAT_CRIT_V` | float | 3.3 | 2.5 .. 4.2 | V | no | common | Battery critical voltage per cell (PX4 BAT_CRIT_THR, as a state of charge): the filtered voltage held under it for 2 s raises one critical event, and in the air BAT_CRIT_ACT acts. Taken as at most BAT_WARN_V |
 | `BAT_CRIT_ACT` | int32 | 1 | 0 .. 2 | - | no | common | What the critical battery level does in the air (PX4 COM_LOW_BAT_ACT): 0 warn only, 1 Land where it is (default), 2 Return home (Land when Return is not possible). A landing already under way is kept; the pilot can take over with a mode change |
 | `BAT_DET_V` | float | 4.25 | 3.6 .. 4.5 | V | yes | common | Highest voltage of a charged cell for the automatic cell count with BAT_CELLS 0: the count is one more than the pack voltage over it, taken once the voltage has stood still. Raise it for high-voltage cells (4.35 V) |
+| `BAT_EMERG_V` | float | 3.2 | 2.5 .. 4.2 | V | no | common | Battery emergency voltage per cell (PX4 BAT_EMERGEN_THR, as a state of charge): the filtered voltage held under it for 2 s raises the emergency level once per pack; in the air it lands where it is, replacing Return (BAT_CRIT_ACT 0 only warns), and arming is refused on that pack. Taken as at most BAT_CRIT_V |
 
 ## Hover thrust
 

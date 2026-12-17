@@ -27,5 +27,10 @@ oxi_params::group! {
         /// is one more than the pack voltage over it, taken once the voltage has stood still. Raise it
         /// for high-voltage cells (4.35 V)
         pub detect_cell_v: f32 = 4.25 as "BAT_DET_V", range 3.6..=4.5, unit "V", flags [DISARMED_ONLY];
+        /// Battery emergency voltage per cell (PX4 BAT_EMERGEN_THR, as a state of charge): the
+        /// filtered voltage held under it for 2 s raises the emergency level once per pack; in the air
+        /// it lands where it is, replacing Return (BAT_CRIT_ACT 0 only warns), and arming is refused on
+        /// that pack. Taken as at most BAT_CRIT_V
+        pub emerg_cell_v: f32 = 3.2 as "BAT_EMERG_V", range 2.5..=4.2, unit "V";
     }
 }
