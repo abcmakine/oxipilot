@@ -531,7 +531,7 @@ mod tests {
         // (ADR-0054) the 32 NN_* parameters.
         let plane = if cfg!(feature = "plane") { 39 } else { 0 };
         let nn = if cfg!(feature = "nn") { 32 } else { 0 };
-        assert_eq!(Params::COUNT, 138 + plane + nn);
+        assert_eq!(Params::COUNT, 139 + plane + nn);
         let old = ParamId::from_name("ALLOC_AIRMODE");
         assert!(p.index_of(&old).is_none());
         let i = p.index_of(&ParamId::from_name("AIRMODE")).unwrap();

@@ -60,6 +60,10 @@ pub(crate) struct Navigator {
     pub(crate) mis_reached: Option<Timestamp>,
     /// The last item is done; the vehicle holds where it is.
     pub(crate) mis_done: bool,
+    /// The mission's ground speed from a `DO_CHANGE_SPEED` (item or
+    /// command), m/s; NaN: the class's cruise speed. Cleared when a
+    /// mission starts.
+    pub(crate) mis_speed_mps: f32,
 }
 
 impl Navigator {
@@ -80,6 +84,7 @@ impl Navigator {
             mis_index: 0,
             mis_reached: None,
             mis_done: false,
+            mis_speed_mps: f32::NAN,
         }
     }
 

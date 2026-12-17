@@ -38,6 +38,11 @@ pub fn mission_from_mav(m: &MissionItemInt) -> Result<MissionItem, u8> {
         cmd::NAV_WAYPOINT | cmd::NAV_TAKEOFF => return Err(mission_result::UNSUPPORTED_FRAME),
         cmd::NAV_LAND => MissionItem::Land,
         cmd::NAV_RETURN_TO_LAUNCH => MissionItem::ReturnToLaunch,
+        // Any frame: the item is not a point.
+        cmd::DO_CHANGE_SPEED => MissionItem::ChangeSpeed {
+            speed_mps: oxi_mavlink::guided::change_speed_value(m.param1, m.param2)
+                .map_err(|_| mission_result::UNSUPPORTED)?,
+        },
         _ => return Err(mission_result::UNSUPPORTED),
     };
     if core_mission::item_valid(&it) {
@@ -84,6 +89,13 @@ pub fn mission_to_mav(seq: u16, item: MissionItem) -> MissionItemInt {
         },
         MissionItem::Land => b(cmd::NAV_LAND),
         MissionItem::ReturnToLaunch => b(cmd::NAV_RETURN_TO_LAUNCH),
+        // A ground speed, throttle unchanged.
+        MissionItem::ChangeSpeed { speed_mps } => MissionItemInt {
+            param1: 1.0,
+            param2: speed_mps,
+            param3: -1.0,
+            ..base(seq, PlanKind::Mission, cmd::DO_CHANGE_SPEED, frame::MISSION)
+        },
     }
 }
 

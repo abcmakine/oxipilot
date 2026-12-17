@@ -550,3 +550,4 @@ marked "not used" was not used on `main` when the log was split
 | DL485 | 2026-12-15 | Worker | `NAV_TAKEOFF` with a position climbs in place in the Takeoff mode, then Hold; AltHold without one |
 | DL486 | 2026-12-15 | Worker | An automatic take-off request not seen leaving the ground within 5 s, with no climb asked, is landed again (idle disarm, ground link loss) |
 | DL487 | 2026-12-15 | Worker | `LAND_CRAWL_ALT`/`LAND_CRAWL_VEL`: PX4's crawl band with a valid downward range sample (`Inputs::range`); nothing feeds it yet |
+| DL-new | 2026-12-16 | Worker | Missions fly at `MIS_VEL_CRUISE` (5 m/s) and take `DO_CHANGE_SPEED` as an item and a command (-1: no change), within `POS_VEL_MAX` and `POS_ACC_HOR` |
