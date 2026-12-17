@@ -1013,7 +1013,7 @@ What SafetyOverride does depends on what the estimator still offers:
 | Attitude | Height | Behaviour |
 |---|---|---|
 | valid | valid | level (or hold position), hold then descend at `FS_DESCENT_VEL`, disarm on the ground |
-| valid | lost | level, the **blind descent** (ADR-0036, below): a sink thrust, never idle while it may be in the air, until the IMU shows the floor or a time bound passes; then idle and the disarm, a link-loss failsafe included. A height that comes back hands it to the closed-loop descent |
+| valid | lost | level, the **blind descent** (ADR-0036, below): a sink thrust, never idle while it may be in the air, until the IMU shows the floor or a time bound passes; then a ramp to idle that the air calls off, and the disarm, a link-loss failsafe included. A height that comes back hands it to the closed-loop descent |
 | lost | - | angular-rate damping only, the same blind descent |
 | IMU silent | - | no torque, the blind descent's sink thrust with no ground cue read; disarmed after 1 s of silence ([IMU loss](#imu-loss)) |
 
@@ -1038,7 +1038,17 @@ rate nor a touchdown can be read from one:
 - The **time bound**: 1.5 times the time to come down the last valid
   height at `FS_DESCENT_VEL`, plus 5 s, at most 60 s; with no height ever
   known 60 s. Then hover to idle in
-  5 s and the disarm.
+  5 s and the disarm. The ramp is a slow probe (DL488): no idle while
+  the IMU says airborne. When the specific force falls 0.6 m/s² under
+  1 g the ramp is called off, the sink thrust comes back, and it is tried
+  again 2 s later, until the floor carries the vehicle. The last valid
+  height can be wrong by metres: a drifting barometer 8.8 m low ran the
+  bound out 4 m up, and the ramp cut the thrust in the air (PX4
+  comparison finding 005). With the IMU silent nothing says airborne,
+  and the ramp goes on. There is no hard ceiling beyond the bound; the
+  battery failsafes still apply. Tests (`tests/touchdown.rs`):
+  `a_wrong_last_height_does_not_cut_the_thrust_in_the_air_when_its_bound_runs_out`,
+  `a_landing_without_a_height_holds_a_sink_thrust_in_the_air_past_its_bound`.
 - **On the ground from the start** (armed, never left it): the 1 g
   settles at once; disarmed about 2.5 s after the failsafe.
 
