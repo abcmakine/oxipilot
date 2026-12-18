@@ -352,6 +352,21 @@ the class's name.
 | `NPFG_PERIOD` | float | 10 | 1 .. 100 | s | no | plane | Plane guidance: period of the path-following law; longer is gentler (PX4 NPFG_PERIOD) |
 | `NPFG_DAMPING` | float | 0.7 | 0.1 .. 1 | - | no | plane | Plane guidance: damping ratio of the path-following law (PX4 NPFG_DAMPING) |
 
+## Plane take-off and landing
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `MIS_TAKEOFF_ALT` | float | 25 | 1 .. 200 | m | no | plane | Plane: height above home of the Takeoff mode (PX4 MIS_TAKEOFF_ALT, its fixed-wing default) |
+| `FW_TKO_PITCH_MIN` | float | 10 | -5 .. 45 | deg | no | plane | Plane take-off: lowest pitch of the climb-out, and the pitch held in the hand before the throw (PX4 FW_TKO_PITCH_MIN) |
+| `FW_LND_ANG` | float | 5 | 1 .. 15 | deg | no | plane | Plane landing: glide slope of the approach; its sink rate at FW_AIRSPD_TRIM in the descending circle (PX4 FW_LND_ANG) |
+| `FW_LND_FLALT` | float | 0.5 | 0 .. 25 | m | no | plane | Plane landing: height above home the flare starts at, at least (PX4 FW_LND_FLALT) |
+| `FW_LND_FL_PMIN` | float | 2.5 | -5 .. 15 | deg | no | plane | Plane landing: lowest pitch in the flare (PX4 FW_LND_FL_PMIN) |
+| `FW_LND_FL_PMAX` | float | 15 | 0 .. 45 | deg | no | plane | Plane landing: highest pitch in the flare (PX4 FW_LND_FL_PMAX) |
+| `FW_LND_FL_SINK` | float | 0.25 | 0 .. 2 | m/s | no | plane | Plane landing: sink rate the flare aims for; more sink raises the nose (PX4 FW_LND_FL_SINK) |
+| `RTL_DESCEND_ALT` | float | 30 | 2 .. 500 | m | no | plane | Plane Return: height above home of its circle over home, when the return height is higher (PX4 RTL_DESCEND_ALT) |
+| `LNDFW_VEL_XY_MAX` | float | 5 | 0.5 .. 10 | m/s | no | plane | Plane landed detection: highest ground speed of a landed plane, 0.7 of it without an airspeed sensor (PX4 LNDFW_VEL_XY_MAX) |
+| `LNDFW_VEL_Z_MAX` | float | 1 | 0.1 .. 20 | m/s | no | plane | Plane landed detection: highest climb or sink rate of a landed plane (PX4 LNDFW_VEL_Z_MAX) |
+
 ## Neural network
 
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |

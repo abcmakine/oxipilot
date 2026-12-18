@@ -17,7 +17,10 @@ Takeoff modes and the guided commands (`DO_REPOSITION`,
 triplet's `current` like every other (`hold_at`, `takeoff_point`,
 `guided_point`). ADR-0060 PN1 (ADR-0056 NV6) gave the plane its profile:
 the navigator's answers for a class that cannot stop (below) changed no
-multirotor behaviour.
+multirotor behaviour. PN2 and PN3 fly the triplet's Takeoff and Land
+set points for a plane (its take-off and landing, in the class's own
+code, [the plane](plane.md)); the navigator gained nothing for them but
+the plane's take-off height (`MIS_TAKEOFF_ALT`).
 
 ## The triplet
 
@@ -74,11 +77,11 @@ its parameters each step (`plane/nav.rs`, `profile`):
 | Field | Multirotor | Plane | Effect |
 |---|---|---|---|
 | `can_hold_point` | yes | no | it can stop in place; a plane's Return climbs on a circle (done within `alt_accept_m` of the height), a held waypoint is a circle, a waypoint flown past is reached |
-| `lands_in_place` | yes | no | it lands vertically where it is |
+| `lands_in_place` | yes | no | it lands vertically where it is; a class that cannot returns on a critical battery (ADR-0060 Q4) |
 | `accept_radius_m` | 1 m (`core-mission`'s `DEFAULT_ACCEPT_RADIUS_M`) | `NAV_ACC_RAD`, or the guidance's switch distance if larger | a waypoint without its own radius is reached within it |
 | `alt_accept_m` | 1 m | `NAV_FW_ALT_RAD` | a waypoint's height is reached within it |
 | `loiter_radius_min_m` | 0 | `NAV_LOITER_RAD` | a Loiter holds the point, or circles it (negative: counter-clockwise); a circle is reached on its radius |
-| `return_end` | `Land` | `Loiter` | Return descends over home and lands, or circles over home at the return height |
+| `return_end` | `Land` | `Loiter` | Return descends over home and lands, or circles over home (a plane's circle descends to `RTL_DESCEND_ALT`, `plane/nav.rs`) |
 | `return_arrive_radius_m`, `return_arrive_speed_mps` | 1 m, 0.5 m/s (`RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS`) | `NAV_ACC_RAD` + the circle's radius, any speed | Return has arrived over home |
 
 ## What it owns

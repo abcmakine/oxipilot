@@ -114,6 +114,9 @@ oxi_params::table! {
         /// Plane navigation (ADR-0060).
         #[cfg(feature = "plane")]
         pub fw_nav: crate::plane::params::FwNavParams,
+        /// Plane take-off and landing (ADR-0060 PN2, PN3).
+        #[cfg(feature = "plane")]
+        pub fw_lnd: crate::plane::params::FwLandParams,
         /// Neural network (ADR-0054).
         #[cfg(feature = "nn")]
         pub nn: crate::nn::params::NnParams,

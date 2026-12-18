@@ -4,12 +4,13 @@
 # climbs north in Stabilize to about 40 m; the transmitter goes silent at
 # 30 s. The failsafe's hold (FS_HOLD_T, 5 s) circles where the link was
 # lost at NAV_LOITER_RAD; then Return climbs on a circle to RTL_RETURN_ALT
-# (60 m above home), flies home and circles over it at 80 m, the motor
-# around FW_THR_TRIM, until the pilot takes over (PX4: the fixed-wing
-# RC-loss action is Return).
+# (60 m above home), flies home and circles over it at 80 m, down to
+# RTL_DESCEND_ALT (30 m above home, ADR-0060 PN3), the motor around
+# FW_THR_TRIM, until the pilot takes over (PX4: the fixed-wing RC-loss
+# action is Return).
 [scenario]
 name = "plane_nav_rc_loss_return_flying_wing"
-description = "Flying wing: RC loss with a position circles where it was lost for FS_HOLD_T, then Return circles over home at RTL_RETURN_ALT"
+description = "Flying wing: RC loss with a position circles where it was lost for FS_HOLD_T, then Return circles over home down to RTL_DESCEND_ALT"
 vehicle = "flying_wing"
 duration_s = 150.0
 seed = 512
@@ -94,6 +95,19 @@ max = 0
 check = "min_alt_m"
 min = 59.0
 from_s = 55.0
+to_s = 58.0
+
+# Over home the circle descends to RTL_DESCEND_ALT (30 m above the
+# 1.8 m home; ADR-0060 Q3) and holds it.
+[[assert]]
+check = "min_alt_m"
+min = 30.5
+from_s = 55.0
+
+[[assert]]
+check = "max_alt_m"
+max = 33.5
+from_s = 130.0
 
 [[assert]]
 check = "max_alt_m"

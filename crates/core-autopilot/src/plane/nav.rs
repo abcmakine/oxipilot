@@ -6,22 +6,42 @@
 //!   no `previous`, straight at `current`.
 //! - **Loiter**: a circle around `current` at its `loiter_radius_m`
 //!   (`NAV_LOITER_RAD`, its sign the direction) ([`guidance::circle`]).
-//! - **Takeoff**: in the air, a climbing circle around the point to its
-//!   height (the launch and the climb-out are stage PN2).
-//! - **Land**, **Idle**, no target: none here; the plane flies its
-//!   failsafe circle (ADR-0052 section 6) until stage PN3 lands it.
+//!   Over home in Return, at `RTL_DESCEND_ALT` when the return height is
+//!   higher (PX4's loiter down; ADR-0060 Q3).
+//! - **Takeoff**: the launch and the climb-out ([`super::takeoff`], PN2);
+//!   at the height Takeoff circles the point reached (Hold).
+//! - **Land**: the approach, the glide and the flare ([`super::land`],
+//!   PN3): straight ahead for a mission's Land item, a descending circle
+//!   for Land mode.
+//! - **Idle**, no target: none here; the plane flies its failsafe circle
+//!   (ADR-0052 section 6).
 //!
 //! The height is the target's, flown by AltHold's energy controller with
-//! the throttle around `FW_THR_TRIM`. Which modes navigate is `mod.rs`'s
-//! (`Drive::Navigate`); a mode whose target the plane cannot fly falls
-//! back to the failsafe circle there.
+//! the throttle around `FW_THR_TRIM` ([`Vertical`]). Which modes navigate
+//! is `mod.rs`'s (`Drive::Navigate`); a mode whose target the plane cannot
+//! fly falls back to the failsafe circle there.
 
 use core_types::nav::{NavProfile, ReturnEnd, SetpointKind};
-use core_types::{EventQueue, FlightMode, Timestamp};
+use core_types::{EventQueue, FlightMode, Timestamp, Vec3};
 
 use super::guidance;
 use super::params::FwNavParams;
-use crate::Autopilot;
+use crate::{Autopilot, RtlPhase};
+
+/// How the plane flies the height in one step.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Vertical {
+    /// AltHold's energy loop to the height, the throttle around the trim.
+    Height,
+    /// In the hand before the throw: wings level, the nose at
+    /// `FW_TKO_PITCH_MIN`, the motor stopped.
+    Launch,
+    /// The climb-out: AltHold's climb at `FW_THR_MAX`, the pitch at least
+    /// `FW_TKO_PITCH_MIN`.
+    Climbout,
+    /// The flare: the motor off, the pitch from the sink rate.
+    Flare,
+}
 
 /// What the navigator asks of the plane in one step.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -30,6 +50,8 @@ pub(crate) struct Demand {
     pub roll_rad: f32,
     /// The height to hold, m, up positive (the estimator's local frame).
     pub alt_m: f32,
+    /// How the height is flown.
+    pub vertical: Vertical,
 }
 
 /// The plane's navigation profile (ADR-0060 section 4): it cannot stop
@@ -73,8 +95,22 @@ impl Autopilot {
         self.plane.position_held = self.mode == FlightMode::PositionHold;
         match self.mode {
             FlightMode::Mission => self.advance_mission(t, &st, events),
-            FlightMode::ReturnToLaunch => self.advance_return(t, &st),
-            FlightMode::Takeoff => self.advance_takeoff(t, &st, events),
+            FlightMode::ReturnToLaunch => {
+                self.advance_return(t, &st);
+                self.return_descent();
+            }
+            FlightMode::Takeoff => {
+                self.advance_takeoff(t, &st, events);
+                if self.mode == FlightMode::Hold {
+                    // PX4 loiters where the climb-out ended, at the
+                    // height reached if above the take-off's.
+                    let alt = self.nav.triplet.current.altitude_m().max(st.altitude_m());
+                    let p = Vec3::new(st.pos_ned_m.x, st.pos_ned_m.y, -alt);
+                    self.nav.hold_at(&st, p, f32::NAN, f32::NAN);
+                    self.nav.under_ceiling(self.compliance.ceiling_m());
+                    self.follow_current();
+                }
+            }
             FlightMode::Disarmed
             | FlightMode::Manual
             | FlightMode::Stabilize
@@ -87,6 +123,12 @@ impl Autopilot {
         let cur = self.nav.triplet.current;
         if !cur.valid {
             return None;
+        }
+        if cur.kind != SetpointKind::Takeoff {
+            self.plane.tko_course_rad = f32::NAN;
+        }
+        if cur.kind != SetpointKind::Land {
+            self.plane.land = super::land::Phase::Off;
         }
         let n = self.params.fw_nav;
         let g = guidance::Gains {
@@ -106,7 +148,7 @@ impl Autopilot {
                     guidance::direct(pos, vel, to, &g)
                 }
             }
-            SetpointKind::Loiter | SetpointKind::Takeoff => {
+            SetpointKind::Loiter => {
                 let r = if cur.loiter_radius_m.abs() > 0.0 {
                     cur.loiter_radius_m
                 } else {
@@ -114,13 +156,30 @@ impl Autopilot {
                 };
                 guidance::circle(pos, vel, to, r, &g)
             }
-            SetpointKind::Land | SetpointKind::Idle => return None,
+            SetpointKind::Takeoff => return Some(self.plane_takeoff(&st, &g)),
+            SetpointKind::Land => return Some(self.plane_landing(&st, &g)),
+            SetpointKind::Idle => return None,
         };
         self.plane.switch_m = c.switch_m;
         Some(Demand {
             roll_rad: c.roll_rad,
             alt_m: cur.altitude_m(),
+            vertical: Vertical::Height,
         })
+    }
+
+    /// Return's circle over home descends to `RTL_DESCEND_ALT` above home
+    /// when it is higher (PX4's fixed-wing Return loiters down; ADR-0060
+    /// Q3); it does not land (ADR-0056 Q4).
+    fn return_descent(&mut self) {
+        if self.nav.rtl_phase != RtlPhase::Loiter {
+            return;
+        }
+        let floor = self.nav.home_alt_m + self.params.fw_lnd.rtl_descend_alt_m;
+        let cur = &mut self.nav.triplet.current;
+        if cur.valid && cur.altitude_m() > floor {
+            cur.pos_ned_m.z = -floor;
+        }
     }
 }
 

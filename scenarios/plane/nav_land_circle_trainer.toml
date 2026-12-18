@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0060 PN3: Land without a mission on the trainer. Thrown from the
+# hand in Stabilize it climbs north to about 40 m; at 30 s, about 310 m
+# from home, Land circles down around the point where it began at
+# NAV_LOITER_RAD (80 m), sinking at the FW_LND_ANG glide slope's rate at
+# FW_AIRSPD_TRIM, flares near home's height with the motor off, and
+# disarms once landed (PX4's fixed-wing Land without a landing pattern:
+# its circular landing).
+[scenario]
+name = "nav_land_circle_trainer"
+description = "Trainer: Land without a mission circles down where it began, flares with the motor off and disarms once landed"
+vehicle = "plane"
+duration_s = 100.0
+seed = 613
+initial_alt_m = 1.8
+
+[scenario.geofence]
+radius_m = 5000.0
+ceiling_m = 500.0
+action = "warn"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1700, 1500]
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[events]]
+t_s = 7.0
+kind = "rc"
+sticks = [1500, 1300, 1700, 1500]
+
+[[events]]
+t_s = 26.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 30.0
+kind = "command"
+command = "set_mode"
+flight_mode = "Land"
+
+[[assert]]
+check = "mode"
+equals = "Land"
+from_s = 30.1
+to_s = 75.0
+
+# The descending circle around the point Land began.
+[[assert]]
+check = "min_home_dist_m"
+point_ne_m = [310.6, -7.7]
+min = 50.0
+from_s = 45.0
+to_s = 75.0
+
+[[assert]]
+check = "max_home_dist_m"
+point_ne_m = [310.6, -7.7]
+max = 100.0
+from_s = 45.0
+
+[[assert]]
+check = "max_motor_cmd"
+min = 0.2
+from_s = 30.1
+to_s = 50.0
+
+[[assert]]
+check = "max_alt_m"
+max = 45.0
+from_s = 30.0
+
+[[assert]]
+check = "max_alpha_deg"
+max = 9.0
+from_s = 6.3
+
+[[assert]]
+check = "touchdown_time_s"
+min = 50.0
+from_s = 6.5
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 2.0
+from_s = 6.5
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 82.0

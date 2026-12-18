@@ -22,7 +22,7 @@ impl Autopilot {
         // No height given (MAVLink NaN): the take-off height (PX4
         // MIS_TAKEOFF_ALT's meaning, DL70).
         let alt_m = if alt_m.is_nan() {
-            self.params.landing.takeoff_alt_max_m
+            self.takeoff_alt_m()
         } else {
             alt_m
         };

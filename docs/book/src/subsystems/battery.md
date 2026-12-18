@@ -71,6 +71,12 @@ In the air, once a flight, by `BAT_CRIT_ACT`:
 | 1 (default) | Land where it is (`enter_land`); without a height estimate the failsafe descent |
 | 2 | Return home (`enter_return`) when home and position are known, else as 1 |
 
+A class that cannot land in place (a plane, `NavProfile::lands_in_place`
+false) returns on 1 as on 2 (ADR-0060 Q4: PX4's fixed-wing Return); the
+landing is the emergency level's (below). Without a position its forced
+landing is the plane's gliding circle with the motor off
+([the plane](plane.md)).
+
 Place in the failsafe chain (most severe wins, PX4's order): a landing
 already under way (Land, the SafetyOverride descent) is kept; the RC-loss
 Hold, any Return and the operator modes are replaced. After it, RC loss

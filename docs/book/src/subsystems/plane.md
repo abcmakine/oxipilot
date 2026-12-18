@@ -83,18 +83,17 @@ A new layout is one entry and its tests, no control code:
 | Manual | the sticks: roll, pitch, yaw demands plus the trims (pitch stick forward is nose down, as on the multirotor), the throttle stick the motor |
 | Stabilize | Stabilize (below): the sticks ask for a bank and a pitch, the throttle stick is the motor |
 | AltHold (mode 3) | AltHold (below): the roll stick banks as in Stabilize, pitch holds the barometric height, the throttle adds the energy a climb needs |
-| PositionHold, Hold, Mission, Return, Takeoff | navigation (below): with a position, circles and legs at the navigator's height; without one, the failsafe circle |
+| PositionHold, Hold, Mission, Return | navigation (below): with a position, circles and legs at the navigator's height; without one, the failsafe circle |
+| Takeoff | the take-off (below): the motor waits for the throw, the climb-out, then Hold circling at the height |
+| Land | the landing (below): a descending circle, the flare, the disarm; without a position the failsafe's gliding circle |
 | the safety override | with a position, the failsafe's hold circles where it began (navigation); without one, the failsafe (below) |
-| Land | the failsafe (below): a circle, then a gliding circle (the plane's landing is ADR-0060 PN3) |
 
 The multirotor's control step, landing detection and crash guards do not
 run for a plane; arming, RC, supervision and the failsafe triggers are
-shared. An armed plane counts as in the air (the shared `landed` flag is
-cleared while it is armed in any mode but Disarmed): it has no landing
-detection yet (it comes with navigation, ADR-0052 section 6), and a
-battery failsafe must not take it for landed. The multirotor's in-flight
-tilt cut-off (`CRASH_AIR`) does not run for a plane: a bank is not a tip
-over.
+shared. The plane has its own landed detection (below): in the hand
+waiting for a throw it is landed, flying it is not. The multirotor's
+in-flight tilt cut-off (`CRASH_AIR`) does not run for a plane: a bank is
+not a tip over.
 
 When the estimator's attitude is not valid, Stabilize, AltHold and the
 failsafe cannot run: the motor stops and the surfaces go to their trim.
@@ -102,7 +101,8 @@ AltHold needs a height estimate to be entered; losing it in AltHold
 falls back to Stabilize (the shared supervision's rule).
 
 With launch detection on (below) the motor of every armed mode waits
-for the throw.
+for the throw; a take-off from the ground waits for it whether it is on
+or not.
 
 **The kill switch** stops the motor only: the plane stays armed and its
 surfaces keep following the sticks, or Stabilize keeps the wings level
@@ -209,13 +209,72 @@ with the plane's profile (`plane/nav.rs`) and the path guidance
   A waypoint with a hold time is circled for that time; the end of a
   mission circles the last waypoint.
 - **Return** climbs on a circle where it began to `RTL_RETURN_ALT`, flies
-  the leg home and circles over home at that height until the pilot takes
-  over; it does not land.
+  the leg home and circles over home, down to `RTL_DESCEND_ALT` (30 m
+  above home) when it is higher, until the pilot takes over; it does not
+  land (a planned landing is a mission whose last item is Land).
 - **RC loss with a position:** the hold (`FS_HOLD_T`) circles where the
   link was lost, then Return.
+- **A critical battery with a position** returns (whatever
+  `BAT_CRIT_ACT` asks beyond a warning: a plane cannot land in place);
+  the emergency level (`BAT_EMERG_V`) lands with the motor (ADR-0060 Q4).
 - **Without a position** (no GNSS, no origin) a navigating mode flies the
   failsafe circle below; PositionHold is left for Stabilize by the shared
   mode rules.
+
+## Take-off
+
+ADR-0060 PN2 (`plane/takeoff.rs`), PX4's fixed-wing take-off in
+behaviour. Takeoff (the mode, or a mission's take-off item) started on
+the ground holds the motor until the throw, launch detection on or off
+(its thresholds are `FW_LAUN_*`): in the hand the wings are level and
+the nose at `FW_TKO_PITCH_MIN`. From the throw:
+
+- the motor at `FW_THR_MAX` (AltHold's climb), the pitch at least
+  `FW_TKO_PITCH_MIN`, towards 10 m above the take-off height so that it
+  climbs through it;
+- along the line from the take-off point on the heading at the throw;
+  the bank opens with the height, none at the hand, all of `FW_R_LIM`
+  5 m above it (PX4's `FW_LAUN_CLR_ALT`);
+- half a metre under the height the take-off is done: Takeoff becomes
+  Hold, circling the point reached; a mission goes on to its next item.
+
+The height is the take-off item's, or `MIS_TAKEOFF_ALT` (25 m above
+home, PX4's fixed-wing default) for the Takeoff mode. Takeoff entered in
+the air climbs out the same way, without waiting.
+
+## Landing
+
+ADR-0060 PN3 (`plane/land.rs`), PX4's fixed-wing landing in behaviour:
+
+- **A mission's Land item** lands straight ahead: when it begins, the
+  touchdown point is set ahead on the course flown, where the
+  `FW_LND_ANG` slope (5°) from the present height meets home's height.
+  The plane flies level until the slope meets it, then down the slope,
+  on the leg.
+- **Land mode** lands on a circle of `NAV_LOITER_RAD` around the point
+  where it began, sinking at the slope's rate at `FW_AIRSPD_TRIM`.
+- **The flare** begins below `FW_LND_FLALT` above home, or one second of
+  the present sink if that is higher: the motor off, the pitch raised
+  with the sink above `FW_LND_FL_SINK`, between `FW_LND_FL_PMIN` and
+  `FW_LND_FL_PMAX`.
+- **Landed**, the plane disarms after `DISARM_IDLE_T`.
+
+Home is set where the plane is armed, in the hand about 1.8 m above the
+ground, so the flare begins that much higher and the plane floats; a
+terrain height would fix it (not built).
+
+Not built yet: `DO_LAND_START` and Return by the mission's landing
+(ADR-0056 NV7); the mission's Land item has no point of its own.
+
+### Landed detection
+
+`plane/landed.rs`, PX4's fixed-wing land detector in behaviour: still is
+a ground speed under 0.7 of `LNDFW_VEL_XY_MAX` and a climb rate within
+`LNDFW_VEL_Z_MAX`; still for 2 s is landed, one step that is not is in
+the air. In the hand waiting for a throw the plane is landed. Without a
+ground velocity a rotation (over 0.5 deg/s) or a climb says "in the
+air", nothing says landed: a straight glide in calm air is not taken for
+the ground.
 
 ## The failsafe without navigation
 
@@ -228,8 +287,8 @@ the fence); `plane/failsafe.rs` decides what the plane flies in it:
 | Circle | after the hold, for `FW_FS_LOIT_T` | `FW_FS_BANK` right, level, `FW_THR_TRIM` |
 | Glide | after the circle; at once for a mode a critical battery forced | `FW_FS_BANK`, `FW_FS_PITCH`, motor off |
 
-Land, and Return, Mission and Hold without a position, fly the same
-circle on the same timer; only a critical battery glides at once. The link coming back during the hold returns the
+Return, Mission, Hold and Land without a position fly the same circle on
+the same timer; only a critical battery glides at once. The link coming back during the hold returns the
 plane to the pilot's mode (the shared failsafe's rule).
 
 ## Tuning
@@ -317,3 +376,7 @@ F405 board file with `classes = ["plane"]`; no board file in `boards/`
 has the plane class yet, so the `size` gate does not build it):
 navigation costs 3732 B of flash and 136 B of RAM, and the stack's
 headroom over its 32768 B minimum goes from 604 B to 468 B.
+
+ADR-0060 PN2 and PN3 (take-off, landing, landed detection), measured on
+the plane fixture board (`boards/example-wing.toml`, gate `size`) on
+2026-12-18: 5836 B of flash and 240 B of RAM (ADR-0060 section 8).

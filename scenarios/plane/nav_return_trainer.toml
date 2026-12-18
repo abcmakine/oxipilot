@@ -2,12 +2,12 @@
 # ADR-0060 PN1: Return on the trainer. Thrown from the hand in Stabilize
 # it climbs north to about 40 m; at 30 s, about 310 m from home, Return
 # climbs on a circle to RTL_RETURN_ALT (60 m above home), flies home
-# along the leg and circles over home at NAV_LOITER_RAD (80 m) at that
-# height until the pilot takes over (PX4's fixed-wing Return without a
-# landing; no descent, no Land).
+# along the leg and circles over home at NAV_LOITER_RAD (80 m), down to
+# RTL_DESCEND_ALT (30 m above home; ADR-0060 PN3, Q3), until the pilot
+# takes over (PX4's fixed-wing Return without a landing: no Land).
 [scenario]
 name = "nav_return_trainer"
-description = "Trainer: Return climbs on a circle to RTL_RETURN_ALT, flies home and circles over it at NAV_LOITER_RAD"
+description = "Trainer: Return climbs on a circle to RTL_RETURN_ALT, flies home and circles over it at NAV_LOITER_RAD down to RTL_DESCEND_ALT"
 vehicle = "plane"
 duration_s = 200.0
 seed = 602
@@ -92,6 +92,19 @@ to_s = 40.0
 check = "min_alt_m"
 min = 59.0
 from_s = 45.0
+to_s = 55.0
+
+# Over home the circle descends to RTL_DESCEND_ALT (30 m above the
+# 1.8 m home; ADR-0060 Q3) and holds it.
+[[assert]]
+check = "min_alt_m"
+min = 30.5
+from_s = 45.0
+
+[[assert]]
+check = "max_alt_m"
+max = 33.5
+from_s = 150.0
 
 [[assert]]
 check = "max_alt_m"

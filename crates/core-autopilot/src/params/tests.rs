@@ -47,10 +47,14 @@ fn a_table_saved_before_the_groups_loads_with_every_value() {
     // FW_TRIM_* and FRAME_CLASS, and FW5's 7 stabilize, 12 rate and
     // 3 failsafe FW_* parameters, FW8's 8 altitude-hold and 4 launch
     // FW_* parameters, ADR-0060's 5 navigation parameters (NAV_ACC_RAD,
-    // NAV_LOITER_RAD, NAV_FW_ALT_RAD, NPFG_PERIOD, NPFG_DAMPING); with
+    // NAV_LOITER_RAD, NAV_FW_ALT_RAD, NPFG_PERIOD, NPFG_DAMPING) and
+    // PN2/PN3's 10 take-off and landing parameters (MIS_TAKEOFF_ALT,
+    // FW_TKO_PITCH_MIN, FW_LND_ANG, FW_LND_FLALT, FW_LND_FL_PMIN,
+    // FW_LND_FL_PMAX, FW_LND_FL_SINK, RTL_DESCEND_ALT,
+    // LNDFW_VEL_XY_MAX, LNDFW_VEL_Z_MAX); with
     // the neural-network door
     // (ADR-0054) the 32 NN_* parameters.
-    let plane = if cfg!(feature = "plane") { 44 } else { 0 };
+    let plane = if cfg!(feature = "plane") { 54 } else { 0 };
     let nn = if cfg!(feature = "nn") { 32 } else { 0 };
     assert_eq!(Params::COUNT, 140 + plane + nn);
     let old = ParamId::from_name("ALLOC_AIRMODE");

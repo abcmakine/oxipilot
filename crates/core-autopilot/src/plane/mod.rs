@@ -18,17 +18,20 @@
 //! - **Launch detection** (FW8, off by default): armed, the motor stays
 //!   stopped until a throw is detected ([`launch`]); the surfaces fly the
 //!   mode meanwhile.
-//! - **Navigation** (ADR-0060 PN1): with a position, PositionHold and
-//!   Hold circle the point where they were selected, Mission flies its
-//!   legs and circles a waypoint with a hold time, Return climbs on a
-//!   circle, flies home and circles over it; the failsafe's wait for the
-//!   link circles where it began ([`nav`], [`guidance`]). The bank comes
-//!   from the guidance, the height is AltHold's energy controller with
-//!   the target's height.
-//! - **The failsafe without a position, Land, a landing item**: the
-//!   failsafe circle ([`failsafe`]): wings level while the link is waited
-//!   for, then a powered circle, then a gliding one; a critical battery
-//!   glides at once.
+//! - **Navigation** (ADR-0060): with a position, PositionHold and Hold
+//!   circle the point where they were selected, Mission flies its legs and
+//!   circles a waypoint with a hold time, Return climbs on a circle, flies
+//!   home and circles over it down to `RTL_DESCEND_ALT`; the failsafe's
+//!   wait for the link circles where it began ([`nav`], [`guidance`]).
+//!   The bank comes from the guidance, the height is AltHold's energy
+//!   controller with the target's height. Takeoff (and a mission's
+//!   take-off item) waits for the throw and climbs out on the heading at
+//!   the throw ([`takeoff`], PN2); Land (and a mission's Land item)
+//!   approaches, glides and flares ([`land`], PN3).
+//! - **The failsafe without a position**: the failsafe circle
+//!   ([`failsafe`]): wings level while the link is waited for, then a
+//!   powered circle, then a gliding one; Land, or a mode a critical
+//!   battery forced, glides at once.
 //! - **Without an attitude estimate** a mode that needs one stops the
 //!   motor and holds the surfaces at their trim (Manual keeps flying on
 //!   the sticks).
@@ -39,22 +42,27 @@
 //!
 //! The multirotor's control, landing detection and crash guards do not
 //! run for a plane; arming, RC, supervision and the failsafe triggers are
-//! shared. A plane has no landing detection yet (ADR-0052 section 6 item
-//! 2): armed, it counts as in the air, so the battery's failsafe acts.
+//! shared. The plane has its own landed detection ([`landed`], PN3): in
+//! the hand before the throw it is landed, in the air it is not; in Land
+//! or a mission's Land item it disarms once landed.
 
 mod althold;
 mod attitude;
 mod failsafe;
 mod guidance;
+mod land;
+mod landed;
 mod launch;
 mod mix;
 mod nav;
 pub mod outputs;
 pub mod params;
 mod rate;
+mod takeoff;
 
 use core_math::QuatExt as _;
-use core_types::{ControlMode, FlightMode, Outputs, Timestamp};
+use core_types::nav::SetpointKind;
+use core_types::{ControlMode, FlightMode, MissionItem, Outputs, Timestamp};
 use core_vehicle::PlaneParams;
 use core_vehicle::airframe::Role;
 
@@ -91,9 +99,10 @@ const fn drive(mode: FlightMode, holding: bool) -> Drive {
         | FlightMode::Mission
         | FlightMode::ReturnToLaunch
         | FlightMode::Hold
-        | FlightMode::Takeoff => Drive::Navigate,
+        | FlightMode::Takeoff
+        | FlightMode::Land => Drive::Navigate,
         FlightMode::SafetyOverride if holding => Drive::Navigate,
-        FlightMode::Land | FlightMode::SafetyOverride => Drive::Failsafe,
+        FlightMode::SafetyOverride => Drive::Failsafe,
     }
 }
 
@@ -112,6 +121,10 @@ pub(crate) struct PlaneState {
     position_held: bool,
     /// The guidance's last switch distance, m (ADR-0060 section 3).
     switch_m: f32,
+    /// The take-off's course, from the throw, rad; NaN before it.
+    tko_course_rad: f32,
+    /// Where a landing is.
+    land: land::Phase,
 }
 
 impl PlaneState {
@@ -124,6 +137,8 @@ impl PlaneState {
             launch: launch::Launch::new(),
             position_held: false,
             switch_m: 0.0,
+            tko_course_rad: f32::NAN,
+            land: land::Phase::Off,
         }
     }
 
@@ -171,6 +186,23 @@ impl Autopilot {
         };
         self.nav.profile = nav::profile(&self.params.fw_nav, self.plane.switch_m);
         let drive = drive(self.mode, self.fs_hold);
+        let motor_free = if drive == Drive::Rest {
+            self.plane.launch.reset();
+            self.landed = true;
+            self.landing_since = None;
+            false
+        } else {
+            if self.landed && self.taking_off() {
+                // A take-off from the ground waits for the throw, launch
+                // detection on or off (ADR-0060 PN2).
+                self.plane.launch.wait();
+            }
+            let fw_laun = self.params.fw_laun;
+            let free = self.plane.launch.update(t, self.accel_mps2.x, &fw_laun);
+            let st = self.estimator.state(t);
+            self.plane_landed(t, &st, self.plane.launch.waiting());
+            free
+        };
         let demand = if drive == Drive::Navigate && self.attitude_ok(t) {
             self.plane_nav(t, &mut out.events)
         } else {
@@ -183,9 +215,14 @@ impl Autopilot {
             (Drive::Navigate, None) => Drive::Failsafe,
             (d, _) => d,
         };
-        if drive != Drive::Rest {
-            // No plane landing detection yet: armed is in the air.
-            self.landed = false;
+        if demand.is_none() {
+            self.plane.tko_course_rad = f32::NAN;
+            self.plane.land = land::Phase::Off;
+        }
+        if drive != Drive::Rest && self.landing() {
+            // Landed in a landing: disarm (PX4's disarm after landing).
+            let after = crate::params::seconds(self.params.arming.disarm_idle_s);
+            self.update_idle_disarm(t, true, after, &mut out.events);
         }
         if drive != Drive::Failsafe {
             self.plane.circle.reset();
@@ -193,13 +230,6 @@ impl Autopilot {
         if !matches!(drive, Drive::AltHold | Drive::Navigate) {
             self.plane.alt.reset();
         }
-        let motor_free = if drive == Drive::Rest {
-            self.plane.launch.reset();
-            false
-        } else {
-            let fw_laun = self.params.fw_laun;
-            self.plane.launch.update(t, self.accel_mps2.x, &fw_laun)
-        };
         let [s_roll, s_pitch, s_yaw] =
             [RC_ROLL, RC_PITCH, RC_YAW].map(|axis| self.stick(axis).unwrap_or(0.0));
         let s_throttle = self.stick(RC_THROTTLE);
@@ -254,29 +284,52 @@ impl Autopilot {
                     let s = self.plane.alt.update(&gains, &m, &mut self.alt_sp, dt);
                     (s_roll * r_lim, s.pitch_rad, s.throttle)
                 } else if let Some(n) = demand {
-                    // The navigator's height, at the trim throttle; the
-                    // target is the navigator's (AltHold's reach limit
-                    // applies to this step's copy only).
-                    let alt = self.params.fw_alt;
-                    let gains = althold::Gains {
-                        alt: &alt,
-                        att: &att,
-                        fs: &fs,
-                    };
-                    let m = althold::Measured {
-                        alt_m: st.altitude_m(),
-                        climb_mps: st.climb_rate_mps(),
-                        pitch_rad: e.y,
-                        stick_pitch: 0.0,
-                        stick_throttle: 0.0,
-                    };
-                    if self.plane.launch.waiting() {
-                        self.plane.alt.reset();
+                    let lnd = self.params.fw_lnd;
+                    let tko_pitch = lnd.tko_pitch_min_deg.to_radians();
+                    match n.vertical {
+                        nav::Vertical::Launch => {
+                            // In the hand: wings level, the nose up.
+                            self.plane.alt.reset();
+                            (0.0, tko_pitch, 0.0)
+                        }
+                        nav::Vertical::Flare => {
+                            self.plane.alt.reset();
+                            let pitch = land::flare_pitch_rad(&lnd, st.climb_rate_mps());
+                            (n.roll_rad, pitch, 0.0)
+                        }
+                        nav::Vertical::Height | nav::Vertical::Climbout => {
+                            // The navigator's height, at the trim
+                            // throttle (the climb-out's at full); the
+                            // target is the navigator's (AltHold's reach
+                            // limit applies to this step's copy only).
+                            let climbout = n.vertical == nav::Vertical::Climbout;
+                            let alt = self.params.fw_alt;
+                            let gains = althold::Gains {
+                                alt: &alt,
+                                att: &att,
+                                fs: &fs,
+                            };
+                            let m = althold::Measured {
+                                alt_m: st.altitude_m(),
+                                climb_mps: st.climb_rate_mps(),
+                                pitch_rad: e.y,
+                                stick_pitch: 0.0,
+                                stick_throttle: if climbout { 1.0 } else { 0.0 },
+                            };
+                            if self.plane.launch.waiting() {
+                                self.plane.alt.reset();
+                            }
+                            let mut alt_sp = n.alt_m;
+                            let dt = self.config.dt_s();
+                            let s = self.plane.alt.update(&gains, &m, &mut alt_sp, dt);
+                            let pitch = if climbout {
+                                s.pitch_rad.max(tko_pitch)
+                            } else {
+                                s.pitch_rad
+                            };
+                            (n.roll_rad, pitch, s.throttle)
+                        }
                     }
-                    let mut alt_sp = n.alt_m;
-                    let dt = self.config.dt_s();
-                    let s = self.plane.alt.update(&gains, &m, &mut alt_sp, dt);
-                    (n.roll_rad, s.pitch_rad, s.throttle)
                 } else {
                     let holding = self.fs_hold;
                     let battery = self.bat_forced;
@@ -331,6 +384,20 @@ impl Autopilot {
         out.actuators = actuators;
         out.actuators.sanitize();
         out.control_mode = control_mode;
+    }
+
+    /// Whether a take-off is being flown: Takeoff, or a mission's take-off
+    /// item.
+    fn taking_off(&self) -> bool {
+        matches!(self.mode, FlightMode::Takeoff | FlightMode::Mission)
+            && self.nav.triplet.current.kind == SetpointKind::Takeoff
+    }
+
+    /// Whether a landing is being flown: Land, or a mission's Land item.
+    fn landing(&self) -> bool {
+        self.mode == FlightMode::Land
+            || (self.mode == FlightMode::Mission
+                && matches!(self.current_item(), Some(MissionItem::Land)))
     }
 
     /// Whether the vehicle is a plane (always `false` without the feature).

@@ -2,9 +2,9 @@
 # ADR-0060: Plane navigation: path guidance on the ground velocity, Hold, Mission and Return as circles and legs
 
 **Status:** Proposed (2026-12-18). Written by a worker session from the
-coordinator's brief; stage PN1 is built in the same PR, the later stages
-are planned here and not built. The owner's answers to section 6 may
-change the choices marked there. Builds on:
+coordinator's brief; stage PN1 is built in the same PR, PN2 and PN3 in
+the next one (section 8); PN4 and PN5 are planned here and not built.
+Section 6's questions were decided on 2026-12-18. Builds on:
 - ADR-0052: the plane class (Manual, Stabilize, AltHold, launch, the
   RC-loss circle); its section 10 points here.
 - ADR-0056: the vehicle-independent navigator, its `NavProfile` and
@@ -103,17 +103,25 @@ reached at `NAV_ACC_RAD + |NAV_LOITER_RAD|` whatever the speed.
 - **Return**: the climb to `RTL_RETURN_ALT` is a circle around the point
   where Return began (PX4's loiter-to-altitude), done within
   `NAV_FW_ALT_RAD` under the return height; then a leg home at that
-  height, and a circle over home at the return height until the pilot
-  takes over (ADR-0056 Q4: no automatic landing; the landing is PN3).
-- **Takeoff mode in the air and Land**: not navigated in PN1. A Takeoff
-  set point is flown as a circle around it; Land, and every navigating
-  mode without a position, flies ADR-0052's failsafe circle (Land and a
-  critical battery glide down circling with the motor stopped).
+  height, and a circle over home, down to `RTL_DESCEND_ALT` when the
+  return height is higher (PN3, Q3), until the pilot takes over
+  (ADR-0056 Q4: no automatic landing).
+- **Takeoff** (PN2, section 8): the motor waits for the throw, the
+  climb-out holds the heading at the throw to the take-off height, then
+  Takeoff circles the point reached in Hold; a mission goes on to its
+  next item.
+- **Land** (PN3, section 8): a mission's Land item lands straight ahead
+  on the course flown, Land mode on a descending circle where it began;
+  both flare and disarm once landed. Every navigating mode without a
+  position flies ADR-0052's failsafe circle (Land and a critical battery
+  glide down circling with the motor stopped).
 - **RC loss** with a position: the shared failsafe's hold (`FS_HOLD_T`)
   circles where the link was lost, then Return (PX4's fixed-wing RC-loss
   action). Without a position, ADR-0052's circle is unchanged.
-- **Battery critical**: unchanged from ADR-0052 (the forced landing is
-  the gliding circle with the motor off); see section 6 Q4.
+- **Battery** with a position (PN3, Q4): the critical level returns,
+  whatever `BAT_CRIT_ACT` asks beyond warning (a plane cannot land in
+  place); the emergency level lands (Land, with the motor). Without a
+  position the forced landing is ADR-0052's gliding circle.
 
 ### 2.4 The shared navigator
 
@@ -140,8 +148,8 @@ Five new parameters, all in the plane build: the plane-and-NN build holds
 216 of the F405 store's 243 (`Params::COUNT = 140 + plane 44 + nn 32`).
 `FW_R_LIM` (45°, PX4 50°), `RTL_RETURN_ALT`, `FS_HOLD_T` and the AltHold
 parameters are reused. Not added: `RTL_LOITER_RAD` (Return's circle is
-`NAV_LOITER_RAD`), `RTL_DESCEND_ALT` (no descent over home, Q3),
-`NAV_FW_ALTL_RAD` (no landing yet).
+`NAV_LOITER_RAD`), `RTL_DESCEND_ALT` (no descent over home in PN1, Q3;
+added in PN3), `NAV_FW_ALTL_RAD` (no landing yet; PN3 does without it).
 
 ### 2.6 Size
 
@@ -203,7 +211,20 @@ stage runs on the bench (step time and load, DL303) before it merges.
   Mission and Hold scenarios run on the FW4 plant only (the gate's
   external run takes no scenario file yet).
 
-## 6. Open questions for the owner
+## 6. Questions (decided 2026-12-18)
+
+Decided by the coordinator under the owner's standing order, on
+2026-12-18, each as recommended:
+
+- **Q1**: PositionHold stays a circle; PX4's course hold may come in PN5.
+- **Q2**: a waypoint's hold time stays a circle until ADR-0056 NV4 adds
+  loiter items.
+- **Q3**: Return descends to `RTL_DESCEND_ALT` over home (PN3).
+- **Q4**: the critical battery returns, the emergency level lands (glides
+  without a position) (PN3).
+- **Q5**: the shared Return progress check stays.
+
+The questions as they were asked:
 
 - **Q1 PositionHold**: a circle where it was selected (as built,
   ADR-0056 Q1) or PX4's fixed-wing Position mode (course hold, sticks
@@ -239,3 +260,87 @@ Size of the plane F405 image (probe board file, `sizecheck --stack`):
 |---|---|---|---|
 | before (main 5c0c2e0f) | 454968 B | 97700 B | 33372 B |
 | after PN1 | 458700 B (+3732) | 97836 B (+136) | 33236 B (−136) |
+
+## 8. PN2 and PN3 as built (2026-12-18)
+
+Files: `plane/takeoff.rs` (the climb-out), `plane/land.rs` (the
+approach, the glide, the flare), `plane/landed.rs` (the landed
+detection), `plane/launch.rs` (`wait`), `plane/nav.rs` (`Vertical`, the
+Takeoff's end, Return's descent), `plane/mod.rs` (the drives),
+`plane/params.rs` (the group), `guided.rs` (the take-off height),
+`failsafe.rs` (Q4). PX4's behaviour and defaults were read
+(`FixedWingModeManager`, the navigator's `takeoff`, `land`, the
+fixed-wing land detector and their parameter files; logged in
+`docs/clean-room-policy.md`), not its code.
+
+**Takeoff** (PN2). A take-off from the ground (Takeoff, or a mission's
+take-off item while landed) waits for the throw whatever
+`FW_LAUN_DETCN_ON` says: a plane cannot climb in place, so the motor
+starting before the throw only spins it in the hand. In the hand: wings
+level, the nose at `FW_TKO_PITCH_MIN`, the motor off, the plane landed.
+From the throw: AltHold's climb at `FW_THR_MAX` with the pitch at least
+`FW_TKO_PITCH_MIN`, towards 10 m above the take-off height (PX4's
+clearance buffer), along the line from the take-off point on the heading
+at the throw (PX4 holds the course from the launch point), the bank
+limited from none at the launch height to `FW_R_LIM` 5 m above it (PX4's
+`FW_LAUN_CLR_ALT`, a constant here). Done half a metre under the height
+(the shared rule): Takeoff becomes Hold circling the point reached at
+the height reached; a mission goes on. The height: the item's, or
+`MIS_TAKEOFF_ALT` (PX4's fixed-wing default, 25 m) for the mode.
+
+**Land** (PN3). A mission's Land item lands straight ahead (PX4 lands
+straight when the item has a previous point): when it begins, the
+approach runs from where the plane is on the course flown, the
+touchdown point is where the `FW_LND_ANG` slope from the present height
+meets home's height; the height is the slope's, or level until the slope
+meets it. Land mode lands on a circle of `NAV_LOITER_RAD` around the
+point where it began, sinking at the slope's rate at `FW_AIRSPD_TRIM`
+(PX4's circular landing for Land). Both flare below
+`max(FW_LND_FLALT, 1 s of the sink)`: the motor off, the pitch from the
+sink rate above `FW_LND_FL_SINK`, within `FW_LND_FL_PMIN..FW_LND_FL_PMAX`,
+latched until the landing ends. Landed (below), it disarms after
+`DISARM_IDLE_T`.
+
+**Landed detection** (PN3, PX4's fixed-wing detector's behaviour): still
+is the ground speed under 0.7 of `LNDFW_VEL_XY_MAX` and the climb rate
+within `LNDFW_VEL_Z_MAX`; still for 2 s is landed (PX4's
+`LNDFW_TRIG_TIME`, a constant), one step that is not is in the air. A
+plane waiting for its throw is landed; disarmed is landed. Without a
+ground velocity only a rotation (over 0.5 deg/s) or a climb says "in the
+air"; it never says landed, so a straight glide in calm air without a
+position is not taken for the ground (it would hand the estimator its
+ground hint).
+
+**What waits** (PX4's `DO_LAND_START` and Return by the mission's
+landing, ADR-0056 NV7): the mission has no `DO_LAND_START` item, and its
+Land item carries no point (it lands where the vehicle is). Both are
+changes to `core-types`' mission items, the log schema and the MAVLink
+mission protocol (another area), so they are NV7's own stage. Return
+therefore still ends circling over home; a planned landing is a mission
+whose last item is Land.
+
+**Parameters**: ten, in the plane group "Plane take-off and landing"
+(PX4 names and defaults, a narrower range where the trainer cannot use
+PX4's): `MIS_TAKEOFF_ALT` 25 m, `FW_TKO_PITCH_MIN` 10°, `FW_LND_ANG` 5°,
+`FW_LND_FLALT` 0.5 m, `FW_LND_FL_PMIN` 2.5°, `FW_LND_FL_PMAX` 15°,
+`FW_LND_FL_SINK` 0.25 m/s, `RTL_DESCEND_ALT` 30 m, `LNDFW_VEL_XY_MAX`
+5 m/s, `LNDFW_VEL_Z_MAX` 1 m/s. The plane-and-NN build holds 226 of the
+F405 store's 243 (`Params::COUNT = 140 + plane 54 + nn 32`).
+
+**State** added to `Autopilot`: the take-off's course (4 B) and the
+landing's phase (1 B); the landed timer is the multirotor's touchdown
+timer, which a plane does not run.
+
+**Not yet**: the hand-launch home is the hand's height, about 1.8 m above
+the ground, so the flare starts that much higher and floats (seen in the
+mission scenario: about 8 s); PX4 has the same home. A terrain or
+range-finder height would fix it (not in this stage).
+
+Size of the plane fixture image (`boards/example-wing.toml`, gate
+`size`, measured in one checkout on main 427ec756, before PR 213 moved
+two buffers to CCM):
+
+| | Flash | RAM | Stack (min 32768 B) |
+|---|---|---|---|
+| before (main 427ec756) | 459284 B | 97940 B | 33132 B |
+| after PN2 and PN3 | 465120 B (+5836) | 98180 B (+240) | 32892 B (−240) |
