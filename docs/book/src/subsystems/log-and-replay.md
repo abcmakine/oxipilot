@@ -86,7 +86,7 @@ record that carries one.
 **Plane logs.** A plane's header names the plane vehicle (tag 1 of the
 vehicle, ADR-0052), which a build without the `plane` feature of
 `core-vehicle` refuses, and with it every record after the header. So
-`logdec` and `replay` are built with that feature (DL-new): they read a
+`logdec` and `replay` are built with that feature (DL498): they read a
 log of a multirotor and of a plane alike; the schema is unchanged.
 `logdec`'s test `a_plane_log_header_decodes_for_every_airframe` writes the
 header of each airframe and decodes it.
