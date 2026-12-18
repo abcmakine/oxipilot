@@ -80,7 +80,7 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 
 | Question | Where |
 |---|---|
-| Log format, schema version | `crates/log/src/lib.rs` (`SCHEMA_VERSION`, frame kinds, `LogHeader`), `wire.rs` (every field and tag), `block.rs` (`BLOCK`), `store.rs` (flights on block storage) |
+| Log format, schema version | `crates/log/src/lib.rs` (`SCHEMA_VERSION`, frame kinds, `LogHeader`), `wire/` (every field and tag, one file per topic), `block.rs` (`BLOCK`), `store.rs` (flights on block storage) |
 | What the board logs (`LOG_MODE`) | firmware `log.rs` `Feed::step`, `encoder`, `run` |
 | Replay verdict | `tools/replay/src/lib.rs` `replay` (`DEFAULT_TOL`, `NotReplayable`) |
 | Board file schema and lint | `crates/board/src/board.rs`, `lint.rs` `lint`; `tools/boardlint` |
@@ -90,5 +90,5 @@ of a step is on [Life of a control step](../architecture/control-step.md).
 | Control loop load (1 s average, arming overload rule) | `crates/board/src/load.rs` (`LoadWindow`, `OVERLOAD_PERCENT`); used in `TIM6_DAC`, `crates/firmware/src/targets/stm32/mod.rs` |
 | Driver enums | `crates/drivers/manifest.toml`, `crates/drivers/build/gen.rs` |
 | Parameter reference page | `tools/paramgen` |
-| Scenario format | `sim/runner/src/scenario.rs` (`Scenario`, `Check`, `EventName`, `ModeName`) |
+| Scenario format | `sim/runner/src/scenario.rs` (`Scenario`, reading), `scenario_assert.rs` (`Check`, `EventName`, `ModeName`), `scenario_events.rs`, `scenario_header.rs` |
 | CI gates | `tools/ci/gates.sh` ([CI gates](gates.md)) |

@@ -54,7 +54,8 @@ pub struct Sector {
     pub length: usize,
 }
 
-/// Bytes kept for the core's table (as the F4 module).
+/// Bytes kept for the core's table: 4096, not the F4 module's 5120 (DL492):
+/// the slots below sit at offsets of `SLOT_LEN`, so a change moves them.
 pub const MAX_LEN: usize = 4096;
 /// Bytes kept for the OSD settings record, right after the core's.
 pub const OSD_MAX_LEN: usize = 512;

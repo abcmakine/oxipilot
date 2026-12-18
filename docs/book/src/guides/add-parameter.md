@@ -95,11 +95,12 @@ Background: [Parameters and storage](../subsystems/parameters.md).
 
 6. **Check the store size.** Each parameter takes `ENTRY_LEN` (21) bytes
    in flash plus `STORAGE_OVERHEAD` (10); the store is
-   `param_flash::MAX_LEN` (4096 bytes, room for 194). A compile-time
+   `param_flash::MAX_LEN` (5120 bytes on the F4, room for 243; 4096 on the
+   H7's FRAM, room for 194). A compile-time
    assertion in `crates/firmware/src/params.rs` fails the firmware build
    when the table outgrows it. The log header carries the table too and
    must stay under `oxi_log::MAX_FIRMWARE_FRAME`; a test in
-   `crates/log/src/tests.rs` keeps it there.
+   `crates/log/src/header/tests.rs` keeps it there.
 
 7. **Expect `hotpath` to ask for its baseline** when the field lands in a
    group the control step reads: the step's field offsets move. Accept it

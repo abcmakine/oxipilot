@@ -21,7 +21,7 @@ that catch a missed step and the misses that no gate catches. Read
 
 Three rules apply to every guide:
 
-1. **Wire numbers are forever.** A tag in the log (`crates/log/src/wire.rs`),
+1. **Wire numbers are forever.** A tag in the log (`crates/log/src/wire/`),
    a parameter index, a `custom_mode`, a `FRAME_TYPE` code: append, never
    renumber, never reuse. A change to the log's encoding raises
    `oxi_log::SCHEMA_VERSION`.

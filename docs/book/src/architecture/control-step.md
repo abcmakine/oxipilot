@@ -270,7 +270,7 @@ clock.
 
 ## In the simulator: one `Sim::step`
 
-`sim/runner/src/lib.rs` runs the same core in lockstep with a physics
+`sim/runner/src/sim.rs` runs the same core in lockstep with a physics
 model, as fast as the host allows:
 
 ```text
