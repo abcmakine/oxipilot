@@ -111,6 +111,9 @@ oxi_params::table! {
         /// Plane launch detection (ADR-0052 FW8).
         #[cfg(feature = "plane")]
         pub fw_laun: crate::plane::params::FwLaunchParams,
+        /// Plane navigation (ADR-0060).
+        #[cfg(feature = "plane")]
+        pub fw_nav: crate::plane::params::FwNavParams,
         /// Neural network (ADR-0054).
         #[cfg(feature = "nn")]
         pub nn: crate::nn::params::NnParams,

@@ -21,7 +21,7 @@
 //! | 30 - 40 | centred | 34 - 40: height within 1.5 m of the height at 30 s |
 //! | 40 - 43 | full back pitch | - |
 //! | 43 - 52 | centred | 48 - 52: 4 .. 8 m above it (6 m asked) |
-//! | 52 - end | transmitter silent | 62 - end: the failsafe circle at `FW_FS_BANK` |
+//! | 52 - end | transmitter silent | 62 - end: Return (ADR-0060: with a position the plane navigates), climbing on a right-hand circle, banked right within `FW_R_LIM` |
 //!
 //! From 6.5 s on the wing must stay off the ground. The limits are those
 //! of the FW5 and FW8 scenarios, a little wider where JSBSim's wing is not
@@ -61,8 +61,6 @@ const PITCH_BACK: u16 = 1350;
 const PITCH_BACK_DEG: f32 = 7.5;
 /// `FW_R_LIM`'s default, the bank at full roll stick.
 const R_LIM_DEG: f32 = 45.0;
-/// `FW_FS_BANK`'s default, the failsafe circle's bank.
-const FS_BANK_DEG: f32 = 15.0;
 /// The climb the full back stick asks for in AltHold: `FW_T_CLMB_MAX`'s
 /// default for [`CLIMB_S`].
 const CLIMB_M: f32 = 6.0;
@@ -119,7 +117,7 @@ pub struct PlaneSummary {
     pub relevel_roll: Span,
     /// Pitch with the stick back, 25.5 - 28 s.
     pub pitch_up: Span,
-    /// Roll in the failsafe circle, 42 s to the end.
+    /// Roll in Return's climbing circle, 62 s to the end.
     pub circle_roll: Span,
     /// Mode in the circle (the last one seen).
     pub circle_mode: Option<FlightMode>,
@@ -208,15 +206,11 @@ impl PlaneSummary {
             format!("pitch step: pitch {:?} outside 4.5..10.5°", self.pitch_up),
         );
         need(
-            self.circle_roll
-                .within(FS_BANK_DEG - 4.0, FS_BANK_DEG + 4.0),
-            format!(
-                "RC-loss circle: roll {:?} outside 11..19°",
-                self.circle_roll
-            ),
+            self.circle_roll.within(5.0, R_LIM_DEG + 5.0),
+            format!("RC-loss circle: roll {:?} outside 5..50°", self.circle_roll),
         );
         need(
-            matches!(self.circle_mode, Some(m) if m != FlightMode::Stabilize && m.allows_armed()),
+            self.circle_mode == Some(FlightMode::ReturnToLaunch),
             format!("RC-loss circle: mode {:?}", self.circle_mode),
         );
         f

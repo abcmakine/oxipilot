@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # ADR-0052 FW5 (section 6 item 3): RC back returns control as for a
 # multirotor. The trainer flies Stabilize; the transmitter goes silent for
-# 2 s at 20 s, inside the failsafe's hold (FS_HOLD_T 5 s): wings level at
-# FW_THR_TRIM. When it comes back the mode before it, Stabilize, returns,
+# 2 s at 20 s, inside the failsafe's hold (FS_HOLD_T 5 s): with a
+# position the plane begins to circle where the link was lost (ADR-0060),
+# the throttle around FW_THR_TRIM. When it comes back the mode before it, Stabilize, returns,
 # and a full right stick at 25 s banks it again.
 
 [scenario]
@@ -66,8 +67,8 @@ to_s = 21.9
 
 [[assert]]
 check = "max_motor_cmd"
-min = 0.59
-max = 0.61
+min = 0.55
+max = 0.65
 from_s = 20.6
 to_s = 21.9
 
@@ -81,17 +82,44 @@ check = "events"
 event = "RcRestored"
 min = 1
 
+# Wings level in Stabilize before the loss and after it.
 [[assert]]
 check = "max_roll_deg"
 max = 3.0
 from_s = 6.0
-to_s = 25.0
+to_s = 20.0
 
 [[assert]]
 check = "min_roll_deg"
 min = -3.0
 from_s = 6.0
+to_s = 20.0
+
+[[assert]]
+check = "max_roll_deg"
+max = 3.0
+from_s = 23.5
 to_s = 25.0
+
+[[assert]]
+check = "min_roll_deg"
+min = -3.0
+from_s = 23.5
+to_s = 25.0
+
+# In the hold: the turn onto the circle, to the right.
+[[assert]]
+check = "max_roll_deg"
+min = 10.0
+max = 30.0
+from_s = 20.0
+to_s = 22.2
+
+[[assert]]
+check = "min_roll_deg"
+min = -3.0
+from_s = 20.0
+to_s = 22.2
 
 [[assert]]
 check = "min_roll_deg"

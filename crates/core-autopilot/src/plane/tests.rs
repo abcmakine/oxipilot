@@ -232,6 +232,23 @@ fn the_failsafe_holds_at_trim_throttle_then_banks_right() {
 }
 
 #[test]
+fn a_navigating_mode_without_a_position_flies_the_failsafe_circle() {
+    // No GNSS in these steps: Return and Hold cannot navigate, and fly
+    // ADR-0052's circle at FW_THR_TRIM (ADR-0060). PositionHold without
+    // a position is left for Stabilize by the shared mode rules.
+    for mode in [FlightMode::ReturnToLaunch, FlightMode::Hold] {
+        let mut a = armed_in(&CONVENTIONAL, mode);
+        let o = step(&mut a, 501, rc(1500, 1500, 1000, 1500, 2000, 1000));
+        assert!((o.actuators.motors[0] - 0.6).abs() < 1e-3, "{mode:?}");
+        assert!(
+            o.actuators.servos[0] > 0.1,
+            "{mode:?} {:?}",
+            o.actuators.servos
+        );
+    }
+}
+
+#[test]
 fn arming_is_refused_when_a_surface_has_no_output() {
     let mut a = plane_on(&CONVENTIONAL);
     // The rudder's output (5) given to nothing.

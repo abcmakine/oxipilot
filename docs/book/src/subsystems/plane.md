@@ -5,7 +5,8 @@ The second vehicle class (ADR-0052). What is built today is stage FW2:
 the plane in the core, flying Manual on the host; stage FW4: its
 simulation plant, on which it is flown in the SITL
 ([the plants](../architecture/validation.md#the-plants)); and stage FW5:
-Stabilize and the plane's failsafe without navigation. The first board
+Stabilize and the plane's failsafe without navigation; and ADR-0060 PN1:
+navigation (Hold, Mission and Return as circles and legs). The first board
 (the SpeedyBee F4 Wing) is a later stage; nothing of the plane has run on
 a board yet.
 
@@ -80,9 +81,11 @@ A new layout is one entry and its tests, no control code:
 |---|---|
 | Disarmed | motor stopped, surfaces at their trim |
 | Manual | the sticks: roll, pitch, yaw demands plus the trims (pitch stick forward is nose down, as on the multirotor), the throttle stick the motor |
-| Stabilize, PositionHold | Stabilize (below): the sticks ask for a bank and a pitch, the throttle stick is the motor. PositionHold flies Stabilize until the plane has navigation |
+| Stabilize | Stabilize (below): the sticks ask for a bank and a pitch, the throttle stick is the motor |
 | AltHold (mode 3) | AltHold (below): the roll stick banks as in Stabilize, pitch holds the barometric height, the throttle adds the energy a climb needs |
-| the safety override, Return, Mission, Land | the failsafe (below): wings level, then a circle, then a gliding circle |
+| PositionHold, Hold, Mission, Return, Takeoff | navigation (below): with a position, circles and legs at the navigator's height; without one, the failsafe circle |
+| the safety override | with a position, the failsafe's hold circles where it began (navigation); without one, the failsafe (below) |
+| Land | the failsafe (below): a circle, then a gliding circle (the plane's landing is ADR-0060 PN3) |
 
 The multirotor's control step, landing detection and crash guards do not
 run for a plane; arming, RC, supervision and the failsafe triggers are
@@ -181,6 +184,39 @@ A hand launch is flown in Stabilize and AltHold is entered in the air:
 AltHold entered in the hand holds the height of the throw (about the
 hand's), which is not a climb-out.
 
+## Navigation
+
+ADR-0060 PN1; the shared navigator's triplet ([navigation](navigation.md))
+with the plane's profile (`plane/nav.rs`) and the path guidance
+(`plane/guidance.rs`, PX4's NPFG in shape):
+
+- **The bank** comes from the guidance: from the position and the ground
+  velocity, a look-ahead towards the path (a leg or a circle), turned
+  into a lateral acceleration and a roll set point (`atan(a/g)`, at most
+  `FW_R_LIM`) for the attitude loop, as the stick's roll in Stabilize.
+  `NPFG_PERIOD` sets how fast a track error is closed, `NPFG_DAMPING`
+  how much it overshoots. No wind estimate: the ground velocity makes
+  the plane crab into a crosswind by itself; a circle is flown at a bank
+  that changes around it.
+- **The height** is the set point's altitude, flown by AltHold's energy
+  loop with centred sticks (throttle around `FW_THR_TRIM`).
+- **PositionHold and Hold** circle at `NAV_LOITER_RAD` (80 m, negative
+  counter-clockwise) around the point and at the height where the mode
+  was selected.
+- **Mission** flies each leg from the waypoint before; a waypoint is
+  reached within `NAV_ACC_RAD` (or the guidance's switch distance, if
+  larger) or when flown past, and within `NAV_FW_ALT_RAD` of its height.
+  A waypoint with a hold time is circled for that time; the end of a
+  mission circles the last waypoint.
+- **Return** climbs on a circle where it began to `RTL_RETURN_ALT`, flies
+  the leg home and circles over home at that height until the pilot takes
+  over; it does not land.
+- **RC loss with a position:** the hold (`FS_HOLD_T`) circles where the
+  link was lost, then Return.
+- **Without a position** (no GNSS, no origin) a navigating mode flies the
+  failsafe circle below; PositionHold is left for Stabilize by the shared
+  mode rules.
+
 ## The failsafe without navigation
 
 The shared supervision decides the mode (RC loss, a critical battery,
@@ -192,11 +228,8 @@ the fence); `plane/failsafe.rs` decides what the plane flies in it:
 | Circle | after the hold, for `FW_FS_LOIT_T` | `FW_FS_BANK` right, level, `FW_THR_TRIM` |
 | Glide | after the circle; at once for a mode a critical battery forced | `FW_FS_BANK`, `FW_FS_PITCH`, motor off |
 
-Return, Mission and Land have no plane navigation yet, so they fly the
-same circle on the same timer. The shared Return's progress check turns
-a circling Return into Land after a few seconds (it never comes nearer
-home); Land therefore circles on the timer as well, and only a critical
-battery glides at once. The link coming back during the hold returns the
+Land, and Return, Mission and Hold without a position, fly the same
+circle on the same timer; only a critical battery glides at once. The link coming back during the hold returns the
 plane to the pilot's mode (the shared failsafe's rule).
 
 ## Tuning
@@ -215,6 +248,8 @@ wing's):
 | `FW_AIRSPD_TRIM` | the speed the turn coordination assumes |
 | `FW_THR_TRIM` | the motor in the hold and the circle |
 | `FW_FS_BANK`, `FW_FS_LOIT_T`, `FW_FS_PITCH` | the failsafe circle's bank, its powered time, the glide's pitch |
+| `NPFG_PERIOD`, `NPFG_DAMPING` | navigation: how fast and how damped a track error is closed; a shorter period banks harder |
+| `NAV_LOITER_RAD`, `NAV_ACC_RAD`, `NAV_FW_ALT_RAD` | navigation: the circles' radius and direction, a waypoint's acceptance radius and height band |
 | `FW_T_ALT_TC`, `FW_T_CLMB_MAX`, `FW_T_SINK_MAX` | AltHold: how fast a height error is closed, the climb and sink limits and the stick's full rates |
 | `FW_T_I_GAIN_PIT`, `FW_T_PTCH_DAMP` | AltHold's pitch: how fast the level-flight pitch is found, the damping of the climb rate |
 | `FW_THR_MIN`, `FW_THR_MAX`, `FW_T_THR_CLMB` | AltHold's throttle range and the throttle a climb costs; at `FW_THR_MIN` the pitch is capped at the glide's |
@@ -224,25 +259,30 @@ After a change, run the plane's scenarios on both airframes
 (`cargo run --release -p sim-runner -- --scenario scenarios/plane`) and
 the SITL tests (`cargo test --release -p sim-runner --lib tests_plane`).
 The scenarios check the bank and pitch reached against the limits, the
-recovery from a bank and from gusts, the RC-loss hold, circle and glide
-with its touchdown speed, the link coming back, and the battery's glide;
-`rc_loss_circle_*` sets `FW_FS_LOIT_T` 40 to keep the run short.
+recovery from a bank and from gusts, the link coming back, the battery's
+glide, and the navigation (`nav_*`): the Hold circle's radius, a mission's
+legs within a cross-track bound in still air and in a crosswind, Return's
+climb, its leg home and its circle, and RC loss to Return
+(`max_home_dist_m` and `min_home_dist_m` with `point_ne_m`, and
+`max_cross_track_m` with `line_ne_m`, measure them).
 
 The same Stabilize and AltHold also fly in JSBSim (FW7, FW8): the
 flying wing `sim/jsbsim/aircraft/oxiwing`, armed with launch detection
 on, keeps its motor stopped in the hand and starts it on the throw,
 holds the wings level, follows a full roll stick and a pitch stick step,
-holds its height in AltHold and climbs 6 m on the stick, and flies the
-RC-loss circle; the `jsbsim` gate checks it and replays its log
+holds its height in AltHold and climbs 6 m on the stick, and on RC loss
+(with a position) enters Return and climbs on its circle, banked right
+within `FW_R_LIM` (ADR-0060); the `jsbsim` gate checks it and replays its log
 bit-exact (`bash tools/ci/gates.sh jsbsim`; the profile and its limits are
 in the book's validation page). The conventional trainer has no JSBSim
 file yet.
 
 **Not yet:** airspeed scaling of the gains, rate limits (PX4's
 `FW_R_RMAX` and the like), speed control (TECS with an airspeed
-sensor, FW9), navigation to home. **The parameter store:** with FW8's
-12 parameters a plane build that also carries the neural-network door
-has 209 parameters. The F4 store has kept 5120 bytes (243 entries)
+sensor, FW9), take-off and landing (ADR-0060 PN2, PN3), the plane's
+geofence (PN4), a wind estimate (PN5), navigation in JSBSim. **The
+parameter store:** with ADR-0060's 5 parameters a plane build that also
+carries the neural-network door has 216 parameters. The F4 store has kept 5120 bytes (243 entries)
 since DL492, so an F405 plane image with `nn` builds; the H7's FRAM
 store still keeps 4096 (194), so a Cube plane image needs `[nn] backend =
 "none"` in its board file until that store grows (no board file has the
@@ -271,3 +311,9 @@ Measured on 2026-12-01 in one checkout (ADR-0052 section 8), F405
 | this stage, plane class only (multirotor code still in) | 351184 B | 103684 B |
 
 The plane costs about 6.5 KB of flash and 72 B of RAM.
+
+ADR-0060 PN1, measured on 2026-12-18 with a probe board file (the GEPRC
+F405 board file with `classes = ["plane"]`; no board file in `boards/`
+has the plane class yet, so the `size` gate does not build it):
+navigation costs 3732 B of flash and 136 B of RAM, and the stack's
+headroom over its 32768 B minimum goes from 604 B to 468 B.

@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0060 PN1: Return on the trainer. Thrown from the hand in Stabilize
+# it climbs north to about 40 m; at 30 s, about 310 m from home, Return
+# climbs on a circle to RTL_RETURN_ALT (60 m above home), flies home
+# along the leg and circles over home at NAV_LOITER_RAD (80 m) at that
+# height until the pilot takes over (PX4's fixed-wing Return without a
+# landing; no descent, no Land).
+[scenario]
+name = "nav_return_trainer"
+description = "Trainer: Return climbs on a circle to RTL_RETURN_ALT, flies home and circles over it at NAV_LOITER_RAD"
+vehicle = "plane"
+duration_s = 200.0
+seed = 602
+initial_alt_m = 1.8
+
+[scenario.geofence]
+radius_m = 5000.0
+ceiling_m = 500.0
+action = "warn"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.3
+kind = "command"
+command = "set_mode"
+flight_mode = "Stabilize"
+
+[[events]]
+t_s = 5.5
+kind = "rc"
+sticks = [1500, 1500, 1700, 1500]
+
+[[events]]
+t_s = 6.0
+kind = "launch"
+speed_mps = 11.0
+
+[[events]]
+t_s = 7.0
+kind = "rc"
+sticks = [1500, 1300, 1700, 1500]
+
+[[events]]
+t_s = 26.0
+kind = "rc"
+sticks = [1500, 1500, 1500, 1500]
+
+[[events]]
+t_s = 30.0
+kind = "command"
+command = "set_mode"
+flight_mode = "ReturnToLaunch"
+
+[[assert]]
+check = "mode"
+equals = "ReturnToLaunch"
+from_s = 30.1
+
+[[assert]]
+check = "events"
+event = "ReturnStalled"
+max = 0
+
+[[assert]]
+check = "no_touchdown"
+from_s = 6.0
+
+[[assert]]
+check = "events"
+severity = "critical"
+max = 0
+
+# The climb on a circle at the point Return began: up to RTL_RETURN_ALT
+# (60 m above the 1.8 m home) and never far past it.
+[[assert]]
+check = "max_home_dist_m"
+point_ne_m = [310.6, -7.7]
+max = 95.0
+from_s = 30.0
+to_s = 40.0
+
+[[assert]]
+check = "min_alt_m"
+min = 59.0
+from_s = 45.0
+
+[[assert]]
+check = "max_alt_m"
+max = 63.5
+from_s = 30.0
+
+# Over home: on the 80 m circle within 8 m, banked right (clockwise).
+[[assert]]
+check = "min_home_dist_m"
+min = 72.0
+from_s = 75.0
+
+[[assert]]
+check = "max_home_dist_m"
+max = 86.0
+from_s = 75.0
+
+[[assert]]
+check = "min_roll_deg"
+min = 8.0
+from_s = 75.0
+
+[[assert]]
+check = "max_roll_deg"
+max = 25.0
+from_s = 75.0
+
+[[assert]]
+check = "max_alpha_deg"
+max = 9.0
+from_s = 30.0

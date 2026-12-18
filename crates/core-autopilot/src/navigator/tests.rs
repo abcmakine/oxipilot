@@ -232,3 +232,121 @@ fn a_finished_take_off_becomes_a_hold_at_its_point() {
     assert_eq!(nav.triplet.current.kind, SetpointKind::Loiter);
     assert_eq!(nav.triplet.current.pos_ned_m, Vec3::new(1.0, 2.0, -5.0));
 }
+
+/// A class that cannot stop (the plane's profile, ADR-0060): circles of
+/// 80 m, 10 m acceptance, Return ends circling over home.
+const CIRCLING: NavProfile = NavProfile {
+    can_hold_point: false,
+    lands_in_place: false,
+    accept_radius_m: 10.0,
+    alt_accept_m: 10.0,
+    loiter_radius_min_m: 80.0,
+    return_end: ReturnEnd::Loiter,
+    return_arrive_radius_m: 90.0,
+    return_arrive_speed_mps: f32::INFINITY,
+};
+
+#[test]
+fn a_class_that_cannot_stop_climbs_for_return_on_a_circle() {
+    let mut nav = Navigator::new(CIRCLING);
+    nav.home_ne = Some([0.0, 0.0]);
+    let st = state_at(300.0, 0.0, 40.0, true);
+    nav.begin_return(Timestamp::ZERO, &st, 60.0, None);
+    let climb = nav.triplet.current;
+    assert_eq!(climb.kind, SetpointKind::Loiter);
+    assert_eq!(climb.loiter_radius_m, 80.0);
+    let low = state_at(300.0, 0.0, 49.0, true);
+    assert_eq!(
+        nav.advance_return(Timestamp::ZERO, &low, Duration::ZERO),
+        None
+    );
+    let near = state_at(300.0, 0.0, 51.0, true);
+    assert_eq!(
+        nav.advance_return(Timestamp::ZERO, &near, Duration::ZERO),
+        Some(RtlPhase::Return),
+        "within the vertical acceptance of the return height"
+    );
+}
+
+#[test]
+fn a_return_that_ends_circling_never_descends() {
+    let mut nav = Navigator::new(CIRCLING);
+    nav.home_ne = Some([0.0, 0.0]);
+    let high = state_at(300.0, 0.0, 60.0, true);
+    nav.begin_return(Timestamp::ZERO, &high, 60.0, None);
+    nav.advance_return(Timestamp::ZERO, &high, Duration::ZERO);
+    let fast_near_home = state_at(85.0, 0.0, 60.0, true);
+    assert_eq!(
+        nav.advance_return(Timestamp::ZERO, &fast_near_home, Duration::ZERO),
+        Some(RtlPhase::Loiter),
+        "at its circle's radius, whatever its speed"
+    );
+    assert_eq!(nav.triplet.current.kind, SetpointKind::Loiter);
+    let later = Timestamp::from_micros(3_600_000_000);
+    assert_eq!(
+        nav.advance_return(later, &fast_near_home, Duration::ZERO),
+        None
+    );
+    assert_eq!(nav.triplet.current.kind, SetpointKind::Loiter);
+}
+
+#[test]
+fn a_waypoint_flown_past_is_reached() {
+    let mut nav = Navigator::new(CIRCLING);
+    let m = mission(&[waypoint(LAT, 10.0, 0.0), waypoint(LAT + 4492, 10.0, 0.0)]);
+    let st = state_at(0.0, 0.0, 10.0, true);
+    nav.start_item(0);
+    nav.item_targets(&m, &st);
+    nav.start_item(1);
+    nav.item_targets(&m, &st);
+    let to = nav.triplet.current.pos_ned_m;
+    let item = nav.current_item(&m);
+    // 30 m to the side of the waypoint, 1 m past it along the leg.
+    let past = state_at(to.x + 1.0, 30.0, 10.0, true);
+    assert!(nav.item_done(Timestamp::ZERO, item, &past, [to.x, to.y], 10.0));
+    let before = state_at(to.x - 1.0, 30.0, 10.0, true);
+    let mut again = Navigator::new(CIRCLING);
+    again.start_item(0);
+    again.item_targets(&m, &st);
+    again.start_item(1);
+    again.item_targets(&m, &st);
+    assert!(!again.item_done(Timestamp::ZERO, item, &before, [to.x, to.y], 10.0));
+    let mut hover = Navigator::new(NAV_PROFILE);
+    hover.start_item(0);
+    hover.item_targets(&m, &st);
+    hover.start_item(1);
+    hover.item_targets(&m, &st);
+    assert!(
+        !hover.item_done(Timestamp::ZERO, item, &past, [to.x, to.y], 10.0),
+        "a class that holds a point must reach it"
+    );
+}
+
+#[test]
+fn a_held_waypoint_becomes_a_circle_for_a_class_that_cannot_stop() {
+    let held = MissionItem::Waypoint {
+        lat_1e7: LAT + 4492,
+        lon_1e7: LON,
+        alt_m: 10.0,
+        hold_s: 30.0,
+        accept_radius_m: 0.0,
+    };
+    let m = mission(&[held]);
+    let st = state_at(0.0, 0.0, 10.0, true);
+    let mut nav = Navigator::new(CIRCLING);
+    nav.start_item(0);
+    nav.item_targets(&m, &st);
+    let cur = nav.triplet.current;
+    assert_eq!(cur.kind, SetpointKind::Loiter);
+    // On the circle (80 m out) counts as there; the hold runs from then.
+    let on_circle = state_at(cur.pos_ned_m.x, 80.0, 10.0, true);
+    let item = nav.current_item(&m);
+    let p = [cur.pos_ned_m.x, cur.pos_ned_m.y];
+    assert!(!nav.item_done(Timestamp::ZERO, item, &on_circle, p, 10.0));
+    let t = Timestamp::from_micros(30_000_000);
+    assert!(nav.item_done(t, item, &on_circle, p, 10.0));
+    let mut hover = Navigator::new(NAV_PROFILE);
+    hover.start_item(0);
+    hover.item_targets(&m, &st);
+    assert_eq!(hover.triplet.current.kind, SetpointKind::Position);
+}
