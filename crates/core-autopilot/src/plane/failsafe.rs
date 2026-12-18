@@ -141,7 +141,8 @@ mod tests {
             Phase::Circle
         );
         assert_eq!(c.phase(at(end), so, false, false, &fs), Phase::Glide);
-        // Return flies the same circle (no plane navigation yet).
+        // Return without a position flies the same circle (with one the
+        // plane navigation flies it, ADR-0060).
         c.reset();
         let rtl = FlightMode::ReturnToLaunch;
         assert_eq!(c.phase(at(10.0), rtl, false, false, &fs), Phase::Circle);

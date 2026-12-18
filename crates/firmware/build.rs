@@ -415,6 +415,11 @@ fn firmware_mcu(dir: &Path) -> String {
     if !table.mcu.gpio_dma.is_empty() {
         println!("cargo::rustc-cfg=oxi_dshot_capture");
     }
+    // The stack's high-water mark (DL496): cortex-m-rt, this crate's start
+    // on every MCU it builds for, paints the stack at reset (its feature
+    // `paint-stack`); the K3's start does not, so its build leaves it out.
+    println!("cargo::rustc-check-cfg=cfg(oxi_stack_paint)");
+    println!("cargo::rustc-cfg=oxi_stack_paint");
     name.to_string()
 }
 

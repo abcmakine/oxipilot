@@ -5,7 +5,7 @@
 #     HOTPATH_WRITE=1 bash tools/ci/gates.sh hotpath
 # and give the reason (what grew, what it costs per step) in the PR.
 root	TIM6_DAC
-# total	51604 insns	164548 bytes	219 functions
+# total	51658 insns	164720 bytes	219 functions
 # fn	insns	bytes	indirect	name
 fn	18	38	0	<core::iter::adapters::rev::Rev<I> as core::iter::traits::iterator::Iterator>::next
 fn	26	52	0	<core_allocation::params::AllocationParams as oxi_params::table::Group>::put
@@ -34,7 +34,7 @@ fn	13	34	0	<oxi_drivers::imu::bmi088::I2cPort<B> as oxi_drivers::imu::bmi088::Po
 fn	286	796	0	<platform_embassy::i2c::I2cBus as embedded_hal::i2c::I2c>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
 fn	11	32	0	<u64 as core::ops::arith::AddAssign>::add_assign
-fn	2488	7512	0	TIM6_DAC
+fn	2490	7516	0	TIM6_DAC
 fn	100	310	0	__aeabi_d2f
 fn	33	90	0	__aeabi_d2iz
 fn	4	12	0	__aeabi_dadd
@@ -87,7 +87,7 @@ fn	161	400	0	core_autopilot::commands::_<impl core_autopilot::Autopilot>::handle
 fn	38	106	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::can_return
 fn	155	506	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_failsafe
 fn	230	706	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land
-fn	231	760	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
+fn	239	778	0	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return
 fn	95	320	0	core_autopilot::fence::_<impl core_autopilot::Autopilot>::fence_plan_distance
 fn	183	618	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::climb_in_place
 fn	39	124	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::enter_guided
@@ -97,14 +97,14 @@ fn	74	202	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::position_
 fn	287	908	0	core_autopilot::guided::_<impl core_autopilot::Autopilot>::reposition
 fn	243	752	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::begin_item
 fn	145	422	0	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
-fn	6469	21732	0	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control
+fn	6497	21840	0	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control
 fn	15	40	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::hold_idle
 fn	1292	4560	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::position_attitude_setpoint
 fn	191	660	0	core_autopilot::multirotor::flight::_<impl core_autopilot::Autopilot>::stick_attitude_setpoint
 fn	508	1736	0	core_autopilot::multirotor::landed::_<impl core_autopilot::Autopilot>::update_landed
 fn	288	960	0	core_autopilot::multirotor::takeoff::_<impl core_autopilot::Autopilot>::end_hop
 fn	78	252	0	core_autopilot::navigator::loiter::_<impl core_autopilot::navigator::Navigator>::hold_at
-fn	112	348	0	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint
+fn	128	390	0	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint
 fn	336	846	0	core_autopilot::params::outputs::motor_outputs_valid
 fn	96	260	0	core_autopilot::params::rc::rc_channels_valid
 fn	237	638	0	core_autopilot::params::set_vec3
@@ -406,7 +406,7 @@ call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_land	c
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	core_estimator::state_view::_<impl core_estimator::Estimator>::state
 call	2	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	core_types::event::EventQueue::push
 call	2	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	core_types::nav::Setpoint::at_local
-call	2	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	core_types::nav::estimator_origin
+call	3	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	core_types::nav::estimator_origin
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	fmaxf
 call	1	core_autopilot::failsafe::_<impl core_autopilot::Autopilot>::enter_return	fminf
 call	1	core_autopilot::fence::_<impl core_autopilot::Autopilot>::fence_plan_distance	core_compliance::zones::FencePlan::distance
@@ -455,7 +455,7 @@ call	1	core_autopilot::mission::_<impl core_autopilot::Autopilot>::start_mission
 call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	(cold path)
 call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::rotate
 call	8	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
-call	8	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_f2lz
+call	7	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_f2lz
 call	1	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memclr4
 call	3	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy4
 call	2	core_autopilot::multirotor::control::_<impl core_autopilot::Autopilot>::control	__aeabi_memcpy8
@@ -526,7 +526,7 @@ call	2	core_autopilot::navigator::loiter::_<impl core_autopilot::navigator::Navi
 call	2	core_autopilot::navigator::loiter::_<impl core_autopilot::navigator::Navigator>::hold_at	core_types::nav::estimator_origin
 call	1	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_mission::local_target
 call	3	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_types::nav::Setpoint::at_local
-call	3	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_types::nav::estimator_origin
+call	4	core_autopilot::navigator::mission::_<impl core_autopilot::navigator::Navigator>::item_setpoint	core_types::nav::estimator_origin
 call	1	core_autopilot::params::outputs::motor_outputs_valid	(cold path)
 call	3	core_autopilot::params::outputs::motor_outputs_valid	core_vehicle::frame::Frame::geometry
 call	6	core_autopilot::params::set_vec3	oxi_params::table::Table::set

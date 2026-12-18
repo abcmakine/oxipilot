@@ -81,6 +81,19 @@ fn fmax(a: Option<f32>, b: f32) -> Option<f32> {
     })
 }
 
+/// The horizontal distance of `p` (north, east) from the segment
+/// `[n0, e0, n1, e1]`, m.
+fn segment_dist_m(p: [f32; 2], l: [f32; 4]) -> f32 {
+    let (a, d) = ([l[0], l[1]], [l[2] - l[0], l[3] - l[1]]);
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    let k = if len2 > 0.0 {
+        (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - a[0] - k * d[0]).hypot(p[1] - a[1] - k * d[1])
+}
+
 /// As [`fmax`], the smaller.
 fn fmin(a: Option<f32>, b: f32) -> Option<f32> {
     Some(match a {
@@ -189,9 +202,21 @@ impl Acc {
                 };
                 self.max = fmax(self.max, v);
             }
-            Check::MaxHomeDistM => {
+            Check::MaxHomeDistM | Check::MinHomeDistM => {
                 let p = rec.truth.pos_ned_m;
-                self.max = fmax(self.max, (p.x * p.x + p.y * p.y).sqrt());
+                let [n, e] = a.point_ne_m.unwrap_or([0.0; 2]);
+                let d = (p.x - n).hypot(p.y - e);
+                if a.check == Check::MaxHomeDistM {
+                    self.max = fmax(self.max, d);
+                } else {
+                    self.min = fmin(self.min, d);
+                }
+            }
+            Check::MaxCrossTrackM => {
+                if let Some(l) = a.line_ne_m {
+                    let p = rec.truth.pos_ned_m;
+                    self.max = fmax(self.max, segment_dist_m([p.x, p.y], l));
+                }
             }
             Check::TouchdownHomeDistM => {
                 if let (None, Some(_)) = (self.touchdown_home, rec.impact_speed_mps) {
@@ -323,6 +348,7 @@ impl Acc {
             | Check::MaxDriftM
             | Check::MaxYawChangeDeg
             | Check::MaxHomeDistM
+            | Check::MaxCrossTrackM
             | Check::MaxPosErrorM
             | Check::MaxHeadingErrorDeg
             | Check::MaxTiltSpDeg
@@ -333,9 +359,11 @@ impl Acc {
             | Check::MaxAlphaDeg
             | Check::MaxAirspeedMps => num(self.max),
             Check::TouchdownHomeDistM => num(self.touchdown_home),
-            Check::MinAltM | Check::MinPitchDeg | Check::MinRollDeg | Check::MinAirspeedMps => {
-                num(self.min)
-            }
+            Check::MinAltM
+            | Check::MinPitchDeg
+            | Check::MinRollDeg
+            | Check::MinAirspeedMps
+            | Check::MinHomeDistM => num(self.min),
             Check::TouchdownTimeS => num(self.touchdown.map(|(t, _)| t)),
             Check::TouchdownSpeedMps => num(self.touchdown.map(|(_, v)| v)),
             Check::NoTouchdown => match self.touchdown {

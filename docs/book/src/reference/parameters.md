@@ -342,6 +342,16 @@ the class's name.
 | `FW_LAUN_AC_T` | float | 0.05 | 0 .. 1 | s | no | plane | Launch detection: time the acceleration stays above the threshold (PX4 FW_LAUN_AC_T) |
 | `FW_LAUN_MOT_DEL` | float | 0 | 0 .. 10 | s | no | plane | Launch detection: delay from the detection to the motor (PX4 FW_LAUN_MOT_DEL) |
 
+## Plane navigation
+
+| Name | Type | Default | Range | Unit | Disarmed only | Class | Description |
+|---|---|---|---|---|---|---|---|
+| `NAV_ACC_RAD` | float | 10 | 0.05 .. 200 | m | no | plane | Plane navigation: horizontal acceptance radius of a waypoint; the guidance's switch distance is used when larger (PX4 NAV_ACC_RAD) |
+| `NAV_LOITER_RAD` | float | 80 | -1000 .. 1000 | m | no | plane | Plane navigation: loiter radius of Hold, PositionHold, Return over home and a waypoint with a hold time; negative counter-clockwise (PX4 NAV_LOITER_RAD) |
+| `NAV_FW_ALT_RAD` | float | 10 | 0.05 .. 200 | m | no | plane | Plane navigation: vertical acceptance radius of a waypoint and of Return's climb (PX4 NAV_FW_ALT_RAD) |
+| `NPFG_PERIOD` | float | 10 | 1 .. 100 | s | no | plane | Plane guidance: period of the path-following law; longer is gentler (PX4 NPFG_PERIOD) |
+| `NPFG_DAMPING` | float | 0.7 | 0.1 .. 1 | - | no | plane | Plane guidance: damping ratio of the path-following law (PX4 NPFG_DAMPING) |
+
 ## Neural network
 
 | Name | Type | Default | Range | Unit | Disarmed only | Class | Description |

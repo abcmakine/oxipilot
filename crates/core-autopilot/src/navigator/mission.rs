@@ -114,11 +114,19 @@ impl Navigator {
                 lat_1e7,
                 lon_1e7,
                 alt_m,
+                hold_s,
                 accept_radius_m,
-                ..
             } => match core_mission::local_target(st, self.home_alt_m, lat_1e7, lon_1e7, alt_m) {
                 Some(p) => {
-                    let mut sp = self.point(SetpointKind::Position, p, st);
+                    // A class that cannot stop waits on a circle around a
+                    // waypoint with a hold time (ADR-0060: PX4's
+                    // LOITER_TIME until the loiter items, NV4).
+                    let kind = if hold_s > 0.0 && !self.profile.can_hold_point {
+                        SetpointKind::Loiter
+                    } else {
+                        SetpointKind::Position
+                    };
+                    let mut sp = self.point(kind, p, st);
                     sp.lat_1e7 = lat_1e7;
                     sp.lon_1e7 = lon_1e7;
                     sp.accept_radius_m = self.accept_radius(accept_radius_m);
@@ -164,8 +172,18 @@ impl Navigator {
             }) => {
                 let dn = st.pos_ned_m.x - pos_sp_ne[0];
                 let de = st.pos_ned_m.y - pos_sp_ne[1];
-                let there = libm::sqrtf(dn * dn + de * de) < self.accept_radius(accept_radius_m)
-                    && (st.altitude_m() - alt_sp).abs() < self.profile.alt_accept_m;
+                let cur = &self.triplet.current;
+                // A circle is reached at its radius (PX4's fixed-wing
+                // loiter items).
+                let circle = if cur.kind == SetpointKind::Loiter {
+                    cur.loiter_radius_m.abs()
+                } else {
+                    0.0
+                };
+                let near = libm::sqrtf(dn * dn + de * de)
+                    < self.accept_radius(accept_radius_m) + circle
+                    || (cur.kind == SetpointKind::Position && self.passed(st, pos_sp_ne));
+                let there = near && (st.altitude_m() - alt_sp).abs() < self.profile.alt_accept_m;
                 if there && self.mis_reached.is_none() {
                     self.mis_reached = Some(t);
                 }
@@ -182,6 +200,20 @@ impl Navigator {
             Some(MissionItem::ChangeSpeed { .. }) => true,
             Some(MissionItem::Land | MissionItem::ReturnToLaunch) | None => false,
         }
+    }
+
+    /// Whether a class that cannot stop has flown past `to` on the leg
+    /// from `previous` (PX4's fixed-wing rule: the leg's direction and the
+    /// vector from its end to the vehicle point the same way); a class
+    /// that holds a point never has.
+    fn passed(&self, st: &core_types::State, to: [f32; 2]) -> bool {
+        let prev = &self.triplet.previous;
+        if self.profile.can_hold_point || !prev.valid {
+            return false;
+        }
+        let leg = [to[0] - prev.pos_ned_m.x, to[1] - prev.pos_ned_m.y];
+        let beyond = [st.pos_ned_m.x - to[0], st.pos_ned_m.y - to[1]];
+        leg[0] * leg[0] + leg[1] * leg[1] >= 1.0 && leg[0] * beyond[0] + leg[1] * beyond[1] > 0.0
     }
 
     /// The item after the current one, or none: the mission is finished

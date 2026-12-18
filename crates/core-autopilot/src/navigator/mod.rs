@@ -31,7 +31,9 @@ pub(crate) use mission::ItemStart;
 pub(crate) use reposition::GuidedTarget;
 
 use super::*;
-use core_types::nav::{NavProfile, Setpoint, SetpointKind, SetpointTriplet, estimator_origin};
+use core_types::nav::{
+    NavProfile, ReturnEnd, Setpoint, SetpointKind, SetpointTriplet, estimator_origin,
+};
 
 /// The navigator's state: one per `Autopilot`.
 #[derive(Clone, Debug)]

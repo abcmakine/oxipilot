@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Example F405 wing board — a FICTIONAL board. It is not the pin layout of a
+# real product and it was not tested on a real board. It exists so that the
+# gates build a plane image (`classes = ["plane"]`, ADR-0052) on every run:
+# `size` checks its flash, RAM and stack room, `hotpath` its control step,
+# `boardlint` its file (DL496).
+#
+# It is the worst case for RAM of an F405 plane: the GEPRC GEP-F405-HD's
+# parts and pins (geprc-f405-hd.toml; the pins come from that file, not from
+# any other source), with everything that board carries switched on (the
+# neural-network door, the analog OSD, the log flash, the external compass
+# bus, six UARTs, the battery ADC), and plane outputs: one DShot motor and
+# three PWM servos (aileron, elevator, rudder) on a timer of their own. What
+# it measures is what an F405 wing board such as the SpeedyBee F4 Wing will
+# need, before that board has a file.
+
+[board]
+name = "Example F405 Wing Board"
+mcu = "stm32f405"
+uid = "example-wing"  # boards/<uid>.toml; at most 16 characters
+hse_mhz = 8
+led = "PC14"
+classes = ["plane"]
+
+[drivers]
+external = ["mag-small"]
+
+[boot]
+rom_entry = "button"
+
+[bus.spi1]  # OSD only
+sck = "PA5"
+miso = "PA6"
+mosi = "PA7"
+
+[bus.spi3]
+sck = "PB3"
+miso = "PB4"
+mosi = "PB5"
+
+[bus.spi2]  # log flash
+sck = "PB13"
+miso = "PB14"
+mosi = "PB15"
+
+[bus.i2c2]
+scl = "PB10"
+sda = "PB11"
+
+[bus.i2c1]  # pads for a GNSS module's compass
+scl = "PB8"
+sda = "PB9"
+external = true
+
+[uart.usart1]
+label = "T1/R1"
+tx = "PB6"
+rx = "PB7"
+default = "smartaudio"
+
+[uart.usart2]
+label = "T2/R2"
+tx = "PA2"
+rx = "PA3"
+default = "crsf"
+
+[uart.usart3]
+label = "T3/R3"
+tx = "PC10"
+rx = "PC11"
+
+[uart.uart4]
+label = "T4/R4"
+tx = "PA0"
+rx = "PA1"
+
+[uart.uart5]
+label = "T5/R5"
+tx = "PC12"
+rx = "PD2"
+
+[uart.usart6]
+label = "T6/R6"
+tx = "PC6"
+rx = "PC7"
+default = "ubx"
+
+[sensor.imu0]
+type = "icm42688p"
+bus = "spi3"
+cs = "PA15"
+rotation = "cw180"
+
+[sensor.baro0]
+type = "dps310"
+alternatives = ["bmp280"]
+bus = "i2c2"
+addr = 0x76
+
+[sensor.mag0]
+type = "qmc5883l"
+bus = "i2c1"
+addr = 0x0D
+
+[sensor.flash0]
+type = "w25q"
+bus = "spi2"
+cs = "PB12"
+
+[osd]
+type = "max7456"
+bus = "spi1"
+cs = "PA4"
+
+[adc]
+battery = "PC1"
+current = "PC0"
+
+# The plane's outputs: the motor on TIM3/TIM8, the servos on TIM1, so the
+# DShot motor and the PWM servos never share a timer.
+[out.motor]
+pins = ["PC8"]
+protocol = "dshot600"
+
+[out.servo]
+pins = ["PA8", "PA9", "PA10"]
+protocol = "pwm"
+pwm_hz = 50
+
+[log]
+default = "flash"
+
+[log.dest.flash]
+
+[log.dest.usb]

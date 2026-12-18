@@ -42,6 +42,15 @@ pub struct Assert {
     /// for the touchdown checks.
     #[serde(default)]
     pub after_touchdown_s: Option<f32>,
+    /// The point `[north, east]` of the simulation origin, m, that
+    /// `max_home_dist_m` and `min_home_dist_m` measure from instead of
+    /// home (a loiter circle's centre).
+    #[serde(default)]
+    pub point_ne_m: Option<[f32; 2]>,
+    /// The leg `[north0, east0, north1, east1]`, m from the simulation
+    /// origin, that `max_cross_track_m` measures from.
+    #[serde(default)]
+    pub line_ne_m: Option<[f32; 4]>,
 }
 
 /// Check kind and the fields it accepts.
@@ -83,8 +92,16 @@ pub enum Check {
     /// Fields: `min`/`max`, window.
     MaxYawChangeDeg,
     /// Largest horizontal distance from home (where the vehicle starts,
-    /// the simulation origin), m. Fields: `min`/`max`, window.
+    /// the simulation origin), or from `point_ne_m`, m. Fields:
+    /// `min`/`max`, `point_ne_m`, window.
     MaxHomeDistM,
+    /// Smallest horizontal distance from home (or from `point_ne_m`), m.
+    /// Fields: `min`/`max`, `point_ne_m`, window.
+    MinHomeDistM,
+    /// Largest horizontal distance from the leg `line_ne_m` (the segment;
+    /// past an end, the distance to that end), m: a plane's cross-track
+    /// error. Fields: `min`/`max`, `line_ne_m`, window.
+    MaxCrossTrackM,
     /// Horizontal distance from home at the first touchdown in the window,
     /// m; fails if there is no touchdown. Fields: `min`/`max`, window.
     TouchdownHomeDistM,
@@ -146,6 +163,8 @@ impl Check {
             Self::MaxDriftM => "max_drift_m",
             Self::MaxYawChangeDeg => "max_yaw_change_deg",
             Self::MaxHomeDistM => "max_home_dist_m",
+            Self::MinHomeDistM => "min_home_dist_m",
+            Self::MaxCrossTrackM => "max_cross_track_m",
             Self::TouchdownHomeDistM => "touchdown_home_dist_m",
             Self::MaxPosErrorM => "max_pos_error_m",
             Self::MaxHeadingErrorDeg => "max_heading_error_deg",
@@ -371,6 +390,26 @@ impl Assert {
                         | Check::TouchdownHomeDistM
                 ),
         )?;
+        reject(
+            "point_ne_m",
+            self.point_ne_m.is_some() && !matches!(c, Check::MaxHomeDistM | Check::MinHomeDistM),
+        )?;
+        reject(
+            "line_ne_m",
+            self.line_ne_m.is_some() && c != Check::MaxCrossTrackM,
+        )?;
+        if c == Check::MaxCrossTrackM && self.line_ne_m.is_none() {
+            return Err("max_cross_track_m requires line_ne_m".into());
+        }
+        if self
+            .point_ne_m
+            .is_some_and(|p| !p.iter().all(|v| v.is_finite()))
+            || self
+                .line_ne_m
+                .is_some_and(|l| !l.iter().all(|v| v.is_finite()))
+        {
+            return Err("point_ne_m and line_ne_m must be finite".into());
+        }
         if c == Check::Mode && self.equals.is_none() {
             return Err("mode requires equals".into());
         }
@@ -426,6 +465,12 @@ impl Assert {
         }
         if let Some(d) = self.after_touchdown_s {
             s += &format!(" [from touchdown + {d} s]");
+        }
+        if let Some([n, e]) = self.point_ne_m {
+            s += &format!(" [from {n}, {e}]");
+        }
+        if let Some([n0, e0, n1, e1]) = self.line_ne_m {
+            s += &format!(" [leg {n0}, {e0} to {n1}, {e1}]");
         }
         match (self.min, self.max) {
             (Some(a), Some(b)) => s += &format!(" ∈ [{a}, {b}]"),

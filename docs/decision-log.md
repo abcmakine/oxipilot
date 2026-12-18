@@ -558,4 +558,6 @@ marked "not used" was not used on `main` when the log was split
 | DL493 | 2026-12-18 | Worker | The mavlink, log, plain, logdec and sim-runner files over 900 lines are split by topic, moves only; public paths kept by re-exports |
 | DL494 | 2026-12-18 | Worker | Board, driver and firmware files split by topic (lint, image, placement, mcu, mcuboot, link; two test files moved beside their modules), code moved only; `build/gen.rs` and the ICM-20948 compass driver stay whole |
 | DL495 | 2026-12-18 | Worker | Eleven large core files split by topic, code moved only: core-autopilot `battery`, `lib`, `params`, `tests/fence`; core-estimator `lib`, `tests`, `ekf/filter`, `ekf/tests_e3`; core-vehicle `lib`; params `store`, `store/tests` |
+| DL496 | 2026-12-18 | Worker | A plane fixture board (`example-wing`) in the gates' board set; the STM32 firmware reports its stack high-water mark (painted stack, bounded scan in an I/O task) |
+| DL497 | 2026-12-18 | Worker | Plane navigation (ADR-0060 PN1): NPFG-shaped guidance on the ground velocity, Hold/Mission/Return as circles and legs through the navigator profile, RC loss with a position to Return |
 | DL-new | 2026-12-18 | Worker | `logdec` and `replay` are built with the plane class, so a plane log decodes and replays (it was refused as "a header does not decode") |
