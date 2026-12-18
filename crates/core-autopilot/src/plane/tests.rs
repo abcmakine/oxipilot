@@ -283,3 +283,29 @@ fn the_airframe_parameter_range_matches_the_table() {
         "conventional"
     );
 }
+
+#[test]
+fn a_plane_never_fuses_the_multirotor_drag_model() {
+    // EKF_DRAG set, as the simulator sets it from its quad (DL501): the
+    // plane's estimator neither fuses it nor holds a moving plane where it
+    // was; a multirotor's does both.
+    for (plane, want) in [(true, 0.0), (false, 0.05)] {
+        let mut c = Config::sitl();
+        assert!(
+            c.params
+                .set(
+                    &ParamId::from_name("EKF_DRAG"),
+                    ParamValue::F32(0.05),
+                    false
+                )
+                .is_ok()
+        );
+        if plane {
+            c.vehicle = Vehicle::from_plane(PlaneParams::reference_on(&CONVENTIONAL)).unwrap();
+        }
+        let a = Autopilot::new(c);
+        let e = a.estimator.config();
+        assert!((e.drag_coeff_per_s - want).abs() < 1e-6, "{plane}");
+        assert_eq!(e.fixed_wing, plane);
+    }
+}

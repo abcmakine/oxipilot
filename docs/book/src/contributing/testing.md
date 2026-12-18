@@ -146,8 +146,9 @@ and `remote_id_off`, what the Remote ID transmitter reports (with
 `touchdown_speed_mps`, `no_touchdown`, `max_motor_cmd`, `max_tilt_deg`,
 `max_drift_m` and `max_yaw_change_deg` from the window's start,
 `max_home_dist_m` and `touchdown_home_dist_m` from the take-off point,
-`max_pos_error_m` and `max_heading_error_deg` of the core's estimate
-against the truth) over a time window. An unknown key is an error, so a
+`max_pos_error_m`, `max_heading_error_deg`, `max_tilt_error_deg` and
+`max_height_error_m` of the core's estimate against the truth) over a
+time window. An unknown key is an error, so a
 typo cannot turn into a check that always passes. The format is
 documented in the module comment of `sim/runner/src/scenario.rs`.
 

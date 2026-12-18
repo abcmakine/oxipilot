@@ -574,3 +574,4 @@ marked "not used" was not used on `main` when the log was split
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
 | DL500 | 2026-12-18 | Worker | Plane take-off and landing (ADR-0060 PN2, PN3): the take-off waits for the throw and climbs out on its heading, a straight or circling landing with a flare, landed detection and disarm, Return descends to `RTL_DESCEND_ALT`, a critical battery returns |
+| DL501 | 2026-12-18 | Worker | A fixed wing without GNSS: no drag model, and in the air faster than 5 m/s the fixed position taken where it is (it only bounds the variance); the trainer no longer flies into the ground in Stabilize |

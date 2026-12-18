@@ -291,6 +291,15 @@ Return, Mission, Hold and Land without a position fly the same circle on
 the same timer; only a critical battery glides at once. The link coming back during the hold returns the
 plane to the pilot's mode (the shared failsafe's rule).
 
+Without GNSS the plane's estimator neither fuses the multirotor's drag
+model nor holds a moving plane at its last position (book
+[Estimator](estimator.md#a-fixed-wing-without-gnss), DL501):
+before, the trainer flew into the ground in Stabilize 12 s after the
+launch. The scenarios `no_gnss_rc_loss_circle_glide_*` fly the hold, the
+circle and the glide above with no GNSS from the start, on both
+airframes, and `no_gnss_stabilize_turns_*` 120 s of Stabilize with turns
+(`max_tilt_error_deg`, `max_height_error_m`).
+
 ## Tuning
 
 Every number above is a parameter (`plane/params.rs`, groups "Plane

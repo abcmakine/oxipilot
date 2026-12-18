@@ -42,6 +42,12 @@ const ENVELOPE_TAU_S: f32 = 0.5;
 /// Noise (1σ) of the fixed position on the ground while the vehicle is
 /// moved without GNSS, m (PX4: 0.5 m when not in the air).
 pub const GROUND_NO_AID_POS_NOISE_M: f32 = 0.5;
+/// A fixed wing estimated faster than this over the ground, m/s, is
+/// moving: its fixed position without aiding follows it
+/// ([`Estimator::fuse_fixed_position`]). PX4's `LNDFW_VEL_XY_MAX` default,
+/// the speed under which its fixed-wing land detector may call a plane
+/// still.
+pub const FIXED_WING_MOVING_MPS: f32 = 5.0;
 /// The gyro is averaged over this long at rest for one zero rate update,
 /// s (PX4 `ZeroGyroUpdate`: 0.2 s).
 const ZERO_RATE_WINDOW_S: f32 = 0.2;
@@ -197,11 +203,27 @@ impl Estimator {
     /// is taken to be where it was and still (PX4 `resetFakePosFusion`).
     /// In the air it is loose and a refused one moves the reference to
     /// where the vehicle is.
+    ///
+    /// A fixed wing in the air and moving (faster than
+    /// [`FIXED_WING_MOVING_MPS`]) is never where it was: its reference is
+    /// where the vehicle is now, so the measurement only bounds the
+    /// position's (and, through it, the velocity's) variance and moves no
+    /// state. Fused against the last position it took the velocity off
+    /// a plane flying at 15 m/s and the tilt with it, and the trainer flew
+    /// into the ground in Stabilize (DL501). Slower, it is held where it
+    /// was as any vehicle: a plane landed without a position never counts
+    /// as landed (`plane/landed.rs`), and on the ground with nothing to
+    /// hold it its velocity walked to 23 m/s and the filter diverged.
     pub(crate) fn fuse_fixed_position(&mut self) {
         let prior = self.nav;
         let mut dx = [0.0; N];
-        let reference = *self.no_aid_ref.get_or_insert(prior.p);
         let ground = self.ground_hint;
+        let speed2 = prior.v.x * prior.v.x + prior.v.y * prior.v.y;
+        if self.cfg.fixed_wing && !ground && speed2 > FIXED_WING_MOVING_MPS * FIXED_WING_MOVING_MPS
+        {
+            self.no_aid_ref = Some(prior.p);
+        }
+        let reference = *self.no_aid_ref.get_or_insert(prior.p);
         let sd = if ground {
             GROUND_NO_AID_POS_NOISE_M
         } else {
