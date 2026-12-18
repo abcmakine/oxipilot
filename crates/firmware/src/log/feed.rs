@@ -99,7 +99,15 @@ fn step_frame(t: Timestamp, inputs: &Inputs<'_>) {
     }
 }
 
-/// ~70 ms of normal-mode steps (~400 a second).
+/// ~70 ms of normal-mode steps (~400 a second). CPU-only (the control
+/// interrupt pushes, `log_encoder` pops into [`RING`]; no DMA reads it):
+/// in the MCU table's spare CPU-only region when it has one (the F405's
+/// CCM RAM, DL-new; `build.rs`), in `.data` otherwise. Its initial value
+/// is not all zero, so it is a `.data`-kind section that the start-up
+/// copies from flash.
+// SAFETY: a `.data`-kind section: its image is copied before any Rust
+// code runs (`targets/stm32/handover.rs`) or by cortex-m-rt (`.data`).
+#[unsafe(link_section = ".data.oxi_cpu.steps")]
 static STEPS: Queue<RawStep, 32> = Queue::new();
 pub(super) static STEPS_DROPPED: AtomicU32 = AtomicU32::new(0);
 

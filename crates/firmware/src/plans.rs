@@ -88,7 +88,16 @@ struct Storage {
     rally: [RallyPoint; R],
 }
 
-/// Taken once, at boot ([`boot`]).
+/// Taken once, at boot ([`boot`]). CPU-only on a chip with such a region:
+/// the core and the I/O tasks read and write it, and the plan medium is
+/// written from encoded copies (`Shelf`), never by a DMA from here; the
+/// F405's plan medium is none (its CCM RAM holds it, DL-new; `build.rs`),
+/// the H7 has no spare CPU-only region and keeps it in `.data`. Its
+/// initial value is not all zero (the enum placeholders), so it is a
+/// `.data`-kind section that the start-up copies from flash.
+// SAFETY: a `.data`-kind section: its image is copied before any Rust
+// code runs (`targets/stm32/handover.rs`) or by cortex-m-rt (`.data`).
+#[unsafe(link_section = ".data.oxi_cpu.plans")]
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage {
     core: [NO_ITEM; M],
     core_fence: [FencePoint::EMPTY; F],

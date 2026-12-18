@@ -19,9 +19,10 @@
 //! (`PRIMASK`) until [`finish`], which `main` calls once the vector
 //! table is the firmware's. After a plain reset all of this is a no-op.
 //!
-//! Last, it zeroes the CPU-only statics the link put outside `.bss` (the
-//! MCU table's CPU-only region, `build.rs`), before any Rust code
-//! runs: cortex-m-rt zeroes only `.bss`.
+//! Last, it fills the CPU-only statics the link put outside `.data` and
+//! `.bss` (the MCU table's CPU-only region, `build.rs`) before any Rust
+//! code runs: the ones with an initial value copied from their image in
+//! flash, the rest zeroed. cortex-m-rt does only `.data` and `.bss`.
 
 core::arch::global_asm!(
     ".section .text.__pre_init, \"ax\"",
@@ -56,10 +57,23 @@ core::arch::global_asm!(
     "str r0, [r2], #4",
     "subs r3, #1",
     "bne 1b",
-    // The CPU-only statics outside `.bss` (the MCU table's CPU-only
-    // region, DL401: the F405's CCM RAM) to zero, as cortex-m-rt does
-    // `.bss` right after this returns. Both bounds are word aligned
-    // (build.rs); on a chip without such a region they are equal.
+    // The CPU-only statics with an initial value (the MCU table's
+    // CPU-only region, DL-new: the F405's CCM RAM) copied from their
+    // image in flash, as cortex-m-rt does `.data` right after this
+    // returns. All three bounds are word aligned (build.rs); on a chip
+    // without such a region the two ends are equal: nothing copied.
+    "ldr r1, =__soxi_cpu_data",
+    "ldr r2, =__eoxi_cpu_data",
+    "ldr r3, =__sioxi_cpu_data",
+    "4:",
+    "cmp r1, r2",
+    "bhs 5f",
+    "ldr r0, [r3], #4",
+    "str r0, [r1], #4",
+    "b 4b",
+    "5:",
+    // The all-zero CPU-only statics (DL401) to zero, as cortex-m-rt does
+    // `.bss`. Both bounds are word aligned; equal without such a region.
     "ldr r1, =__soxi_cpu_bss",
     "ldr r2, =__eoxi_cpu_bss",
     "movs r0, #0",
