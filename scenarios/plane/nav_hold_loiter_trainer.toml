@@ -74,17 +74,26 @@ check = "events"
 severity = "critical"
 max = 0
 
-# On the circle after the first turn: 80 m from the centre within 8 m.
+# On the circle after the first turn: 80 m from the centre within 1 m
+# (the guidance's circle trim; finding 007 of the PX4 comparison: 2.3 m
+# inside without it), and on average.
 [[assert]]
 check = "min_home_dist_m"
 point_ne_m = [310.6, -7.7]
-min = 72.0
+min = 79.0
 from_s = 50.0
 
 [[assert]]
 check = "max_home_dist_m"
 point_ne_m = [310.6, -7.7]
-max = 86.0
+max = 81.0
+from_s = 50.0
+
+[[assert]]
+check = "mean_home_dist_m"
+point_ne_m = [310.6, -7.7]
+min = 79.0
+max = 81.0
 from_s = 50.0
 
 # Clockwise: a steady right bank, the turn's at 16 m/s (about 18 deg).

@@ -76,7 +76,7 @@ to_s = 65.0
 check = "mode"
 equals = "Land"
 from_s = 66.5
-to_s = 113.0
+to_s = 107.0
 
 # Land's circle with the motor, at NAV_LOITER_RAD (80 m).
 [[assert]]

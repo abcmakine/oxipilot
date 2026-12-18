@@ -19,6 +19,16 @@
 //!   distance before a waypoint where the turn to the next leg must begin;
 //!   the navigator's acceptance radius is at least that (PX4 takes the
 //!   larger of it and `NAV_ACC_RAD`).
+//! - **The circle's trim** ([`CircleTrim`]): the curvature's term assumes
+//!   a coordinated turn, `g·tan(bank)`; an airframe that turns tighter or
+//!   wider than that for its bank would hold its circle a few metres
+//!   inside or outside, where the proportional term balances the
+//!   difference (finding 007 of the PX4 comparison: 2.3 m inside an 80 m
+//!   circle). A slow integrator of the circle's error, run only on the
+//!   circle and flying along it, adds the lateral acceleration that
+//!   difference needs, within [`TRIM_FRACTION`] of the turn's own. Its
+//!   time constant is `NPFG_PERIOD`, so it is slower than the law it
+//!   trims; it starts at zero on each new circle (centre, radius or mode).
 //!
 //! **No wind estimate** (ADR-0052 D6): the velocity is the ground
 //! velocity and the law steers the ground track, so the plane crabs into
@@ -49,6 +59,20 @@ const MIN_RADIUS_M: f32 = 0.5;
 /// A leg shorter than this is no leg: the plane flies at its end, m.
 const MIN_LEG_M: f32 = 1.0;
 
+/// The most the circle's trim adds or takes away, as a fraction of the
+/// lateral acceleration of the turn (`v²/r`): an airframe that turns
+/// half again as tight or wide as its bank says is past what it trims.
+const TRIM_FRACTION: f32 = 0.5;
+
+/// The circle's trim integrates only this close to the circle, as a
+/// fraction of the track error bound (about 11 m at 16 m/s): on the way
+/// in, the error is the approach's, not the airframe's.
+const TRIM_NEAR: f32 = 0.1;
+
+/// The circle's trim integrates only while the ground velocity is at
+/// least this fraction along the circle (within about 25 degrees).
+const TRIM_ALONG: f32 = 0.9;
+
 /// The guidance's tuning.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Gains {
@@ -68,6 +92,56 @@ pub(crate) struct Command {
     /// The distance before a waypoint where the turn to the next leg
     /// begins, m.
     pub switch_m: f32,
+}
+
+/// The circle's trim (see the module's notes), kept between steps: the
+/// circle it was learnt on and the lateral acceleration it adds, m/s²,
+/// right positive.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct CircleTrim {
+    /// The circle: centre north, east (m), signed radius (m) and a key
+    /// of what flies it (the mode); a different one starts from zero.
+    key: [f32; 4],
+    /// The lateral acceleration it adds, m/s², right positive.
+    accel_mps2: f32,
+}
+
+impl CircleTrim {
+    /// No circle, nothing learnt.
+    pub(crate) const fn new() -> Self {
+        Self {
+            key: [f32::NAN; 4],
+            accel_mps2: 0.0,
+        }
+    }
+
+    /// Forgets the circle: the next starts from zero.
+    pub(crate) fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    /// The trim's lateral acceleration, m/s², right positive.
+    #[cfg(test)]
+    pub(crate) const fn accel_mps2(&self) -> f32 {
+        self.accel_mps2
+    }
+}
+
+/// The circle's trim in one step: the trim, a key of what flies the
+/// circle (another key starts it from zero) and the step, s.
+pub(crate) struct TrimStep<'a> {
+    /// The trim, kept between steps.
+    pub trim: &'a mut CircleTrim,
+    /// What flies the circle (the mode, as a number).
+    pub key: f32,
+    /// The step, s.
+    pub dt_s: f32,
+}
+
+impl Default for CircleTrim {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// A path at the closest point to the plane: its unit tangent (north,
@@ -124,8 +198,10 @@ fn error_bound(speed: f32, g: &Gains) -> f32 {
     }
 }
 
-/// The bank that follows `path` at ground velocity `vel`.
-fn follow(path: OnPath, vel: [f32; 2], g: &Gains) -> Command {
+/// The bank that follows `path` at ground velocity `vel`, with the
+/// lateral acceleration `trim_mps2` (right positive) added on the path
+/// (faded in as the curvature's term is).
+fn follow(path: OnPath, vel: [f32; 2], g: &Gains, trim_mps2: f32) -> Command {
     if !(finite2(vel) && finite2(path.tangent) && path.error_m.is_finite()) {
         return LEVEL;
     }
@@ -159,7 +235,12 @@ fn follow(path: OnPath, vel: [f32; 2], g: &Gains) -> Command {
         k / (1.0 - k * path.error_m).max(k.abs() * MIN_RADIUS_M)
     };
     let along = dot(vel, path.tangent).max(0.0);
-    let feed_forward = sl * sl * speed * along * k_here;
+    let trim = if trim_mps2.is_finite() {
+        trim_mps2
+    } else {
+        0.0
+    };
+    let feed_forward = sl * sl * (speed * along * k_here + trim);
     let accel = feedback + feed_forward;
     let lim = g.r_lim_rad.abs();
     let roll = libm::atanf(accel / G_MPS2).clamp(-lim, lim);
@@ -198,6 +279,7 @@ pub(crate) fn leg(
         },
         vel,
         g,
+        0.0,
     )
 }
 
@@ -217,21 +299,35 @@ pub(crate) fn direct(pos: [f32; 2], vel: [f32; 2], to: [f32; 2], g: &Gains) -> C
         },
         vel,
         g,
+        0.0,
     )
 }
 
 /// Circles `centre` (north, east, m) at `radius_m` from `pos`: positive
 /// clockwise seen from above, negative counter-clockwise (MAVLink's
-/// sign). A radius under a metre is taken as a metre.
+/// sign). A radius under a metre is taken as a metre. `step` carries the
+/// circle's trim, learnt on this circle (another centre, radius or key
+/// starts it from zero).
 pub(crate) fn circle(
     pos: [f32; 2],
     vel: [f32; 2],
     centre: [f32; 2],
     radius_m: f32,
     g: &Gains,
+    step: TrimStep<'_>,
 ) -> Command {
+    let TrimStep { trim, key, dt_s } = step;
     if !(finite2(pos) && finite2(centre) && radius_m.is_finite()) {
+        trim.reset();
         return LEVEL;
+    }
+    let k = [centre[0], centre[1], radius_m, key];
+    // Bitwise: the empty trim's NaN key matches no circle.
+    if trim.key.map(f32::to_bits) != k.map(f32::to_bits) {
+        *trim = CircleTrim {
+            key: k,
+            accel_mps2: 0.0,
+        };
     }
     let dir = if radius_m < 0.0 { -1.0 } else { 1.0 };
     let r = radius_m.abs().max(MIN_LEG_M);
@@ -245,16 +341,48 @@ pub(crate) fn circle(
     };
     // Clockwise: the outward vector turned 90° clockwise.
     let tangent = [-dir * out[1], dir * out[0]];
+    // Right of a clockwise path is inside the circle.
+    let error_m = dir * (r - d);
+    learn_trim(trim, error_m, tangent, vel, r, g, dt_s);
     follow(
         OnPath {
             tangent,
-            // Right of a clockwise path is inside the circle.
-            error_m: dir * (r - d),
+            error_m,
             curvature: dir / r,
         },
         vel,
         g,
+        trim.accel_mps2,
     )
+}
+
+/// One step of the circle's trim: near the circle and flying along it,
+/// the error (right of the path positive) moves the trim against it at
+/// `4π²/T³` (the law's stiffness `4π²/T²` over the time constant `T`,
+/// `NPFG_PERIOD`), within [`TRIM_FRACTION`] of the turn's acceleration.
+fn learn_trim(
+    trim: &mut CircleTrim,
+    error_m: f32,
+    tangent: [f32; 2],
+    vel: [f32; 2],
+    radius_m: f32,
+    g: &Gains,
+    dt_s: f32,
+) {
+    let speed = norm(vel);
+    if !(finite2(vel) && error_m.is_finite() && dt_s.is_finite() && dt_s > 0.0) {
+        return;
+    }
+    let near = error_m.abs() < TRIM_NEAR * error_bound(speed, g);
+    let along = speed > MIN_SPEED_MPS && dot(vel, tangent) >= TRIM_ALONG * speed;
+    let lim = TRIM_FRACTION * speed * speed / radius_m.max(MIN_LEG_M);
+    if near && along {
+        let t = g.period_s.max(1e-3);
+        let ki = 4.0 * PI * PI / (t * t * t);
+        trim.accel_mps2 -= ki * error_m * dt_s;
+    }
+    let a = trim.accel_mps2.clamp(-lim, lim);
+    trim.accel_mps2 = if a.is_finite() { a } else { 0.0 };
 }
 
 #[cfg(test)]
@@ -266,6 +394,93 @@ mod tests {
         damping: 0.7,
         r_lim_rad: 0.87,
     };
+
+    /// A circle with a fresh trim that learns nothing.
+    fn circ(pos: [f32; 2], vel: [f32; 2], c: [f32; 2], r: f32, g: &Gains) -> Command {
+        let mut trim = CircleTrim::new();
+        let step = TrimStep {
+            trim: &mut trim,
+            key: 0.0,
+            dt_s: 0.0,
+        };
+        circle(pos, vel, c, r, g, step)
+    }
+
+    /// `n` steps of 0.01 s on the clockwise 80 m circle around the
+    /// origin, `inside_m` inside it, flying along it at 15 m/s.
+    fn learn(trim: &mut CircleTrim, inside_m: f32, key: f32, n: usize) -> Command {
+        let mut c = LEVEL;
+        for _ in 0..n {
+            let step = TrimStep {
+                trim: &mut *trim,
+                key,
+                dt_s: 0.01,
+            };
+            c = circle(
+                [80.0 - inside_m, 0.0],
+                [0.0, 15.0],
+                [0.0, 0.0],
+                80.0,
+                &G,
+                step,
+            );
+        }
+        c
+    }
+
+    #[test]
+    fn a_steady_error_inside_the_circle_trims_the_turn_wider() {
+        let mut trim = CircleTrim::new();
+        let first = learn(&mut trim, 2.0, 0.0, 1);
+        let later = learn(&mut trim, 2.0, 0.0, 1000);
+        // Inside a clockwise circle: less right bank as the trim grows.
+        assert!(trim.accel_mps2() < -0.1, "{trim:?}");
+        assert!(later.roll_rad < first.roll_rad, "{first:?} {later:?}");
+        // Outside, the other way.
+        let mut out = CircleTrim::new();
+        learn(&mut out, -2.0, 0.0, 1000);
+        assert!(out.accel_mps2() > 0.1, "{out:?}");
+    }
+
+    #[test]
+    fn the_trim_is_bounded_by_half_the_turn() {
+        let mut trim = CircleTrim::new();
+        learn(&mut trim, 5.0, 0.0, 100_000);
+        let lim = TRIM_FRACTION * 15.0 * 15.0 / 80.0;
+        assert!((trim.accel_mps2() + lim).abs() < 1e-4, "{trim:?}");
+    }
+
+    #[test]
+    fn far_from_the_circle_or_across_it_the_trim_learns_nothing() {
+        let mut trim = CircleTrim::new();
+        learn(&mut trim, 40.0, 0.0, 1000);
+        assert_eq!(trim.accel_mps2(), 0.0);
+        // On it but flying at the centre.
+        let step = TrimStep {
+            trim: &mut trim,
+            key: 0.0,
+            dt_s: 0.01,
+        };
+        circle([78.0, 0.0], [-15.0, 0.0], [0.0, 0.0], 80.0, &G, step);
+        assert_eq!(trim.accel_mps2(), 0.0);
+    }
+
+    #[test]
+    fn a_new_circle_or_mode_starts_the_trim_from_zero() {
+        let mut trim = CircleTrim::new();
+        learn(&mut trim, 2.0, 0.0, 1000);
+        assert!(trim.accel_mps2() != 0.0);
+        learn(&mut trim, 2.0, 1.0, 1);
+        assert!(trim.accel_mps2().abs() < 0.01, "{trim:?}");
+        learn(&mut trim, 2.0, 1.0, 1000);
+        let step = TrimStep {
+            trim: &mut trim,
+            key: 1.0,
+            dt_s: 0.0,
+        };
+        circle([0.0, 0.0], [0.0, 15.0], [10.0, 0.0], 80.0, &G, step);
+        assert_eq!(trim.accel_mps2(), 0.0);
+    }
 
     #[test]
     fn on_a_leg_and_along_it_the_wings_stay_level() {
@@ -294,18 +509,18 @@ mod tests {
     #[test]
     fn on_a_clockwise_circle_the_bank_is_that_of_the_turn() {
         // 80 m north of the centre, flying east at 15 m/s: clockwise.
-        let c = circle([80.0, 0.0], [0.0, 15.0], [0.0, 0.0], 80.0, &G);
+        let c = circ([80.0, 0.0], [0.0, 15.0], [0.0, 0.0], 80.0, &G);
         let want = libm::atanf(15.0 * 15.0 / 80.0 / G_MPS2);
         assert!((c.roll_rad - want).abs() < 0.01, "{c:?} {want}");
         // Counter-clockwise: flying west there, the bank is to the left.
-        let c = circle([80.0, 0.0], [0.0, -15.0], [0.0, 0.0], -80.0, &G);
+        let c = circ([80.0, 0.0], [0.0, -15.0], [0.0, 0.0], -80.0, &G);
         assert!((c.roll_rad + want).abs() < 0.01, "{c:?}");
     }
 
     #[test]
     fn far_from_a_circle_the_plane_flies_at_it() {
         // 500 m south of the centre, flying north: straight on.
-        let c = circle([-500.0, 0.0], [15.0, 0.0], [0.0, 0.0], 80.0, &G);
+        let c = circ([-500.0, 0.0], [15.0, 0.0], [0.0, 0.0], 80.0, &G);
         assert!(c.roll_rad.abs() < 0.02, "{c:?}");
     }
 
@@ -320,9 +535,9 @@ mod tests {
         let n = f32::NAN;
         let c = leg([n, 0.0], [15.0, 0.0], [0.0, 0.0], [200.0, 0.0], &G);
         assert_eq!(c, LEVEL);
-        let c = circle([0.0, 0.0], [n, n], [0.0, 0.0], 80.0, &G);
+        let c = circ([0.0, 0.0], [n, n], [0.0, 0.0], 80.0, &G);
         assert_eq!(c, LEVEL);
-        let c = circle([0.0, 0.0], [15.0, 0.0], [0.0, 0.0], n, &G);
+        let c = circ([0.0, 0.0], [15.0, 0.0], [0.0, 0.0], n, &G);
         assert_eq!(c, LEVEL);
     }
 

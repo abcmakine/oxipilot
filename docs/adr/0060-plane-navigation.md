@@ -334,7 +334,7 @@ timer, which a plane does not run.
 **Not yet**: the hand-launch home is the hand's height, about 1.8 m above
 the ground, so the flare starts that much higher and floats (seen in the
 mission scenario: about 8 s); PX4 has the same home. A terrain or
-range-finder height would fix it (not in this stage).
+range-finder height would fix it (not in this stage). Fixed in section 9.
 
 Size of the plane fixture image (`boards/example-wing.toml`, gate
 `size`, measured in one checkout on main 427ec756, before PR 213 moved
@@ -344,3 +344,103 @@ two buffers to CCM):
 |---|---|---|---|
 | before (main 427ec756) | 459284 B | 97940 B | 33132 B |
 | after PN2 and PN3 | 465120 B (+5836) | 98180 B (+240) | 32892 B (−240) |
+
+## 9. Fixes after the PX4 comparison (2026-12-18)
+
+The comparison of PN1..PN3 against PX4's SIH airplane (findings 007 and
+008, outside the repository) found three differences; PX4's NPFG, its
+waypoint acceptance and its flare were read for behaviour (logged in
+`docs/clean-room-policy.md`), not code.
+
+**The circle's trim** (`plane/guidance.rs`, finding 007). Every circle
+was flown 2.3 to 3 m inside `NAV_LOITER_RAD`: the curvature's term asks
+for the bank of a coordinated turn, and the simulated trainer turns
+about a quarter tighter for its bank (its turn coordination assumes
+`FW_AIRSPD_TRIM`, 12 m/s, while it flies 16.4 m/s at `FW_THR_TRIM`, so
+it skids and the side force from the sideslip tightens the turn); the
+proportional term could only balance that from inside the circle. The
+guidance now keeps a trim per circle: a lateral acceleration added with
+the curvature's term, integrated from the circle's error at
+`4π²/NPFG_PERIOD³` (the law's stiffness `4π²/T²` over `T`, so slower
+than the law and stable with a wide margin), only within 0.1 of the
+track error bound and flying within about 25 degrees of the circle, at
+most half of `v²/r`, and from zero on another centre, radius or mode.
+Not chosen: a fixed correction of the curvature's term (the turn of a
+real airframe for its bank is not known and differs by airframe); a
+change to the plant (the guidance must hold the radius whatever the
+plant). The trim is state (`CircleTrim`, 20 B in `PlaneState`).
+
+**The landing's ground and the flare** (`plane/land.rs`, finding 008).
+The flare was measured from home, and a plane of this class is thrown
+from the hand, so home is about 1.8 m above the ground: the flare began
+2.6 to 3.2 m up, raised the nose by the sink above `FW_LND_FL_SINK` from
+`FW_LND_FL_PMIN`, climbed about 0.4 m and floated 9 to 10 s, and a
+mission landing touched down 113 m past its point (PX4 46 m). Now:
+
+- **The ground** is home less `FW_LND_HOME_AGL` (new, 1.5 m, 0 for a
+  plane armed on the ground); a downward range sensor that sees the
+  ground gives the flare's height instead. The straight approach aims
+  its slope at that ground. Not chosen: the Land item's height (it has
+  none; NV7 adds points to the mission's Land item), home as the ground
+  (the float stays).
+- **The flare** aims for a sink that falls with the height, from the sink
+  at its start to `FW_LND_FL_SINK` at the ground (its time constant the
+  flare's height over that sink), and moves the pitch from the pitch at
+  its start by `0.15 rad` per m/s of the sink's error: more sink, nose
+  up; less sink or a climb, nose down. At most `FW_LND_FL_PMAX`, at
+  least `FW_LND_FL_PMIN` unless the flare began lower. PX4 ramps its
+  height rate between the same two and its pitch limits from the start's
+  over `FW_LND_FL_TIME`; the ramp by height needs no clock and ends at
+  the ground. State: the flare's start (8 B) and its pitch (4 B).
+
+**The 90-degree turn** (left as it is). The trainer passes 15.8 m from
+the corner and cuts 12.1 m inside the next leg (measured after the
+closest pass; PX4 10.3 m and 5.8 m). The switching is PX4's rule:
+`NAV_ACC_RAD` or 0.32 of the track error bound (ground speed times
+`NPFG_PERIOD·NPFG_DAMPING`), whichever is larger. The difference follows
+the ground speed: the trainer flies 16.4 m/s, PX4's plane about 12 m/s
+(115.8 s to the last waypoint against 86.2 s). Flown slower
+(`FW_THR_TRIM` 0.45 and 0.35: 14.8 and 13.4 m/s) the same mission passes
+13.7 and 11.9 m off and cuts 10.4 and 8.8 m, towards PX4's.
+
+Measured on the comparison's cases (truth traces, the comparison's own
+metrics), before (main a8107333) and after; PX4 in the last column:
+
+| Case | Before | After | PX4 |
+|---|---|---|---|
+| Hold circle radius, calm; wind (m) | 77.7; 77.9 | 80.0; 79.9 | 80.2; 80.2 |
+| Mission end, Return, RC-loss circles (m) | 77.7; 77.9 | 79.9 to 80.0; 79.8 | 80.1 to 80.2 |
+| Land's circle radius (m) | 77.0; 77.3 | 79.2; 78.8 | 80.8; 84.4 |
+| Mission landing: touchdown from the point (m) | 113.0; 58.0 | 34.0; 26.6 | 46.2; 37.0 |
+| flare start above the ground (m) | 3.2; 2.7 | 0.8; 0.7 | not visible |
+| float (s, m) | 10.4, 124; 9.5, 67 | 0.9, 14; 0.9, 10 | none |
+| balloon after the flare (m) | 0.8; 0.7 | 0.0; 0.0 | none |
+| Land mode: float (s) | 8.8; 8.6 | 0.4; 0.7 | none |
+| ground speed at touchdown (m/s) | 9.4; 8.1 | 15.7; 19.4 | 7.0; 2.5 |
+| 90° turn: closest pass, cut (m) | 15.8, 12.1 | unchanged | 10.3, 5.8 |
+
+The touchdown now comes at about the approach's speed: the float that
+bled the speed is gone, and the energy loop has no landing airspeed to
+slow the approach (PX4's `FW_LND_AIRSPD`; not in this stage).
+
+**Size** of `boards/example-wing.toml` (gate `size`, this branch's
+checkout): flash 466192 B, RAM 69612 B, stack 61460 B (min 32768 B).
+Against section 8's 465120 B the flash grows about 1 KB (another
+checkout, and before PR 213 moved two buffers to CCM, so its RAM is not
+comparable). The control step gains the circle's guidance as its own
+function: 60763 instructions against 60529 (gate `hotpath`, baseline
+rewritten for example-wing only).
+
+**Parameters**: one, `FW_LND_HOME_AGL`; the plane-and-NN build holds 227
+of the F405 store's 243 (`Params::COUNT = 140 + plane 55 + nn 32`).
+
+**Scenarios**: `nav_hold_loiter_trainer` (the radius within 1 m and on
+average), `nav_hold_loiter_wind_trainer` (new: 5 m/s from the north, on
+average within 1 m), `nav_land_circle_trainer` (the circle within 2 m,
+on average within 1 m, the flare does not climb),
+`nav_mission_takeoff_land_trainer` (touchdown within 40 m of its point,
+the flare does not climb), `nav_mission_legs_trainer` (the first
+corner's closest pass and cut), `battery_descent_trainer` (the earlier
+touchdown). The runner's `mean_home_dist_m` and `touchdown_home_dist_m`
+with `point_ne_m` measure them. Every non-plane scenario's log is
+byte-identical before and after.

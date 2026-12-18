@@ -43,8 +43,9 @@ pub struct Assert {
     #[serde(default)]
     pub after_touchdown_s: Option<f32>,
     /// The point `[north, east]` of the simulation origin, m, that
-    /// `max_home_dist_m` and `min_home_dist_m` measure from instead of
-    /// home (a loiter circle's centre).
+    /// `max_home_dist_m`, `min_home_dist_m`, `mean_home_dist_m` and
+    /// `touchdown_home_dist_m` measure from instead of home (a loiter
+    /// circle's centre, a landing's touchdown point).
     #[serde(default)]
     pub point_ne_m: Option<[f32; 2]>,
     /// The leg `[north0, east0, north1, east1]`, m from the simulation
@@ -98,12 +99,17 @@ pub enum Check {
     /// Smallest horizontal distance from home (or from `point_ne_m`), m.
     /// Fields: `min`/`max`, `point_ne_m`, window.
     MinHomeDistM,
+    /// Mean horizontal distance from home (or from `point_ne_m`) over the
+    /// window, m: a circle's radius about its centre. Fields: `min`/`max`,
+    /// `point_ne_m`, window.
+    MeanHomeDistM,
     /// Largest horizontal distance from the leg `line_ne_m` (the segment;
     /// past an end, the distance to that end), m: a plane's cross-track
     /// error. Fields: `min`/`max`, `line_ne_m`, window.
     MaxCrossTrackM,
-    /// Horizontal distance from home at the first touchdown in the window,
-    /// m; fails if there is no touchdown. Fields: `min`/`max`, window.
+    /// Horizontal distance from home (or from `point_ne_m`) at the first
+    /// touchdown in the window, m; fails if there is no touchdown. Fields:
+    /// `min`/`max`, `point_ne_m`, window.
     TouchdownHomeDistM,
     /// Largest horizontal error of the core's position estimate against
     /// the true position, m, over the steps where the core calls its
@@ -174,6 +180,7 @@ impl Check {
             Self::MaxYawChangeDeg => "max_yaw_change_deg",
             Self::MaxHomeDistM => "max_home_dist_m",
             Self::MinHomeDistM => "min_home_dist_m",
+            Self::MeanHomeDistM => "mean_home_dist_m",
             Self::MaxCrossTrackM => "max_cross_track_m",
             Self::TouchdownHomeDistM => "touchdown_home_dist_m",
             Self::MaxPosErrorM => "max_pos_error_m",
@@ -404,7 +411,14 @@ impl Assert {
         )?;
         reject(
             "point_ne_m",
-            self.point_ne_m.is_some() && !matches!(c, Check::MaxHomeDistM | Check::MinHomeDistM),
+            self.point_ne_m.is_some()
+                && !matches!(
+                    c,
+                    Check::MaxHomeDistM
+                        | Check::MinHomeDistM
+                        | Check::MeanHomeDistM
+                        | Check::TouchdownHomeDistM
+                ),
         )?;
         reject(
             "line_ne_m",

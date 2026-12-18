@@ -117,6 +117,26 @@ max = 3.0
 from_s = 64.0
 to_s = 80.0
 
+# The first corner (90 deg right at 500, 0): the turn begins at the
+# switch distance (0.32 of the track error bound, 36 m at 16.4 m/s, as
+# PX4's), passes 16 m from the waypoint and cuts 12.4 m inside the next
+# leg before it settles (a free run; the PX4 comparison's 90 deg turn,
+# where PX4's SIH plane at about 12 m/s passes 10 m off and cuts 6 m,
+# both scaling with the ground speed).
+[[assert]]
+check = "min_home_dist_m"
+point_ne_m = [500.0, 0.0]
+max = 18.0
+from_s = 38.0
+to_s = 46.0
+
+[[assert]]
+check = "max_cross_track_m"
+line_ne_m = [500.0, 0.0, 500.0, 300.0]
+max = 13.5
+from_s = 41.8
+to_s = 46.8
+
 # The corners are cut inside, not overshot: never further from home than
 # the far corner (583 m).
 [[assert]]

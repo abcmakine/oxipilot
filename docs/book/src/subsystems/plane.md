@@ -198,6 +198,21 @@ with the plane's profile (`plane/nav.rs`) and the path guidance
   how much it overshoots. No wind estimate: the ground velocity makes
   the plane crab into a crosswind by itself; a circle is flown at a bank
   that changes around it.
+- **The circle's trim**: the curvature's part of the bank assumes a
+  coordinated turn (`g·tan(bank)`). An airframe that turns tighter or
+  wider than that for its bank (the trainer in the simulation turns
+  about a quarter tighter: its turn coordination assumes
+  `FW_AIRSPD_TRIM`, 12 m/s, and it flies 16 m/s) would hold every circle
+  a few metres inside or outside. A slow integrator of the circle's
+  error, run only near the circle and along it, adds the difference
+  (time constant `NPFG_PERIOD`, at most half the turn's own
+  acceleration, from zero on each new circle or mode), so the circles
+  are flown at `NAV_LOITER_RAD` within a metre.
+- **The switch to the next leg** happens at the acceptance radius,
+  `NAV_ACC_RAD` or the guidance's switch distance (0.32 of the track
+  error bound, ground speed times `NPFG_PERIOD·NPFG_DAMPING`) when larger,
+  as PX4's. The turn therefore begins earlier, and cuts the corner more,
+  the faster the plane flies.
 - **The height** is the set point's altitude, flown by AltHold's energy
   loop with centred sticks (throttle around `FW_THR_TRIM`).
 - **PositionHold and Hold** circle at `NAV_LOITER_RAD` (80 m, negative
@@ -248,20 +263,29 @@ ADR-0060 PN3 (`plane/land.rs`), PX4's fixed-wing landing in behaviour:
 
 - **A mission's Land item** lands straight ahead: when it begins, the
   touchdown point is set ahead on the course flown, where the
-  `FW_LND_ANG` slope (5°) from the present height meets home's height.
+  `FW_LND_ANG` slope (5°) from the present height meets the ground.
   The plane flies level until the slope meets it, then down the slope,
   on the leg.
 - **Land mode** lands on a circle of `NAV_LOITER_RAD` around the point
   where it began, sinking at the slope's rate at `FW_AIRSPD_TRIM`.
-- **The flare** begins below `FW_LND_FLALT` above home, or one second of
-  the present sink if that is higher: the motor off, the pitch raised
-  with the sink above `FW_LND_FL_SINK`, between `FW_LND_FL_PMIN` and
-  `FW_LND_FL_PMAX`.
+- **The flare** begins below `FW_LND_FLALT` above the ground, or one
+  second of the present sink if that is higher: the motor off, the track
+  kept. The sink it aims for falls with the height, from the sink at its
+  start to `FW_LND_FL_SINK` at the ground; the pitch moves from the one
+  at its start with the sink's error (more sink, nose up; less sink or a
+  climb, nose down, so it does not balloon), at most `FW_LND_FL_PMAX`,
+  at least `FW_LND_FL_PMIN` unless the flare began lower.
 - **Landed**, the plane disarms after `DISARM_IDLE_T`.
 
-Home is set where the plane is armed, in the hand about 1.8 m above the
-ground, so the flare begins that much higher and the plane floats; a
-terrain height would fix it (not built).
+**The ground** is home less `FW_LND_HOME_AGL` (1.5 m). Home is set where
+the plane is armed, which for a hand launch is the hand; measured from
+home, the flare began about 1.8 m too high and the plane floated for 9 s
+and about 100 m (the PX4 comparison's finding 008). A plane armed on the
+ground sets `FW_LND_HOME_AGL` to 0. A downward range sensor that sees
+the ground gives the flare's height instead. The touchdown comes at
+about the approach's speed (16 m/s for the trainer, against 9 m/s after
+the old float): the energy loop has no landing airspeed to slow the
+approach down (PX4's `FW_LND_AIRSPD`; not built).
 
 Not built yet: `DO_LAND_START` and Return by the mission's landing
 (ADR-0056 NV7); the mission's Land item has no point of its own.
@@ -328,11 +352,15 @@ After a change, run the plane's scenarios on both airframes
 the SITL tests (`cargo test --release -p sim-runner --lib tests_plane`).
 The scenarios check the bank and pitch reached against the limits, the
 recovery from a bank and from gusts, the link coming back, the battery's
-glide, and the navigation (`nav_*`): the Hold circle's radius, a mission's
-legs within a cross-track bound in still air and in a crosswind, Return's
-climb, its leg home and its circle, and RC loss to Return
-(`max_home_dist_m` and `min_home_dist_m` with `point_ne_m`, and
-`max_cross_track_m` with `line_ne_m`, measure them).
+glide, and the navigation (`nav_*`): the Hold circle's radius within a
+metre in still air and in a 5 m/s wind, a mission's legs within a
+cross-track bound in still air and in a crosswind, the first corner's
+closest pass and cut, Return's climb, its leg home and its circle, RC
+loss to Return, and the landings: Land's circle, the flare that does not
+climb, a mission's touchdown within 40 m of its touchdown point
+(`max_home_dist_m`, `min_home_dist_m`, `mean_home_dist_m` and
+`touchdown_home_dist_m` with `point_ne_m`, and `max_cross_track_m` with
+`line_ne_m`, measure them).
 
 The same Stabilize and AltHold also fly in JSBSim (FW7, FW8): the
 flying wing `sim/jsbsim/aircraft/oxiwing`, armed with launch detection

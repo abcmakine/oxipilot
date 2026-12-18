@@ -51,10 +51,11 @@ fn a_table_saved_before_the_groups_loads_with_every_value() {
     // PN2/PN3's 10 take-off and landing parameters (MIS_TAKEOFF_ALT,
     // FW_TKO_PITCH_MIN, FW_LND_ANG, FW_LND_FLALT, FW_LND_FL_PMIN,
     // FW_LND_FL_PMAX, FW_LND_FL_SINK, RTL_DESCEND_ALT,
-    // LNDFW_VEL_XY_MAX, LNDFW_VEL_Z_MAX); with
+    // LNDFW_VEL_XY_MAX, LNDFW_VEL_Z_MAX) and the landing's ground
+    // FW_LND_HOME_AGL (finding 008 of the PX4 comparison); with
     // the neural-network door
     // (ADR-0054) the 32 NN_* parameters.
-    let plane = if cfg!(feature = "plane") { 54 } else { 0 };
+    let plane = if cfg!(feature = "plane") { 55 } else { 0 };
     let nn = if cfg!(feature = "nn") { 32 } else { 0 };
     assert_eq!(Params::COUNT, 140 + plane + nn);
     let old = ParamId::from_name("ALLOC_AIRMODE");

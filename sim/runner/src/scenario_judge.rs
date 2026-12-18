@@ -24,6 +24,8 @@ pub(super) struct Acc {
     start: Option<(f32, f32, f32)>,
     /// Distance from home at the first touchdown in the window, m.
     touchdown_home: Option<f32>,
+    /// Sum of the distances `mean_home_dist_m` averages, m.
+    sum: f64,
     /// `after_touchdown_s`: when the touchdown that opens the window was
     /// seen, s.
     touched_s: Option<f32>,
@@ -210,14 +212,17 @@ impl Acc {
                 };
                 self.max = fmax(self.max, v);
             }
-            Check::MaxHomeDistM | Check::MinHomeDistM => {
+            Check::MaxHomeDistM | Check::MinHomeDistM | Check::MeanHomeDistM => {
                 let p = rec.truth.pos_ned_m;
                 let [n, e] = a.point_ne_m.unwrap_or([0.0; 2]);
                 let d = (p.x - n).hypot(p.y - e);
-                if a.check == Check::MaxHomeDistM {
-                    self.max = fmax(self.max, d);
-                } else {
-                    self.min = fmin(self.min, d);
+                match a.check {
+                    Check::MaxHomeDistM => self.max = fmax(self.max, d),
+                    Check::MinHomeDistM => self.min = fmin(self.min, d),
+                    _ => {
+                        self.sum += f64::from(d);
+                        self.count += 1;
+                    }
                 }
             }
             Check::MaxCrossTrackM => {
@@ -229,7 +234,8 @@ impl Acc {
             Check::TouchdownHomeDistM => {
                 if let (None, Some(_)) = (self.touchdown_home, rec.impact_speed_mps) {
                     let p = rec.truth.pos_ned_m;
-                    self.touchdown_home = Some((p.x * p.x + p.y * p.y).sqrt());
+                    let [n, e] = a.point_ne_m.unwrap_or([0.0; 2]);
+                    self.touchdown_home = Some((p.x - n).hypot(p.y - e));
                 }
             }
             Check::MaxPosErrorM => {
@@ -391,6 +397,14 @@ impl Acc {
             | Check::MaxAlphaDeg
             | Check::MaxAirspeedMps => num(self.max),
             Check::TouchdownHomeDistM => num(self.touchdown_home),
+            #[allow(
+                clippy::cast_precision_loss,
+                clippy::cast_possible_truncation,
+                reason = "a mean of distances of a few hundred metres"
+            )]
+            Check::MeanHomeDistM => {
+                num((self.count > 0).then(|| (self.sum / self.count as f64) as f32))
+            }
             Check::MinAltM
             | Check::MinPitchDeg
             | Check::MinRollDeg
