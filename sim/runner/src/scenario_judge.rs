@@ -27,6 +27,9 @@ pub(super) struct Acc {
     /// `after_touchdown_s`: when the touchdown that opens the window was
     /// seen, s.
     touched_s: Option<f32>,
+    /// True altitude when the vehicle was armed (the core's height is
+    /// measured from there), m.
+    armed_alt_m: Option<f32>,
 }
 
 /// True heading of the body x axis, degrees.
@@ -138,6 +141,11 @@ impl Acc {
     #[allow(clippy::cast_precision_loss, reason = "the time is small")]
     pub(super) fn update(&mut self, a: &Assert, rec: &StepRecord, origin: &GeoOrigin) {
         let t_s = rec.t_us as f32 * 1e-6;
+        if !rec.outputs.is_armed() {
+            self.armed_alt_m = None;
+        } else if self.armed_alt_m.is_none() {
+            self.armed_alt_m = Some(rec.truth.altitude_m());
+        }
         if !a.in_window(t_s) {
             return;
         }
@@ -233,6 +241,28 @@ impl Acc {
                 if o.state.flags.heading_valid {
                     let d = wrap_deg(estimated_yaw_deg(&o.state.att) - true_yaw_deg(&rec.truth));
                     self.max = fmax(self.max, d.abs());
+                }
+            }
+            Check::MaxTiltErrorDeg => {
+                if o.state.flags.attitude_valid {
+                    let z = V3::new(0.0, 0.0, 1.0);
+                    let t = rec.truth.att.rotate_inv(z);
+                    let q = &o.state.att;
+                    let e = sim_physics::Quat {
+                        w: q.w,
+                        x: q.x,
+                        y: q.y,
+                        z: q.z,
+                    }
+                    .rotate_inv(z);
+                    let c = (t.x * e.x + t.y * e.y + t.z * e.z).clamp(-1.0, 1.0);
+                    self.max = fmax(self.max, c.acos().to_degrees());
+                }
+            }
+            Check::MaxHeightErrorM => {
+                if let (true, Some(a0)) = (o.state.flags.vertical_valid, self.armed_alt_m) {
+                    let h = rec.truth.altitude_m() - a0;
+                    self.max = fmax(self.max, (o.height_m - h).abs());
                 }
             }
             Check::MaxTiltDeg => {
@@ -351,6 +381,8 @@ impl Acc {
             | Check::MaxCrossTrackM
             | Check::MaxPosErrorM
             | Check::MaxHeadingErrorDeg
+            | Check::MaxTiltErrorDeg
+            | Check::MaxHeightErrorM
             | Check::MaxTiltSpDeg
             | Check::MaxLateralThrust
             | Check::MaxTiltTorqueNm

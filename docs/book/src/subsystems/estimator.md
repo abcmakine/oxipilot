@@ -363,6 +363,59 @@ without GNSS). The fixed position in the air keeps its old behaviour.
 The fix is checked in simulation only; the bench check is the Cube's hand
 turning test.
 
+## A fixed wing without GNSS
+
+A plane in flight without GNSS was treated as a multirotor, twice (DL-new):
+
+- **The fixed position.** The loose fixed position in the air (10 m)
+  held the vehicle at its last position until the gate refused it. A
+  hover without GNSS is near still and that bounds its drift; a plane
+  at 15 m/s is not, and each fused one took speed off the estimate and
+  put the difference into the tilt.
+- **The drag model.** `EKF_DRAG` says the horizontal specific force is
+  rotor drag. On a plane it is thrust, drag and lift: the model read the
+  cruise as braking (0.75 m/s² at 15 m/s with the simulator's 0.05).
+  The simulator sets `EKF_DRAG` from its quad whatever it flies.
+
+Together, in SITL with GNSS off from the start, the estimated speed fell
+from 14 to 9 m/s in 6 s while the plane sped up from 15 to 17 (it was
+diving); the estimated pitch
+read +1.4 deg with the true pitch at -3.3, so Stabilize, holding the
+estimate level, flew the trainer into the ground 12 s after the launch.
+Each fix alone was not enough: without the drag fusion it touched down
+after 15 s, without the pull of the fixed position after 41 s (the drag
+fusion jumped the velocity by 10 m/s once).
+
+What changed (`EstimatorConfig::fixed_wing`, set from the vehicle):
+
+- A plane never fuses the drag model (`construct.rs`: its coefficient is
+  zero whatever `EKF_DRAG` says).
+- A fixed wing in the air estimated faster than 5 m/s over the ground
+  (`FIXED_WING_MOVING_MPS`, PX4's `LNDFW_VEL_XY_MAX` default) takes the
+  fixed position where it is now (`rest.rs`): zero innovation, so it
+  moves no state and only bounds the position's variance (without it the
+  variance grew until the filter restarted, `NegativeVariance`, 46 s
+  after the launch).
+  Slower, it is held where it was as before: a plane that landed without
+  a position is never landed for the core (`plane/landed.rs`), so no zero
+  velocity holds it on the ground; with nothing at all its velocity
+  walked to 23 m/s and the filter restarted 130 s after the touchdown.
+
+The tilt then rests on the IMU, the barometer and the compass. In SITL,
+120 s of Stabilize with five turns up to 45 degrees keeps the tilt within
+1.1 degrees and the height within 0.2 m (`no_gnss_stabilize_turns_*`);
+an RC loss flies the hold, the powered circle and the gliding circle of
+ADR-0052 section 6.3 within 2.5 degrees and touches down at 1.3 to
+2.0 m/s (`no_gnss_rc_loss_circle_glide_*`). Without the world magnetic
+model the heading is off by the declination (`MAG_DECL`, 6.1 degrees in
+SITL): that is not a tilt error, and the scenarios' `max_tilt_error_deg`
+compares the vertical in the body so that it leaves the heading out.
+
+The multirotor is unchanged: every scenario log outside the new ones is
+byte for byte the same as before. PX4 does more for a plane without GNSS
+(airspeed and sideslip fusion, wind states); there is no airspeed sensor
+here yet.
+
 ## Gyro bias and calibration
 
 There is no stored gyro offset and no calibration step in the setup. The

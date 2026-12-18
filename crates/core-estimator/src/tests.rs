@@ -257,6 +257,7 @@ mod clipping;
 mod convergence;
 mod covariance;
 mod declination;
+mod fixed_wing;
 mod ground_effect;
 mod imu_faults;
 mod initialization;

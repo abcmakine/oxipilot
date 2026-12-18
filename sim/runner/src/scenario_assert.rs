@@ -113,6 +113,16 @@ pub enum Check {
     /// heading, degrees, over the steps where the core calls its heading
     /// valid; fails if it never does. Fields: `min`/`max`, window.
     MaxHeadingErrorDeg,
+    /// Largest error of the core's tilt estimate against the true tilt
+    /// (the angle between the vertical as the estimate and as the truth
+    /// see it in the body, so a heading error is left out), degrees, over the steps where the core calls its
+    /// attitude valid; fails if it never does. Fields: `min`/`max`, window.
+    MaxTiltErrorDeg,
+    /// Largest error of the core's height (`Outputs::height_m`) against
+    /// the true height above where it was armed, m, over the steps where
+    /// the core calls its height valid; fails if it never does. Fields:
+    /// `min`/`max`, window.
+    MaxHeightErrorM,
     /// Largest commanded tilt (the core's attitude target, its body z from
     /// the vertical), degrees, over the steps where the attitude loop ran.
     /// On the simulated floor, which holds the vehicle still, this and the
@@ -168,6 +178,8 @@ impl Check {
             Self::TouchdownHomeDistM => "touchdown_home_dist_m",
             Self::MaxPosErrorM => "max_pos_error_m",
             Self::MaxHeadingErrorDeg => "max_heading_error_deg",
+            Self::MaxTiltErrorDeg => "max_tilt_error_deg",
+            Self::MaxHeightErrorM => "max_height_error_m",
             Self::MaxTiltSpDeg => "max_tilt_sp_deg",
             Self::MaxLateralThrust => "max_lateral_thrust",
             Self::MaxTiltTorqueNm => "max_tilt_torque_nm",

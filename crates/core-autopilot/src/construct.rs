@@ -7,6 +7,7 @@ impl Autopilot {
     /// New instance. The initial mode is always [`FlightMode::Disarmed`].
     #[must_use]
     pub fn new(config: Config) -> Self {
+        let fixed_wing = config.vehicle.plane().is_some();
         Self {
             mode: FlightMode::Disarmed,
             last_t: None,
@@ -14,12 +15,20 @@ impl Autopilot {
             steps: 0,
             estimator: Estimator::new(EstimatorConfig {
                 // PX4: drag fusion off unless the user sets its coefficient
-                // (ADR-0030); not from a vehicle model.
-                drag_coeff_per_s: drag_coeff(&config.params),
+                // (ADR-0030); not from a vehicle model. Never on a fixed
+                // wing: its model (the specific force in the body plane is
+                // rotor drag) is a multirotor's, and on a plane in flight
+                // it read the cruise as braking (DL-new).
+                drag_coeff_per_s: if fixed_wing {
+                    0.0
+                } else {
+                    drag_coeff(&config.params)
+                },
                 // Until a GNSS position gives the world magnetic model's
                 // (ADR-0041 decision 5: the saved value).
                 mag_declination_rad: config.params.estimator.mag_decl_deg
                     * (core::f32::consts::PI / 180.0),
+                fixed_wing,
                 ..EstimatorConfig::multirotor_default()
             }),
             att_ctrl: AttitudeController::new(
