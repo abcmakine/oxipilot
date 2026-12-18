@@ -8,6 +8,7 @@
 mod analyses;
 mod download;
 mod flights;
+mod plane;
 
 use super::*;
 use core_autopilot::params::Table as _;
