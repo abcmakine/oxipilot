@@ -584,7 +584,7 @@ against `m46..54`.
 
 The `size` gate checks that the stack has at least `STACK_MIN_B` (32 KiB)
 after the static data; that figure was a guess. The firmware measures
-the real worst case (DL-new), on the STM32 images (F4 and H7):
+the real worst case (DL496), on the STM32 images (F4 and H7):
 
 - **Paint.** cortex-m-rt's feature `paint-stack` fills the whole stack
   region, `_stack_end` (the end of static RAM; on the H7 the start of

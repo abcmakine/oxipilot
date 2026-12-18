@@ -74,7 +74,7 @@ reads = ["outputs"]
 needs = ["gpio"]
 
 [[task]]
-name = "stack"          # the stack's high-water mark (DL-new): scans the control core's stack
+name = "stack"          # the stack's high-water mark (DL496): scans the control core's stack
 movable = false
 
 [[task]]

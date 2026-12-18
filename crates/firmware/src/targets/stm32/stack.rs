@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The stack's high-water mark (DL-new): how deep the main stack has ever
+//! The stack's high-water mark (DL496): how deep the main stack has ever
 //! been since boot, so the `size` gate's `STACK_MIN_B` (a guess until now,
 //! `tools/sizecheck`) can be set from a measured worst case.
 //!

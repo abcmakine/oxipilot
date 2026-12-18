@@ -26,7 +26,7 @@ pub const RAM_SECTIONS: &[&str] = &[".data", ".bss", ".uninit"];
 /// KB, is built in a call that returns before they start, `main.rs`
 /// `install_ctrl`), and below what the smallest board has today. Raise
 /// it when a stack measurement gives a higher worst case: the STM32
-/// firmware reports its high-water mark (`stack peak` status text, DL-new;
+/// firmware reports its high-water mark (`stack peak` status text, DL496;
 /// bench GP29, CO21).
 pub const STACK_MIN_B: u64 = 32 * 1024;
 

@@ -4,7 +4,7 @@
 # real product and it was not tested on a real board. It exists so that the
 # gates build a plane image (`classes = ["plane"]`, ADR-0052) on every run:
 # `size` checks its flash, RAM and stack room, `hotpath` its control step,
-# `boardlint` its file (DL-new).
+# `boardlint` its file (DL496).
 #
 # It is the worst case for RAM of an F405 plane: the GEPRC GEP-F405-HD's
 # parts and pins (geprc-f405-hd.toml; the pins come from that file, not from
