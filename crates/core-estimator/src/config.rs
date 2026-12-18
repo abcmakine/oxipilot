@@ -93,6 +93,10 @@ pub struct EstimatorConfig {
     /// samples old), and a step with a fusion postpones the prediction to
     /// the next step, so the two costs never add up in one step.
     pub cov_every_n_imu: u8,
+    /// The vehicle is a fixed wing: in the air without aiding, the fixed
+    /// position is taken where the vehicle is, not where it was (a plane
+    /// does not stay where it was; it then bounds the variance only, DL501).
+    pub fixed_wing: bool,
 }
 
 impl EstimatorConfig {
@@ -126,6 +130,7 @@ impl EstimatorConfig {
             gnd_effect_dead_zone_m: 4.0,
             gyro_saturation_att_sd_rad: 0.3,
             cov_every_n_imu: 4,
+            fixed_wing: false,
         }
     }
 }
