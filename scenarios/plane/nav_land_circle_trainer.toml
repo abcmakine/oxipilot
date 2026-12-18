@@ -3,9 +3,10 @@
 # hand in Stabilize it climbs north to about 40 m; at 30 s, about 310 m
 # from home, Land circles down around the point where it began at
 # NAV_LOITER_RAD (80 m), sinking at the FW_LND_ANG glide slope's rate at
-# FW_AIRSPD_TRIM, flares near home's height with the motor off, and
-# disarms once landed (PX4's fixed-wing Land without a landing pattern:
-# its circular landing).
+# FW_AIRSPD_TRIM, flares from about a metre above the ground (home, the
+# hand, less FW_LND_HOME_AGL) with the motor off and without climbing,
+# and disarms once landed (PX4's fixed-wing Land without a landing
+# pattern: its circular landing).
 [scenario]
 name = "nav_land_circle_trainer"
 description = "Trainer: Land without a mission circles down where it began, flares with the motor off and disarms once landed"
@@ -65,21 +66,40 @@ flight_mode = "Land"
 check = "mode"
 equals = "Land"
 from_s = 30.1
-to_s = 75.0
+to_s = 69.0
 
-# The descending circle around the point Land began.
+# The descending circle around the point Land began (where the plane is
+# at 30 s, read from a free run of the same seed), at NAV_LOITER_RAD
+# within 2 m, and 80 m on average within 1 m (the guidance's circle
+# trim; finding 007 of the PX4 comparison).
 [[assert]]
 check = "min_home_dist_m"
-point_ne_m = [310.6, -7.7]
-min = 50.0
+point_ne_m = [309.9, 12.5]
+min = 78.0
 from_s = 45.0
-to_s = 75.0
+to_s = 68.5
 
 [[assert]]
 check = "max_home_dist_m"
-point_ne_m = [310.6, -7.7]
-max = 100.0
+point_ne_m = [309.9, 12.5]
+max = 82.0
 from_s = 45.0
+to_s = 68.5
+
+[[assert]]
+check = "mean_home_dist_m"
+point_ne_m = [309.9, 12.5]
+min = 79.0
+max = 81.0
+from_s = 45.0
+to_s = 68.5
+
+# The flare (from about 1 m at 67.7 s in a free run) does not climb:
+# below 1 m from there on.
+[[assert]]
+check = "max_alt_m"
+max = 1.0
+from_s = 67.75
 
 [[assert]]
 check = "max_motor_cmd"

@@ -574,3 +574,4 @@ marked "not used" was not used on `main` when the log was split
 | Id | Date | Who | Decision (start of the row) |
 |---|---|---|---|
 | DL500 | 2026-12-18 | Worker | Plane take-off and landing (ADR-0060 PN2, PN3): the take-off waits for the throw and climbs out on its heading, a straight or circling landing with a flare, landed detection and disarm, Return descends to `RTL_DESCEND_ALT`, a critical battery returns |
+| DL-new | 2026-12-18 | Worker | Plane navigation fixes after the PX4 comparison: a bounded circle trim holds `NAV_LOITER_RAD`, the landing's ground is home less `FW_LND_HOME_AGL`, the flare's sink law does not balloon; the 90-degree turn is left (PX4's switching, the speed differs) |

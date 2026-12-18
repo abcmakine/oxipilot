@@ -125,6 +125,12 @@ pub(crate) struct PlaneState {
     tko_course_rad: f32,
     /// Where a landing is.
     land: land::Phase,
+    /// The guidance's circle trim (finding 007).
+    circle_trim: guidance::CircleTrim,
+    /// The flare, from its start.
+    flare: land::Flare,
+    /// The flare's pitch this step, rad.
+    flare_pitch_rad: f32,
 }
 
 impl PlaneState {
@@ -139,6 +145,9 @@ impl PlaneState {
             switch_m: 0.0,
             tko_course_rad: f32::NAN,
             land: land::Phase::Off,
+            circle_trim: guidance::CircleTrim::new(),
+            flare: land::Flare::new(),
+            flare_pitch_rad: 0.0,
         }
     }
 
@@ -218,6 +227,7 @@ impl Autopilot {
         if demand.is_none() {
             self.plane.tko_course_rad = f32::NAN;
             self.plane.land = land::Phase::Off;
+            self.plane.circle_trim.reset();
         }
         if drive != Drive::Rest && self.landing() {
             // Landed in a landing: disarm (PX4's disarm after landing).
@@ -294,8 +304,7 @@ impl Autopilot {
                         }
                         nav::Vertical::Flare => {
                             self.plane.alt.reset();
-                            let pitch = land::flare_pitch_rad(&lnd, st.climb_rate_mps());
-                            (n.roll_rad, pitch, 0.0)
+                            (n.roll_rad, self.plane.flare_pitch_rad, 0.0)
                         }
                         nav::Vertical::Height | nav::Vertical::Climbout => {
                             // The navigator's height, at the trim

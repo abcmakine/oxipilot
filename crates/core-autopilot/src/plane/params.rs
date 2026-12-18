@@ -146,14 +146,16 @@ oxi_params::group! {
         pub tko_pitch_min_deg: f32 = 10.0 as "FW_TKO_PITCH_MIN", range -5.0..=45.0, unit "deg";
         /// Plane landing: glide slope of the approach; its sink rate at FW_AIRSPD_TRIM in the descending circle (PX4 FW_LND_ANG)
         pub lnd_ang_deg: f32 = 5.0 as "FW_LND_ANG", range 1.0..=15.0, unit "deg";
-        /// Plane landing: height above home the flare starts at, at least (PX4 FW_LND_FLALT)
+        /// Plane landing: height above the ground the flare starts at, at least (PX4 FW_LND_FLALT)
         pub flalt_m: f32 = 0.5 as "FW_LND_FLALT", range 0.0..=25.0, unit "m";
         /// Plane landing: lowest pitch in the flare (PX4 FW_LND_FL_PMIN)
         pub fl_pmin_deg: f32 = 2.5 as "FW_LND_FL_PMIN", range -5.0..=15.0, unit "deg";
         /// Plane landing: highest pitch in the flare (PX4 FW_LND_FL_PMAX)
         pub fl_pmax_deg: f32 = 15.0 as "FW_LND_FL_PMAX", range 0.0..=45.0, unit "deg";
-        /// Plane landing: sink rate the flare aims for; more sink raises the nose (PX4 FW_LND_FL_SINK)
+        /// Plane landing: sink rate the flare aims for at the ground; more sink raises the nose, a climb lowers it (PX4 FW_LND_FL_SINK)
         pub fl_sink_mps: f32 = 0.25 as "FW_LND_FL_SINK", range 0.0..=2.0, unit "m/s";
+        /// Plane landing: height of home above the ground, where the plane was armed (in the hand for a hand launch, 0 armed on the ground); the landing's ground is home less this when no range sensor sees it (no PX4 equivalent: PX4's home is on the ground)
+        pub home_agl_m: f32 = 1.5 as "FW_LND_HOME_AGL", range 0.0..=10.0, unit "m";
         /// Plane Return: height above home of its circle over home, when the return height is higher (PX4 RTL_DESCEND_ALT)
         pub rtl_descend_alt_m: f32 = 30.0 as "RTL_DESCEND_ALT", range 2.0..=500.0, unit "m";
         /// Plane landed detection: highest ground speed of a landed plane, 0.7 of it without an airspeed sensor (PX4 LNDFW_VEL_XY_MAX)

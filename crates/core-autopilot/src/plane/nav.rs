@@ -141,6 +141,7 @@ impl Autopilot {
         let to = [cur.pos_ned_m.x, cur.pos_ned_m.y];
         let c = match cur.kind {
             SetpointKind::Position => {
+                self.plane.circle_trim.reset();
                 let prev = self.nav.triplet.previous;
                 if prev.valid {
                     guidance::leg(pos, vel, [prev.pos_ned_m.x, prev.pos_ned_m.y], to, &g)
@@ -154,9 +155,13 @@ impl Autopilot {
                 } else {
                     n.loiter_rad_m
                 };
-                guidance::circle(pos, vel, to, r, &g)
+                let step = self.circle_trim_step();
+                guidance::circle(pos, vel, to, r, &g, step)
             }
-            SetpointKind::Takeoff => return Some(self.plane_takeoff(&st, &g)),
+            SetpointKind::Takeoff => {
+                self.plane.circle_trim.reset();
+                return Some(self.plane_takeoff(&st, &g));
+            }
             SetpointKind::Land => return Some(self.plane_landing(&st, &g)),
             SetpointKind::Idle => return None,
         };
@@ -166,6 +171,16 @@ impl Autopilot {
             alt_m: cur.altitude_m(),
             vertical: Vertical::Height,
         })
+    }
+
+    /// This step of the circle's trim ([`guidance::CircleTrim`]): its key
+    /// is the mode, so that a mode change starts it from zero.
+    pub(crate) fn circle_trim_step(&mut self) -> guidance::TrimStep<'_> {
+        guidance::TrimStep {
+            key: f32::from(self.mode as u8),
+            dt_s: self.config.dt_s(),
+            trim: &mut self.plane.circle_trim,
+        }
     }
 
     /// Return's circle over home descends to `RTL_DESCEND_ALT` above home

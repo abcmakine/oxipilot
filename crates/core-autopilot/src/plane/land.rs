@@ -13,15 +13,26 @@
 //!   a circle of `NAV_LOITER_RAD` around the point where Land began,
 //!   sinking at the glide slope's rate at the trim airspeed.
 //! - **The flare**, latched, from [`flare_height_m`] above the ground:
-//!   the motor off, the pitch from the sink rate within `FW_LND_FL_PMIN`
-//!   .. `FW_LND_FL_PMAX` ([`flare_pitch_rad`]), the track kept. PX4 ramps
-//!   its limits in over `FW_LND_FL_TIME`; here the attitude loop's time
-//!   constant is the ramp.
+//!   the motor off, the track kept, the pitch from the sink rate
+//!   ([`Flare`]): the sink it aims for falls with the height, from the
+//!   sink at the flare's start to `FW_LND_FL_SINK` at the ground (an
+//!   exponential flare; PX4 ramps its height rate between the same two
+//!   over `FW_LND_FL_TIME`, and its pitch limits from the start's), and the
+//!   pitch moves from the one at the start by the sink's error, more sink
+//!   nose up, less (or a climb) nose down, so it does not balloon; at
+//!   most `FW_LND_FL_PMAX`, at least `FW_LND_FL_PMIN` unless the start was
+//!   lower.
 //!
-//! The ground is home's height: a plane has no terrain or distance sensor
-//! here, and home is where it was armed (for a hand launch, the hand's
-//! height, so the flare starts that much higher; PX4 takes the landing
-//! point's height the same way).
+//! **The ground** (finding 008 of the PX4 comparison): home less
+//! `FW_LND_HOME_AGL`. Home is where the plane was armed; a plane of this
+//! class is thrown from the hand (ADR-0060 PN2), so home is the hand's
+//! height, about 1.5 m above the ground, and a flare measured from home
+//! started that much too high, floated for 9 s and touched down about
+//! 100 m long. PX4 measures from the landing point's height, which is
+//! home's when its home is on the ground; a mission's Land item here has
+//! no height of its own. A downward range sensor, when it sees the
+//! ground, gives the flare's height instead (PX4's terrain for the
+//! flare).
 
 use core_math::QuatExt as _;
 use core_types::nav::SetpointKind;
@@ -36,9 +47,63 @@ use crate::Autopilot;
 /// s (PX4's `FW_LND_FL_TIME` default; a constant here).
 pub(crate) const FLARE_TIME_S: f32 = 1.0;
 
-/// How much the flare raises the nose per m/s of sink above
-/// `FW_LND_FL_SINK`, rad per m/s.
+/// How much the flare raises the nose per m/s of sink above the sink it
+/// aims for (and lowers it per m/s below), rad per m/s.
 const FLARE_PITCH_PER_MPS: f32 = 0.15;
+
+/// The slowest sink a flare plans with at its start, m/s: the time
+/// constant of its sink stays finite.
+const FLARE_MIN_SINK_MPS: f32 = 0.1;
+
+/// The flare, from its start to the touchdown: what it began with.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Flare {
+    /// The pitch at the start, rad.
+    pub pitch0_rad: f32,
+    /// The time constant of the sink it aims for, s: its height over the
+    /// sink at the start.
+    pub tau_s: f32,
+}
+
+impl Flare {
+    /// Not flaring.
+    pub(crate) const fn new() -> Self {
+        Self {
+            pitch0_rad: 0.0,
+            tau_s: 1.0,
+        }
+    }
+
+    /// A flare that starts `height_m` above the ground at the pitch
+    /// `pitch_rad`, sinking at `sink_mps`. Non-finite values are taken as
+    /// level and as the flare's lowest sink.
+    pub(crate) fn start(pitch_rad: f32, height_m: f32, sink_mps: f32) -> Self {
+        let sink = if sink_mps.is_finite() {
+            sink_mps.max(FLARE_MIN_SINK_MPS)
+        } else {
+            FLARE_MIN_SINK_MPS
+        };
+        let h = if height_m.is_finite() {
+            height_m.max(0.0)
+        } else {
+            0.0
+        };
+        Self {
+            pitch0_rad: if pitch_rad.is_finite() {
+                pitch_rad
+            } else {
+                0.0
+            },
+            tau_s: (h / sink).max(1e-3),
+        }
+    }
+}
+
+impl Default for Flare {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// Where a landing is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -75,22 +140,35 @@ pub(crate) fn flare_height_m(p: &FwLandParams, sink_mps: f32) -> f32 {
     p.flalt_m.max(by_time)
 }
 
-/// The flare's pitch at the climb rate `climb_mps` (up positive), rad:
-/// `FW_LND_FL_PMIN` at `FW_LND_FL_SINK` or less, raised with the sink
-/// beyond it, at most `FW_LND_FL_PMAX`. A NaN climb rate is taken as the
-/// target (the lowest pitch: no stall from a bad reading).
+/// The sink the flare aims for `height_m` above the ground, m/s: the
+/// height over the flare's time constant, at least `FW_LND_FL_SINK`.
 #[must_use]
-pub(crate) fn flare_pitch_rad(p: &FwLandParams, climb_mps: f32) -> f32 {
-    let (lo, hi) = (
-        p.fl_pmin_deg.to_radians(),
-        p.fl_pmax_deg.to_radians().max(p.fl_pmin_deg.to_radians()),
-    );
-    let excess = if climb_mps.is_finite() {
-        (-climb_mps - p.fl_sink_mps).max(0.0)
+pub(crate) fn flare_sink_mps(p: &FwLandParams, f: &Flare, height_m: f32) -> f32 {
+    let h = if height_m.is_finite() {
+        height_m.max(0.0)
     } else {
         0.0
     };
-    (lo + FLARE_PITCH_PER_MPS * excess).clamp(lo, hi)
+    (h / f.tau_s.max(1e-3)).max(p.fl_sink_mps)
+}
+
+/// The flare's pitch `height_m` above the ground at the climb rate
+/// `climb_mps` (up positive), rad: the start's pitch, raised by the sink
+/// beyond [`flare_sink_mps`] and lowered by the sink short of it (a climb
+/// lowers it most), within `FW_LND_FL_PMIN` (or the start's pitch when
+/// lower) and `FW_LND_FL_PMAX`. A NaN climb rate is taken as the target
+/// (no pull-up from a bad reading).
+#[must_use]
+pub(crate) fn flare_pitch_rad(p: &FwLandParams, f: &Flare, height_m: f32, climb_mps: f32) -> f32 {
+    let target = flare_sink_mps(p, f, height_m);
+    let err = if climb_mps.is_finite() {
+        -climb_mps - target
+    } else {
+        0.0
+    };
+    let hi = p.fl_pmax_deg.to_radians();
+    let lo = p.fl_pmin_deg.to_radians().min(f.pitch0_rad).min(hi);
+    (f.pitch0_rad + FLARE_PITCH_PER_MPS * err).clamp(lo, hi)
 }
 
 /// The straight approach's touchdown point from `start` (north, east, m)
@@ -146,8 +224,8 @@ impl Autopilot {
             }
         }
         let p = self.params.fw_lnd;
-        let home = self.nav.home_alt_m;
-        let height = st.altitude_m() - home;
+        let ground = self.landing_ground_m();
+        let height = st.altitude_m() - ground;
         let (cur, prev) = (self.nav.triplet.current, self.nav.triplet.previous);
         let pos = [st.pos_ned_m.x, st.pos_ned_m.y];
         let vel = [st.vel_ned_mps.x, st.vel_ned_mps.y];
@@ -155,6 +233,7 @@ impl Autopilot {
         let from = [prev.pos_ned_m.x, prev.pos_ned_m.y];
         let on_leg = straight && prev.valid;
         let c = if on_leg {
+            self.plane.circle_trim.reset();
             guidance::leg(pos, vel, from, to, g)
         } else {
             let r = if cur.loiter_radius_m.abs() > 0.0 {
@@ -162,13 +241,19 @@ impl Autopilot {
             } else {
                 self.params.fw_nav.loiter_rad_m
             };
-            guidance::circle(pos, vel, to, r, g)
+            let step = self.circle_trim_step();
+            guidance::circle(pos, vel, to, r, g, step)
         };
         let sink = -st.climb_rate_mps();
-        if self.plane.land == Phase::Approach && height < flare_height_m(&p, sink) {
+        // The flare's height: the range sensor's when it sees the ground.
+        let flare_h = self.ground_range_m().unwrap_or(height);
+        if self.plane.land == Phase::Approach && flare_h < flare_height_m(&p, sink) {
             self.plane.land = Phase::Flare;
+            self.plane.flare = Flare::start(st.att.to_euler().y, flare_h, sink);
         }
         if self.plane.land == Phase::Flare {
+            self.plane.flare_pitch_rad =
+                flare_pitch_rad(&p, &self.plane.flare, flare_h, st.climb_rate_mps());
             return Demand {
                 roll_rad: c.roll_rad,
                 alt_m: st.altitude_m(),
@@ -177,8 +262,8 @@ impl Autopilot {
         }
         let alt_m = if on_leg {
             // On the slope, or level until it meets it (never a climb).
-            let entry = prev.altitude_m() - home;
-            home + slope_height_m(pos, from, to, entry).min(height)
+            let entry = prev.altitude_m() - ground;
+            ground + slope_height_m(pos, from, to, entry).min(height)
         } else {
             // The glide slope's sink rate, as AltHold's height error.
             let rate = glide_sink_mps(&p, self.params.fw_att.airspd_trim_mps);
@@ -191,8 +276,14 @@ impl Autopilot {
         }
     }
 
+    /// The height of the landing's ground, m, up positive (the
+    /// estimator's local frame): home less `FW_LND_HOME_AGL`.
+    fn landing_ground_m(&self) -> f32 {
+        self.nav.home_alt_m - self.params.fw_lnd.home_agl_m.max(0.0)
+    }
+
     /// Sets a straight approach up: `previous` the point and height where
-    /// it begins, `current` the touchdown point at home's height, ahead on
+    /// it begins, `current` the touchdown point on the ground, ahead on
     /// the course flown (the heading when too slow to have one).
     fn plane_approach(&mut self, st: &State) {
         let (vn, ve) = (st.vel_ned_mps.x, st.vel_ned_mps.y);
@@ -201,13 +292,13 @@ impl Autopilot {
         } else {
             st.att.to_euler().z
         };
-        let home = self.nav.home_alt_m;
+        let ground = self.landing_ground_m();
         let start = [st.pos_ned_m.x, st.pos_ned_m.y];
-        let td = touchdown_ne(&self.params.fw_lnd, start, course, st.altitude_m() - home);
+        let td = touchdown_ne(&self.params.fw_lnd, start, course, st.altitude_m() - ground);
         let from = self.nav.point(SetpointKind::Position, st.pos_ned_m, st);
         let land = self
             .nav
-            .point(SetpointKind::Land, Vec3::new(td[0], td[1], -home), st);
+            .point(SetpointKind::Land, Vec3::new(td[0], td[1], -ground), st);
         self.nav.triplet.current = from;
         self.nav.set_current(land);
     }
@@ -237,20 +328,45 @@ mod tests {
     }
 
     #[test]
-    fn the_flare_raises_the_nose_with_the_sink_within_its_limits() {
-        let lo = P.fl_pmin_deg.to_radians();
+    fn the_flare_aims_for_a_sink_that_falls_with_the_height() {
+        // Started 1 m up sinking at 1 m/s: 1 s.
+        let f = Flare::start(0.05, 1.0, 1.0);
+        assert!((flare_sink_mps(&P, &f, 1.0) - 1.0).abs() < 1e-6);
+        assert!((flare_sink_mps(&P, &f, 0.5) - 0.5).abs() < 1e-6);
+        // Near the ground: FW_LND_FL_SINK.
+        assert_eq!(flare_sink_mps(&P, &f, 0.1), P.fl_sink_mps);
+        assert_eq!(flare_sink_mps(&P, &f, f32::NAN), P.fl_sink_mps);
+        // A start with no sink or a NaN one still has a finite constant.
+        assert!(Flare::start(0.0, 1.0, 0.0).tau_s.is_finite());
+        assert!(Flare::start(f32::NAN, f32::NAN, f32::NAN).tau_s.is_finite());
+    }
+
+    #[test]
+    fn the_flare_raises_the_nose_with_the_sink_and_lowers_it_in_a_climb() {
+        let pitch0 = 4f32.to_radians();
+        let f = Flare::start(pitch0, 1.0, 1.0);
         let hi = P.fl_pmax_deg.to_radians();
-        // At the target sink or climbing: the lowest flare pitch.
-        assert_eq!(flare_pitch_rad(&P, -P.fl_sink_mps), lo);
-        assert_eq!(flare_pitch_rad(&P, 1.0), lo);
+        // On its sink: the start's pitch.
+        assert!((flare_pitch_rad(&P, &f, 1.0, -1.0) - pitch0).abs() < 1e-6);
         // Sinking faster: nose up, more with more sink.
-        let a = flare_pitch_rad(&P, -0.8);
-        let b = flare_pitch_rad(&P, -1.2);
-        assert!(lo < a && a < b && b <= hi, "{a} {b}");
+        let a = flare_pitch_rad(&P, &f, 0.5, -0.8);
+        let b = flare_pitch_rad(&P, &f, 0.5, -1.2);
+        assert!(pitch0 < a && a < b && b <= hi, "{a} {b}");
         // Never past the highest, whatever the sink.
-        assert_eq!(flare_pitch_rad(&P, -50.0), hi);
+        assert_eq!(flare_pitch_rad(&P, &f, 0.5, -50.0), hi);
+        // Climbing: below the start's pitch, no balloon.
+        assert!(flare_pitch_rad(&P, &f, 1.0, 0.3) < pitch0);
         // A bad reading is not a reason to pull up.
-        assert_eq!(flare_pitch_rad(&P, f32::NAN), lo);
+        assert!(flare_pitch_rad(&P, &f, 1.0, f32::NAN) <= pitch0);
+    }
+
+    #[test]
+    fn the_flare_goes_below_its_lowest_pitch_only_from_a_lower_start() {
+        let lo = P.fl_pmin_deg.to_radians();
+        let f = Flare::start(lo + 0.05, 1.0, 1.0);
+        assert_eq!(flare_pitch_rad(&P, &f, 1.0, 5.0), lo);
+        let low = Flare::start(lo - 0.05, 1.0, 1.0);
+        assert!((flare_pitch_rad(&P, &low, 1.0, 5.0) - (lo - 0.05)).abs() < 1e-6);
     }
 
     #[test]
