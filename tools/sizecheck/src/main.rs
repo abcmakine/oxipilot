@@ -20,7 +20,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sizecheck::{STACK_MIN_B, region_length, sections, stack_room, usage};
+use sizecheck::{STACK_MIN_B, cpu_only_length, region_length, sections, stack_room, usage};
 
 const USAGE: &str = "usage: sizecheck --elf E (--memory-x M | --mcu T --region R [--memory-x M]) [--label L] [--stack]";
 
@@ -122,9 +122,14 @@ fn main() -> ExitCode {
         }
         None => format!("ram {} B (placed by its linker script)", used.ram),
     };
+    // The CPU-only region's fill (the linker refuses an overflow).
+    let cpu_text = match memory_x.as_deref().and_then(cpu_only_length) {
+        Some(len) if used.cpu_only > 0 => format!("   cpu-only {} / {len} B", used.cpu_only),
+        _ => String::new(),
+    };
     over |= used.flash > flash_max;
     println!(
-        "{label}: flash {} / {flash_max} B ({} B free)   {ram}{stack_text}",
+        "{label}: flash {} / {flash_max} B ({} B free)   {ram}{stack_text}{cpu_text}",
         used.flash,
         i128::from(flash_max) - i128::from(used.flash)
     );

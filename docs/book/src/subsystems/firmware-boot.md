@@ -138,8 +138,30 @@ code branches on a chip name. The point is the stack: on the F405
 it is what the 128 KB SRAM leaves above `.uninit`, and with the NN door
 (ADR-0054) it had shrunk to about 19 KB and overflowed into `.bss` at
 boot; with the two rings in CCM it is about 43 KB (GEPRC F405, 2026-12-03).
-A new static goes there only if it is zero-initialised and no DMA ever
-reads or writes it (an SPI, UART, ADC or timer DMA cannot reach CCM).
+
+A CPU-only static whose initial value is not all zero (an enum
+placeholder, an `Option` whose `None` is a niche) takes the input section
+`.data.oxi_cpu.*` instead (DL499): a second output section,
+`.oxi_cpu_data`, in the same region, loaded from FLASH right after
+`.data`'s image; `__pre_init` copies it from `__sioxi_cpu_data` to
+`__soxi_cpu_data..__eoxi_cpu_data` before it zeroes `.oxi_cpu_bss`. Today
+the log's step queue `log::feed::STEPS` (13.6 KB, the control interrupt
+pushes, `log_encoder` pops) and the plans' storage `plans::STORAGE`
+(15 KB, sized by the table's `[plans]`; the plan medium is written from
+encoded copies on the stack) are there: with the rings, 53 220 of the
+F405's 65 536 B of CCM, and 28.6 KB more SRAM for the stack (the plane
+fixture `example-wing` went from 33 KB of stack to 61 KB). The flash
+image is the same size: the bytes moved from `.data`'s image to
+`.oxi_cpu_data`'s, and the `size` gate counts both in flash. Its line
+prints the region's fill (`cpu-only N / 65536 B`); an overflow is a link
+error. The control state `shared::CTRL` (11.5 KB) stays in SRAM: it holds
+the driver handles (IMU, motors, watchdog), and a later driver that hands
+one of its buffers to a DMA must not find it in CCM.
+
+A new static goes there only if no DMA ever reads or writes it (an SPI,
+UART, ADC or timer DMA cannot reach CCM, nor can the F4's bidirectional
+DShot capture or the UART receive rings), and not into the step's own
+state without measuring that the region still fits.
 
 Inside `platform-embassy` the family is a module boundary that keeps every
 module path, one family per folder (DL476): the modules whose IP differs

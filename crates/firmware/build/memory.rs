@@ -84,17 +84,26 @@ pub(super) fn generated_memory_x(
 
 /// The region the MCU table offers for CPU-only statics (ADR-0058 RC1,
 /// `oxi_board::mcu::place` with `Need::CpuOnly`; DL401) added to
-/// `memory.x`: its line in the MEMORY block, and an output section there
-/// that takes the CPU-only statics (input sections `.bss.oxi_cpu.*`, see
-/// `src/log.rs`). It is inserted before cortex-m-rt's `.bss`, so its
-/// pattern is matched first; cortex-m-rt does not zero it, the start-up
-/// does (`src/targets/stm32/handover.rs`, `__soxi_cpu_bss..__eoxi_cpu_bss`). On an MCU
-/// that offers no spare CPU-only region those statics fall into `.bss`
-/// like any other and the two symbols are equal: nothing to zero.
+/// `memory.x`: its line in the MEMORY block, and two output sections
+/// there that take the CPU-only statics: `.oxi_cpu_data` the ones with an
+/// initial value (input sections `.data.oxi_cpu.*`, `src/log/feed.rs`,
+/// `src/plans.rs`; DL499), loaded from FLASH right after `.data`'s
+/// image, and `.oxi_cpu_bss` the all-zero ones (`.bss.oxi_cpu.*`,
+/// `src/log/ring.rs`). They are inserted before cortex-m-rt's `.bss`, so
+/// their patterns are matched before `.data.*` and `.bss.*`; cortex-m-rt
+/// neither copies nor zeroes them, the start-up does
+/// (`src/targets/stm32/handover.rs`: `__sioxi_cpu_data` to
+/// `__soxi_cpu_data..__eoxi_cpu_data`, then `__soxi_cpu_bss..__eoxi_cpu_bss`
+/// zeroed). On an MCU that offers no spare CPU-only region those statics
+/// fall into `.data` and `.bss` like any other and each pair of symbols is
+/// equal: nothing to copy or zero.
 pub(super) fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: &str) -> String {
     use oxi_board::mcu::{Need, Placed, place};
     let Placed::Region(r) = place(table, Need::CpuOnly) else {
-        return format!("{text}\n__soxi_cpu_bss = 0;\n__eoxi_cpu_bss = 0;\n");
+        return format!(
+            "{text}\n__soxi_cpu_data = 0;\n__eoxi_cpu_data = 0;\n__sioxi_cpu_data = 0;\n\
+             __soxi_cpu_bss = 0;\n__eoxi_cpu_bss = 0;\n"
+        );
     };
     let end = text
         .find("MEMORY")
@@ -109,9 +118,13 @@ pub(super) fn with_cpu_statics(table: &oxi_board::mcu::McuDef, mcu: &str, text: 
     t.push_str(&text[end..]);
     let _ = write!(
         t,
-        "\nSECTIONS\n{{\n  .oxi_cpu_bss (NOLOAD) : ALIGN(4)\n  {{\n    \
+        "\nSECTIONS\n{{\n  .oxi_cpu_data : ALIGN(4)\n  {{\n    \
+         __soxi_cpu_data = .;\n    *(.data.oxi_cpu.*);\n    . = ALIGN(4);\n    \
+         __eoxi_cpu_data = .;\n  }} > {0} AT > FLASH\n  \
+         __sioxi_cpu_data = LOADADDR(.oxi_cpu_data);\n  \
+         .oxi_cpu_bss (NOLOAD) : ALIGN(4)\n  {{\n    \
          __soxi_cpu_bss = .;\n    *(.bss.oxi_cpu.*);\n    . = ALIGN(4);\n    \
-         __eoxi_cpu_bss = .;\n  }} > {}\n}}\nINSERT BEFORE .bss;\n",
+         __eoxi_cpu_bss = .;\n  }} > {0}\n}}\nINSERT BEFORE .bss;\n",
         r.name
     );
     t

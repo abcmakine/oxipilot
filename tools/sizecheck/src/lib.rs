@@ -4,17 +4,29 @@
 //! and RAM regions of a linker `memory.x`, or a region of an MCU table's
 //! `[boot_layout]`.
 //!
-//! Flash is the vector table, code, read-only data and the initial image
-//! of `.data`; static RAM is `.data`, `.bss` and `.uninit` (the stack is
-//! not counted: it takes what the link leaves). These are the sums the
+//! Flash is the vector table, code, read-only data and the initial images
+//! of `.data` and `.oxi_cpu_data`; static RAM is `.data`, `.bss` and
+//! `.uninit` (the stack is not counted: it takes what the link leaves).
+//! The CPU-only statics the link puts in a region of their own
+//! (`.oxi_cpu_data`, `.oxi_cpu_bss`: the F405's CCM RAM, DL401, DL499)
+//! are counted apart; the linker refuses an image whose region overflows. These are the sums the
 //! gates computed with `llvm-size -A` and awk before this tool.
 
 use std::fmt;
 
 /// Sections whose bytes are stored in flash.
-pub const FLASH_SECTIONS: &[&str] = &[".vector_table", ".text", ".rodata", ".data"];
+pub const FLASH_SECTIONS: &[&str] = &[
+    ".vector_table",
+    ".text",
+    ".rodata",
+    ".data",
+    ".oxi_cpu_data",
+];
 /// Sections whose bytes take static RAM.
 pub const RAM_SECTIONS: &[&str] = &[".data", ".bss", ".uninit"];
+/// Sections in the MCU table's spare CPU-only region (empty, or absent,
+/// on an MCU without one: there they are part of `.data` and `.bss`).
+pub const CPU_ONLY_SECTIONS: &[&str] = &[".oxi_cpu_data", ".oxi_cpu_bss"];
 
 /// The least RAM the stack must have after the static data, in bytes
 /// (the `size` gate's stack-room check). The firmware has no
@@ -46,6 +58,8 @@ pub struct Usage {
     pub flash: u64,
     /// Bytes of static RAM.
     pub ram: u64,
+    /// Bytes in the spare CPU-only region (not in `ram`).
+    pub cpu_only: u64,
 }
 
 /// Sums [`FLASH_SECTIONS`] and [`RAM_SECTIONS`] over an ELF's sections.
@@ -61,6 +75,7 @@ pub fn usage(sections: &[Section]) -> Usage {
     Usage {
         flash: sum(FLASH_SECTIONS),
         ram: sum(RAM_SECTIONS),
+        cpu_only: sum(CPU_ONLY_SECTIONS),
     }
 }
 
@@ -177,6 +192,18 @@ pub fn sections(b: &[u8]) -> Result<Vec<Section>, ElfError> {
     Ok(out)
 }
 
+/// The length of the region the firmware's build adds for the CPU-only
+/// statics (its MEMORY line carries the comment `CPU-only statics`,
+/// `crates/firmware/build/memory.rs`); `None` without one.
+#[must_use]
+pub fn cpu_only_length(memory_x: &str) -> Option<u64> {
+    let line = memory_x
+        .lines()
+        .find(|l| l.contains("/* CPU-only statics */"))?;
+    let name = line.split_once(':')?.0.split_whitespace().next_back()?;
+    region_length(memory_x, name)
+}
+
 /// The `LENGTH` of a region of a linker `MEMORY` block (`FLASH : ORIGIN =
 /// 0x08010000, LENGTH = 0x90000`). Numbers are hex or decimal,
 /// with an optional `K` or `M` suffix. `None`: no such region.
@@ -286,6 +313,13 @@ mod tests {
     }
 
     #[test]
+    fn the_cpu_only_region_is_the_one_the_build_marks() {
+        let m = "MEMORY\n{\n  FLASH : ORIGIN = 0x08010200, LENGTH = 0x8fe00\n  RAM   : ORIGIN = 0x20000000, LENGTH = 128K\n  CCMRAM : ORIGIN = 0x10000000, LENGTH = 0x10000  /* CPU-only statics */\n}\n";
+        assert_eq!(cpu_only_length(m), Some(0x10000));
+        assert_eq!(cpu_only_length(F405), None);
+    }
+
+    #[test]
     fn a_stack_region_of_its_own_counts_whole() {
         let m = "MEMORY\n{\n  FLASH : ORIGIN = 0x08020000, LENGTH = 0xa0000\n  RAM   : ORIGIN = 0x24000000, LENGTH = 0x80000\n  DTCM : ORIGIN = 0x20000000, LENGTH = 0x20000\n}\n_stack_start = ORIGIN(DTCM) + LENGTH(DTCM);\n_stack_end = ORIGIN(DTCM);\n";
         assert_eq!(stack_room(m, 0x70000), Some(0x20000));
@@ -319,7 +353,31 @@ mod tests {
             u,
             Usage {
                 flash: 116,
-                ram: 60
+                ram: 60,
+                cpu_only: 0
+            }
+        );
+    }
+
+    #[test]
+    fn cpu_only_statics_count_apart_from_ram_and_their_image_in_flash() {
+        let s = |n: &str, size| Section {
+            name: n.into(),
+            size,
+        };
+        let u = usage(&[
+            s(".text", 100),
+            s(".data", 2),
+            s(".bss", 50),
+            s(".oxi_cpu_data", 30),
+            s(".oxi_cpu_bss", 400),
+        ]);
+        assert_eq!(
+            u,
+            Usage {
+                flash: 132,
+                ram: 52,
+                cpu_only: 430
             }
         );
     }
