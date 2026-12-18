@@ -1,7 +1,7 @@
 # Firmware — notes for a session working here
 
-Outside the main workspace: build from this folder. `src/link.rs` (900
-lines) is searched, not read whole.
+Outside the main workspace: build from this folder. `src/link.rs` (the loop,
+about 670 lines) is searched, not read whole.
 
 Layout (DL478): three crate roots build from `src/`, each a list of
 the modules its image carries and nothing else: `main.rs`
@@ -21,8 +21,8 @@ mounts its target's folder as `crate::target`:
 - `targets/k3/`: `mod.rs` (boot, loop, `main`), `transport.rs` (RPMsg),
   `reset.rs`, `imu_i2c.rs`, `log_host.rs` (the log's RPMsg endpoint).
 
-The shared topics stay at `src/`: `link.rs` (the MAVLink link loop,
-stream, log, parameters), `commands.rs` (`COMMAND_LONG`), `telemetry.rs`
+The shared topics stay at `src/`: `link.rs` (the MAVLink link loop;
+its stream, log download, parameters and frame in `link/`), `commands.rs` (`COMMAND_LONG`), `telemetry.rs`
 (heartbeat, `SYS_STATUS`, status texts), `control.rs` (the step's body),
 `boot.rs` (boot codes, loop rate, platform fault), `install.rs` (image
 check, control state), `sensors.rs` (H7 and K3 sensor bring-up),

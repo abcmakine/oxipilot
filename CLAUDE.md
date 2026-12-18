@@ -33,10 +33,9 @@ Context is the cost: every turn re-reads the whole session. So:
    `commands`, `telemetry`, `log`, `motors` at the root). One file per topic: `ls` the folder, it is the list.
    One writer per file at a time (DL354).
 4. **Read narrowly.** Search first, then read the lines around the hit.
-   Never read whole: `crates/core-autopilot/src/lib.rs` (1150 lines),
-   `crates/core-estimator/src/lib.rs` (1250) and its `tests.rs` (1500),
-   `log.rs`
-   (1400) and `link.rs` (900), `docs/work-packages.md` (4250),
+   Never read whole: `crates/core-autopilot/src/lib.rs` (1000 lines),
+   any file over about 600 lines (outline it with a search first),
+   `docs/work-packages.md` (4250),
    `docs/plan/project-plan.md`, and the ADRs over 900 lines (0024, 0031,
    0033, 0041, 0042: read the section the brief names, found by its
    heading). A decision-log row is read by its id: the rows are in
