@@ -13,7 +13,8 @@ file per hundred ids (DL294):
 [`dl-100-199.md`](decisions/dl-100-199.md),
 [`dl-200-299.md`](decisions/dl-200-299.md),
 [`dl-300-399.md`](decisions/dl-300-399.md),
-[`dl-400-499.md`](decisions/dl-400-499.md). To read one row, search its id
+[`dl-400-499.md`](decisions/dl-400-499.md),
+[`dl-500-599.md`](decisions/dl-500-599.md). To read one row, search its id
 in that folder: `grep -h "^| DL155 " docs/decisions/*.md`.
 
 **Who decides.** Until 2026-11-21 every design question and every merge was
@@ -562,4 +563,14 @@ marked "not used" was not used on `main` when the log was split
 | DL497 | 2026-12-18 | Worker | Plane navigation (ADR-0060 PN1): NPFG-shaped guidance on the ground velocity, Hold/Mission/Return as circles and legs through the navigator profile, RC loss with a position to Return |
 | DL498 | 2026-12-18 | Worker | `logdec` and `replay` are built with the plane class, so a plane log decodes and replays (it was refused as "a header does not decode") |
 | DL499 | 2026-12-18 | Worker | CPU-only statics with an initial value (`.data.oxi_cpu.*`) go to the CPU-only region, copied at start-up; the F405 log step queue and plans storage move to CCM (+28.6 KB stack) |
-| DL-new | 2026-12-18 | Worker | Plane take-off and landing (ADR-0060 PN2, PN3): the take-off waits for the throw and climbs out on its heading, a straight or circling landing with a flare, landed detection and disarm, Return descends to `RTL_DESCEND_ALT`, a critical battery returns |
+
+## DL500 to DL599: [`decisions/dl-500-599.md`](decisions/dl-500-599.md)
+
+| Id | Date | Who | Decision (start of the row) |
+|---|---|---|---|
+
+## DL500 to DL599: [`decisions/dl-500-599.md`](decisions/dl-500-599.md)
+
+| Id | Date | Who | Decision (start of the row) |
+|---|---|---|---|
+| DL500 | 2026-12-18 | Worker | Plane take-off and landing (ADR-0060 PN2, PN3): the take-off waits for the throw and climbs out on its heading, a straight or circling landing with a flare, landed detection and disarm, Return descends to `RTL_DESCEND_ALT`, a critical battery returns |
