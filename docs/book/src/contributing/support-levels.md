@@ -33,6 +33,6 @@ written when no firmware existed for it, from another project's board
 definition and a read-only USB read of the board; by DL290 it is derived
 again from PX4's board support and bench measurement. The Crazyflie is set
 aside (DL296).
-`boards/example-f405.toml` is an example. `boards/cube-orange-plus.toml`
+`boards/example-f405.toml` is an example; `boards/example-wing.toml` is an invented F405 plane board, the gates' plane image (DL496). `boards/cube-orange-plus.toml`
 (STM32H757) is the same kind of data, kept for the dual-core work, with no
 such board on the bench. `boards/kakute-h7.toml` (Holybro Kakute H7, STM32H743) is written from PX4's configuration for the board and has not run yet (`docs/bench/kakute-h7.md`).

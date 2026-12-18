@@ -566,8 +566,9 @@ rewrites every board's baseline; `HOTPATH_WRITE="cube-orange ..."`
 rewrites only the boards named. Commit them in the same PR and say there what grew
 and what it costs a step, ideally with the board's worst-step line.
 
-Every board file that builds is checked (four today: `crazyflie-2-1`,
-`cube-orange`, `example-f405`, `geprc-f405-hd`). A new board brings its
+Every board file that builds is checked (`crazyflie-2-1`,
+`cube-orange`, `example-f405`, `example-wing` (the plane fixture),
+`geprc-f405-hd`, `kakute-h7`). A new board brings its
 baseline, written once with `HOTPATH_WRITE=<board>`; until then the gate
 fails for it. A board whose MCU has no firmware feature yet is reported
 and skipped.
@@ -578,6 +579,37 @@ worst-step line (status slot 14, `worst <us> @<s>s i.. a.. l.. m..`: the
 IMU read, `Autopilot::step`, the log feed and the motor segment, in us)
 and the load line (slot 16). The B11 regression read `m75..79` there
 against `m46..54`.
+
+## Stack high-water mark
+
+The `size` gate checks that the stack has at least `STACK_MIN_B` (32 KiB)
+after the static data; that figure was a guess. The firmware measures
+the real worst case (DL496), on the STM32 images (F4 and H7):
+
+- **Paint.** cortex-m-rt's feature `paint-stack` fills the whole stack
+  region, `_stack_end` (the end of static RAM; on the H7 the start of
+  DTCM, the stack's own region) to `_stack_start` (the initial stack
+  pointer), with `0xCCCCCCCC` at reset, before `.data` is copied and
+  before any Rust code runs. No code of ours writes it.
+- **Scan.** The task `stack` (`src/targets/stm32/stack.rs`, on the
+  control core's I/O executor, never in the control interrupt) wakes
+  every 100 ms and reads at most 256 words (1 KiB), upward from the
+  bottom, until the first word that is not paint or the mark the last
+  pass found. A pass ends there and publishes the deepest use; the next
+  starts at the bottom again and reads only below the mark, since the
+  paint never comes back. A pass over 32 KiB of untouched stack takes
+  about three seconds. A word the program happens to write with the
+  paint's value reads as untouched: the mark can be low by that word.
+- **Report.** `stack peak N B of M B, K B free` in the status text
+  rotation (a slot after the optional lines; a warning under 2 KiB
+  free), and once whenever the peak grows. Bench checks GP29 (GEPRC) and
+  CO21 (Cube) read it after 5 minutes armed and after a log download;
+  `STACK_MIN_B` is then set from those figures with its margin.
+
+Not on the K3 (its start is not cortex-m-rt's; `oxi_stack_paint` is not
+set there) and not on the H757's M4 image (no link to report on). The
+flight log carries no stack record: its only generic record, `NOTE`,
+means "the log is not every step from here" and stops a replay.
 
 ## Measured cost (GEPRC F405, 168 MHz)
 

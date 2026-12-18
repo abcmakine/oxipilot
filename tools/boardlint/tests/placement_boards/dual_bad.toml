@@ -11,7 +11,7 @@ uid = "dual-bad"
 control = "m7"
 
 [placement.m7]
-io = ["usb", "usb_rx", "bdshot", "rc", "hover_save", "log_encoder", "battery"]
+io = ["usb", "usb_rx", "bdshot", "rc", "hover_save", "log_encoder", "stack", "battery"]
 thread = ["log_writer"]
 
 [placement.m4]

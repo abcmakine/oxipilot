@@ -24,7 +24,7 @@ oxi-log = { path = "../log" }
 core-estimator = { path = "../core-estimator" }
 oxi-bus = { path = "../bus" }
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
-cortex-m-rt = "0.7"
+cortex-m-rt = { version = "0.7", features = ["paint-stack"] }  # the stack high-water mark (src/targets/stm32/stack.rs)
 embassy-stm32 = { version = "0.6.0", features = ["time-driver-tim5", "unstable-pac", "rt"] }  # memory.x is ours (flash layout); the chip comes from an mcu-* feature
 embassy-time = "0.5.1"
 embassy-sync = "0.8.0"
