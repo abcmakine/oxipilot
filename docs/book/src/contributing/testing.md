@@ -24,8 +24,8 @@ Every crate tests itself on the host. Where they are:
 - **Core:** `crates/core-autopilot/src/tests/<topic>.rs`, one file per
   topic (arming, failsafe, calibration, rc, land, manual, ...; the largest
   set; `tests/mod.rs` keeps the shared helpers and the `step()` contract
-  tests: the first step, time going backwards, determinism), `params.rs` (table
-  rules), `crates/core-estimator/src/tests.rs` (Jacobians against numeric
+  tests: the first step, time going backwards, determinism), `params/tests.rs` (table
+  rules), `crates/core-estimator/src/tests/` (one file per topic: Jacobians against numeric
   derivatives, the rate split against the per-sample filter, health),
   `crates/core-math/src/tests.rs`, and tests inside `core-control`,
   `core-allocation`, `core-compliance`, `core-mission`, `core-types`.

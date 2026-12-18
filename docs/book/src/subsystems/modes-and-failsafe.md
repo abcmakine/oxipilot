@@ -823,7 +823,7 @@ an edge and the verdict stays outside, so at take-off, still outside,
 the configured action is forced as on a fresh breach in the air (and the
 backup fence escalates it from then on); with the action Warn nothing is
 forced. Tests: `a_breach_first_seen_on_the_ground_is_acted_on_at_take_off`,
-`a_warn_only_fence_does_not_act_at_take_off_either` (`tests/fence.rs`).
+`a_warn_only_fence_does_not_act_at_take_off_either` (`tests/fence/plan.rs`).
 
 **When the action does not bring the vehicle back** (ADR-0035
 amendment D7c, review item F2). At the breach the compliance module sets
@@ -881,7 +881,7 @@ action:
 
 The yaw stick turns the vehicle in all of them. A suspected touchdown
 (the landing's confirm time running, `landing_since`) ends the nudge: it
-yields to the touchdown handling. Tests (`tests/fence.rs`):
+yields to the touchdown handling. Tests (`tests/fence/setpoints.rs`):
 `a_forced_landing_can_be_nudged_sideways_but_not_further_out`,
 `the_nudge_yields_to_a_suspected_touchdown_and_needs_the_transmitter`,
 `return_is_nudged_in_its_descent_and_sideways_only_in_a_forced_cruise`;

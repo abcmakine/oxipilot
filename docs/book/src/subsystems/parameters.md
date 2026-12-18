@@ -84,7 +84,7 @@ settings until PM3 removes it.
 - **The fixture** `crates/params/tests/fixtures/core-table-pm1.oxp` is
   today's core table (100 parameters, format 2) with every value moved off
   its default, as `ParamSet` saved it before the move. It is frozen; a
-  test in `crates/core-autopilot/src/params.rs` loads it into the
+  test in `crates/core-autopilot/src/params/tests.rs` loads it into the
   composed table and checks every value against the image's entry.
 
 ## Storage format
@@ -312,7 +312,7 @@ erased.
   (those only the operator's Save replaces), and erasing an older slot of
   ours gives up the fallback to it. The firmware calls it from PS3 on.
 
-Tests (`crates/params/src/store/tests.rs`): a fake medium obeying NOR
+Tests (`crates/params/src/store/tests.rs` and `store/tests/`, one file per topic): a fake medium obeying NOR
 rules, with a 4- or 32-byte unit and with or without ECC (a torn unit
 does not read), cuts the power at every erase and every unit of a save, leaving
 the interrupted word half or partly programmed or the sector partly

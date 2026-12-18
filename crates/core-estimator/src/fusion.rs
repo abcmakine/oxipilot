@@ -3,7 +3,7 @@
 //! pseudo-measurements at rest, GNSS position and velocity, the rotor
 //! drag; each one's Jacobian rows (the crate's documentation derives
 //! them). The scalar update they all go through is the filter's own
-//! (`fuse_scalar` in `lib.rs`).
+//! (`fuse_scalar` in `scalar.rs`).
 
 use crate::*;
 

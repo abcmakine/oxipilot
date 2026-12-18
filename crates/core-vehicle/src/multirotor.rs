@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//! Multirotor physical parameters: the reference vehicles, the
+//! propeller-size law, the motor curve and the effectiveness matrix.
+
+use crate::*;
+
+/// Multirotor physical parameters (the reference is a 2 kg quad X).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct MultirotorParams {
+    /// Frame geometry.
+    pub frame: Frame,
+    /// Mass, kg.
+    pub mass_kg: f32,
+    /// Principal moments of inertia (diagonal), kg·m².
+    pub inertia_kgm2: Vec3,
+    /// Distance from the centre to a motor, m.
+    pub arm_m: f32,
+    /// Thrust of a single motor at full throttle, N. Thrust is proportional to the square of the command.
+    pub max_thrust_n: f32,
+    /// Yaw moment / thrust ratio, m.
+    pub yaw_moment_per_thrust_m: f32,
+    /// First-order time constant of motor speed, s.
+    pub motor_tau_s: f32,
+    /// Linear drag proportional to air-relative speed (body horizontal
+    /// axes), N/(m/s). When GNSS is absent the estimator uses this as speed
+    /// information (drag fusion).
+    pub drag_ns_per_m: f32,
+}
+
+impl MultirotorParams {
+    /// 2 kg class X-quad (thrust/weight ≈ 2.4).
+    #[must_use]
+    pub const fn quad_x_2kg() -> Self {
+        Self {
+            frame: Frame::QuadX,
+            mass_kg: 2.0,
+            inertia_kgm2: Vec3::new(0.02, 0.02, 0.04),
+            arm_m: 0.25,
+            max_thrust_n: 12.0,
+            yaw_moment_per_thrust_m: 0.016,
+            motor_tau_s: 0.03,
+            drag_ns_per_m: 0.1,
+        }
+    }
+
+    /// The reference vehicle on another frame (same motors, mass and arm;
+    /// the core learns the real thrust in flight).
+    #[must_use]
+    pub const fn reference_on(frame: Frame) -> Self {
+        let mut p = Self::quad_x_2kg();
+        p.frame = frame;
+        p
+    }
+
+    /// The 5-inch class quad X (0.65 kg, 225 mm motor to motor, 2306-class
+    /// motors), the smaller anchor of [`Self::for_prop`]. Typical parts,
+    /// **not measured** on a vehicle: inertia (0.0016, 0.0018, 0.0030)
+    /// kg·m² (four 33 g motor-propeller pairs at the arm, a 180 g battery
+    /// above the centre, frame and electronics), 10 N per motor at full
+    /// command, yaw moment per thrust 0.009 m (`C_Q / C_T · D` of a 5-inch
+    /// propeller), motor time constant 20 ms. The simulator's
+    /// `sim_vehicles::QuadParams::quad_5inch` is the same vehicle.
+    #[must_use]
+    pub const fn quad_x_5inch() -> Self {
+        Self {
+            frame: Frame::QuadX,
+            mass_kg: 0.65,
+            inertia_kgm2: Vec3::new(0.0016, 0.0018, 0.0030),
+            arm_m: 0.1125,
+            max_thrust_n: 10.0,
+            yaw_moment_per_thrust_m: 0.009,
+            motor_tau_s: 0.02,
+            drag_ns_per_m: 0.035,
+        }
+    }
+
+    /// The nano class quad X (ADR-0024 D3): a brushed quad of about 30 g
+    /// with 45 mm propellers ([`Self::NANO_PROP_IN`]) on coreless 7x16
+    /// motors, 92 mm motor to motor. The anchor of [`Self::for_prop`] below
+    /// [`Self::NANO_CLASS_BELOW_IN`]. Published numbers for this class,
+    /// **not measured** on a vehicle (ADR-0024 section 9: S5, S26, S27):
+    /// mass 30 g, arm 46 mm, inertia (1.66e-5, 1.66e-5, 2.93e-5) kg·m²,
+    /// 0.15 N per motor at full duty (the thrust-stand table's 57.9 g for
+    /// the vehicle at 93.75 %; slightly under, the safe side), yaw moment
+    /// per thrust 0.006 m, motor time constant 30 ms, drag 0.007 N/(m/s).
+    /// The simulator's `sim_vehicles::QuadParams::quad_nano` is the same
+    /// vehicle. Its roll effectiveness (thrust · arm / Ixx, about 400
+    /// rad/s²) is a thirteenth of what the brushless power law gives at
+    /// 2 inches.
+    #[must_use]
+    pub const fn quad_x_nano() -> Self {
+        Self {
+            frame: Frame::QuadX,
+            mass_kg: 0.030,
+            inertia_kgm2: Vec3::new(1.66e-5, 1.66e-5, 2.93e-5),
+            arm_m: 0.046,
+            max_thrust_n: 0.15,
+            yaw_moment_per_thrust_m: 0.006,
+            motor_tau_s: 0.03,
+            drag_ns_per_m: 0.007,
+        }
+    }
+
+    /// The propeller diameter of [`Self::quad_x_2kg`] for [`Self::for_prop`]:
+    /// its 0.25 m arm is a 10-inch frame.
+    pub const REFERENCE_PROP_IN: f32 = 10.0;
+
+    /// The propeller diameter of [`Self::quad_x_nano`], inches (45 mm).
+    pub const NANO_PROP_IN: f32 = 1.77;
+
+    /// Below this propeller size [`Self::for_prop`] is the nano class
+    /// (brushed coreless motors), inches; from it up the brushless power
+    /// law, whose numbers stay as they were before the class existed.
+    pub const NANO_CLASS_BELOW_IN: f32 = 2.0;
+
+    /// Smallest propeller size the model takes, inches.
+    pub const MIN_PROP_IN: f32 = 1.0;
+
+    /// Mass below which [`Self::rotor_momentum_nms`] reads a model as the
+    /// nano class, kg: the nano law gives at most about 45 g (just under 2
+    /// inches), the brushless law at least 147 g (2 inches).
+    const NANO_CLASS_MAX_KG: f32 = 0.1;
+
+    /// The vehicle model of a multirotor with `prop_in` inch propellers on
+    /// `frame` (ADR-0020 stage a; no longer reaches the control path since
+    /// ADR-0030, which takes no vehicle numbers; kept for the simulation
+    /// and the log header's layout): every quantity follows a power law of
+    /// the propeller size through two anchors, [`Self::quad_x_5inch`] at 5
+    /// inches and the reference at 10, so 5 and 10 give the anchors and
+    /// sizes between them a geometric interpolation (outside, an
+    /// extrapolation; a non-finite value is the 5-inch class). Since
+    /// ADR-0030 the learned quantity is the hover thrust, not a gain on
+    /// this model.
+    ///
+    /// Below [`Self::NANO_CLASS_BELOW_IN`] (ADR-0024 D3) the vehicle is of
+    /// another kind, brushed coreless motors, for which the brushless law
+    /// is about 13 times too strong: the same power law then runs between
+    /// the nano anchor [`Self::quad_x_nano`] at [`Self::NANO_PROP_IN`] and
+    /// the 5-inch anchor, so the class boundary is a step, not a slope
+    /// (`prop_in` is clamped to [`Self::MIN_PROP_IN`]..30).
+    #[must_use]
+    pub fn for_prop(frame: Frame, prop_in: f32) -> Self {
+        let d = if prop_in.is_finite() {
+            prop_in.clamp(Self::MIN_PROP_IN, 30.0)
+        } else {
+            5.0
+        };
+        let (a, b, x) = if d < Self::NANO_CLASS_BELOW_IN {
+            // x = 0 at the nano size, 1 at 5 inches.
+            let x = libm::logf(d / Self::NANO_PROP_IN) / libm::logf(5.0 / Self::NANO_PROP_IN);
+            (Self::quad_x_nano(), Self::quad_x_5inch(), x)
+        } else {
+            // x = 0 at 5 inches, 1 at 10.
+            (
+                Self::quad_x_5inch(),
+                Self::quad_x_2kg(),
+                libm::log2f(d / 5.0),
+            )
+        };
+        let law = |small: f32, big: f32| {
+            if x == 0.0 {
+                small
+            } else if x == 1.0 {
+                big
+            } else {
+                small * libm::powf(big / small, x)
+            }
+        };
+        Self {
+            frame,
+            mass_kg: law(a.mass_kg, b.mass_kg),
+            inertia_kgm2: Vec3::new(
+                law(a.inertia_kgm2.x, b.inertia_kgm2.x),
+                law(a.inertia_kgm2.y, b.inertia_kgm2.y),
+                law(a.inertia_kgm2.z, b.inertia_kgm2.z),
+            ),
+            arm_m: law(a.arm_m, b.arm_m),
+            max_thrust_n: law(a.max_thrust_n, b.max_thrust_n),
+            yaw_moment_per_thrust_m: law(a.yaw_moment_per_thrust_m, b.yaw_moment_per_thrust_m),
+            motor_tau_s: law(a.motor_tau_s, b.motor_tau_s),
+            drag_ns_per_m: law(a.drag_ns_per_m, b.drag_ns_per_m),
+        }
+    }
+
+    /// Number of motors.
+    #[must_use]
+    pub const fn motors(&self) -> usize {
+        self.frame.motors()
+    }
+
+    /// Angular momentum of one rotor (motor bell and propeller) at full
+    /// command, `J_r · Ω_max`, N·m·s: what a rotor's spin-up pushes the
+    /// frame with (ADR-0020 stage b). Not a field (the vehicle is in the
+    /// log header, whose layout stays): the class is read back from the arm
+    /// length ([`Self::for_prop`] sets it) and the same power law gives
+    /// the momentum through the two anchors, 5-inch 6e-6 kg·m² at 3300
+    /// rad/s and 10-inch 5.5e-5 kg·m² at 1000 rad/s (typical parts, not
+    /// measured; about `D^1.5`). A nonsense arm gives the 5-inch value.
+    ///
+    /// A nano class model (mass under [`Self::NANO_CLASS_MAX_KG`], what
+    /// [`Self::for_prop`] gives below 2 inches) runs the law between the
+    /// nano anchor, 6e-8 kg·m² (45 mm propeller and coreless rotor) at 2600
+    /// rad/s (typical parts, not measured), and the 5-inch one: its arm
+    /// overlaps the brushless law's extrapolated arms, its mass does not.
+    #[must_use]
+    pub fn rotor_momentum_nms(&self) -> f32 {
+        const NANO: f32 = 6.0e-8 * 2600.0;
+        const SMALL: f32 = 6.0e-6 * 3300.0;
+        const BIG: f32 = 5.5e-5 * 1000.0;
+        if !(self.arm_m.is_finite() && self.arm_m > 0.0) {
+            return SMALL;
+        }
+        if self.mass_kg.is_finite() && self.mass_kg < Self::NANO_CLASS_MAX_KG {
+            let (a, b) = (Self::quad_x_nano().arm_m, Self::quad_x_5inch().arm_m);
+            // x = 0 at the nano arm, 1 at the 5-inch one.
+            let x = libm::logf(self.arm_m / a) / libm::logf(b / a);
+            let h = NANO * libm::powf(SMALL / NANO, x.clamp(-1.0, 1.0));
+            return if h.is_finite() { h } else { NANO };
+        }
+        let (a, b) = (Self::quad_x_5inch().arm_m, Self::quad_x_2kg().arm_m);
+        // x = 0 at the 5-inch arm, 1 at the reference's.
+        let x = libm::logf(self.arm_m / a) / libm::logf(b / a);
+        let h = SMALL * libm::powf(BIG / SMALL, x.clamp(-2.0, 2.0));
+        if h.is_finite() { h } else { SMALL }
+    }
+
+    /// Normalized command (`[0, 1]`) → motor thrust, N.
+    #[must_use]
+    pub fn cmd_to_thrust(&self, cmd: f32) -> f32 {
+        let c = if cmd.is_nan() {
+            0.0
+        } else {
+            cmd.clamp(0.0, 1.0)
+        };
+        self.max_thrust_n * c * c
+    }
+
+    /// Motor thrust, N → normalized command. Out-of-range values are clipped.
+    #[must_use]
+    pub fn thrust_to_cmd(&self, thrust_n: f32) -> f32 {
+        // NaN also counts as "not positive".
+        let positive = |v: f32| v.is_finite() && v > 0.0;
+        if !positive(thrust_n) || !positive(self.max_thrust_n) {
+            return 0.0;
+        }
+        libm::sqrtf((thrust_n / self.max_thrust_n).min(1.0))
+    }
+
+    /// Moment that motor thrusts apply to the body, N·m.
+    #[must_use]
+    pub fn torque_from_thrusts(&self, t: &[f32]) -> Vec3 {
+        let a = self.arm_m;
+        let k = self.yaw_moment_per_thrust_m;
+        let mut m = Vec3::ZERO;
+        for (&(fx, fy, s), &ti) in self.frame.geometry().iter().zip(t) {
+            // pos × (0, 0, -T) = (-y·T, x·T, 0)
+            m.x -= fy * a * ti;
+            m.y += fx * a * ti;
+            m.z += s * k * ti;
+        }
+        m
+    }
+
+    /// Effectiveness matrix of the frame: per motor, one newton of thrust
+    /// along body -z at `arm_m` times the preset's unit position gives
+    /// torque `(-right·arm, forward·arm, spin·yaw_moment_per_thrust)` and
+    /// force `(0, 0, -1)`. The presets stay the only geometry source
+    /// (ADR-0016); no vehicle size or mass enters (see [`Effectiveness`]).
+    /// Roll, pitch, yaw and vertical force are required.
+    #[must_use]
+    pub fn effectiveness(&self) -> Effectiveness {
+        let a = self.arm_m;
+        let k = self.yaw_moment_per_thrust_m;
+        let mut b = [[0.0; MAX_ALLOC_ACTUATORS]; CTRL_AXES];
+        let g = self.frame.geometry();
+        for (j, &(fx, fy, s)) in g.iter().enumerate().take(MAX_ALLOC_ACTUATORS) {
+            b[Axis::Roll.row()][j] = -fy * a;
+            b[Axis::Pitch.row()][j] = fx * a;
+            b[Axis::Yaw.row()][j] = s * k;
+            b[Axis::ForceZ.row()][j] = -1.0;
+        }
+        Effectiveness {
+            b,
+            actuators: g.len().min(MAX_ALLOC_ACTUATORS),
+            required: Axis::Roll.bit() | Axis::Pitch.bit() | Axis::Yaw.bit() | Axis::ForceZ.bit(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
