@@ -286,7 +286,7 @@ fn the_airframe_parameter_range_matches_the_table() {
 
 #[test]
 fn a_plane_never_fuses_the_multirotor_drag_model() {
-    // EKF_DRAG set, as the simulator sets it from its quad (DL-new): the
+    // EKF_DRAG set, as the simulator sets it from its quad (DL501): the
     // plane's estimator neither fuses it nor holds a moving plane where it
     // was; a multirotor's does both.
     for (plane, want) in [(true, 0.0), (false, 0.05)] {

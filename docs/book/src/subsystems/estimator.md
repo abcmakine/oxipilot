@@ -365,7 +365,7 @@ turning test.
 
 ## A fixed wing without GNSS
 
-A plane in flight without GNSS was treated as a multirotor, twice (DL-new):
+A plane in flight without GNSS was treated as a multirotor, twice (DL501):
 
 - **The fixed position.** The loose fixed position in the air (10 m)
   held the vehicle at its last position until the gate refused it. A

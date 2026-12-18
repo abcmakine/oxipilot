@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# ADR-0052 section 6 item 3 (FW5) without a position (DL-new): the
+# ADR-0052 section 6 item 3 (FW5) without a position (DL501): the
 # trainer climbs in Stabilize with no GNSS from the start (75 % throttle,
 # the nose up) to about 60 m; the transmitter goes silent at 40 s. The
 # failsafe's hold (FS_HOLD_T, 5 s) flies wings level at FW_THR_TRIM; then

@@ -18,7 +18,7 @@ impl Autopilot {
                 // (ADR-0030); not from a vehicle model. Never on a fixed
                 // wing: its model (the specific force in the body plane is
                 // rotor drag) is a multirotor's, and on a plane in flight
-                // it read the cruise as braking (DL-new).
+                // it read the cruise as braking (DL501).
                 drag_coeff_per_s: if fixed_wing {
                     0.0
                 } else {

@@ -210,7 +210,7 @@ impl Estimator {
     /// position's (and, through it, the velocity's) variance and moves no
     /// state. Fused against the last position it took the velocity off
     /// a plane flying at 15 m/s and the tilt with it, and the trainer flew
-    /// into the ground in Stabilize (DL-new). Slower, it is held where it
+    /// into the ground in Stabilize (DL501). Slower, it is held where it
     /// was as any vehicle: a plane landed without a position never counts
     /// as landed (`plane/landed.rs`), and on the ground with nothing to
     /// hold it its velocity walked to 23 m/s and the filter diverged.

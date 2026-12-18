@@ -293,7 +293,7 @@ plane to the pilot's mode (the shared failsafe's rule).
 
 Without GNSS the plane's estimator neither fuses the multirotor's drag
 model nor holds a moving plane at its last position (book
-[Estimator](estimator.md#a-fixed-wing-without-gnss), DL-new):
+[Estimator](estimator.md#a-fixed-wing-without-gnss), DL501):
 before, the trainer flew into the ground in Stabilize 12 s after the
 launch. The scenarios `no_gnss_rc_loss_circle_glide_*` fly the hold, the
 circle and the glide above with no GNSS from the start, on both

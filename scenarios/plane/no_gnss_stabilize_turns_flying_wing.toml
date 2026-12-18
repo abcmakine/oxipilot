@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# DL-new: Stabilize without GNSS for 120 s. The flying wing is launched
+# DL501: Stabilize without GNSS for 120 s. The flying wing is launched
 # with GNSS off from the start (barometer, compass and IMU only) at 70 %
 # throttle and flies five turns, three at half and two at full roll
-# stick (FW_R_LIM, 45 deg), level in between. Before DL-new the
+# stick (FW_R_LIM, 45 deg), level in between. Before DL501 the
 # estimator held a plane, as a multirotor, at its last position, and
 # fused the simulator's quad drag coefficient as if the plane were a
 # rotor braking: the velocity and the tilt went wrong and the trainer

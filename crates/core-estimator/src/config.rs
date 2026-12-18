@@ -95,7 +95,7 @@ pub struct EstimatorConfig {
     pub cov_every_n_imu: u8,
     /// The vehicle is a fixed wing: in the air without aiding, the fixed
     /// position is taken where the vehicle is, not where it was (a plane
-    /// does not stay where it was; it then bounds the variance only, DL-new).
+    /// does not stay where it was; it then bounds the variance only, DL501).
     pub fixed_wing: bool,
 }
 

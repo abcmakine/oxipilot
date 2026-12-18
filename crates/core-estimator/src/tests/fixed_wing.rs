@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! A fixed wing flying without GNSS (DL-new): the fixed position without
+//! A fixed wing flying without GNSS (DL501): the fixed position without
 //! aiding does not hold a moving plane where it was.
 
 use super::*;
