@@ -32,9 +32,9 @@ kept identical in the core and in the simulator. Background:
 3. **Geometry, simulator.** The same table in `sim/vehicles/src/lib.rs`,
    `pub mod frames`, and its code in `frames::geometry` (an unknown code
    falls back to quad X there, so a missing arm flies the wrong frame
-   silently). A test in `sim/runner/src/tests_flight.rs` compares both
+   silently). A test in `sim/runner/src/tests_stabilize.rs` compares both
    sides for every frame in `Frame::ALL`.
-4. **Log.** `wire_enum!(Frame { ... })` in `crates/log/src/wire.rs` (the
+4. **Log.** `wire_enum!(Frame { ... })` in `crates/log/src/wire/tags.rs` (the
    frame is in the logged vehicle): next free number, and raise
    `oxi_log::SCHEMA_VERSION`.
 5. **Parameter.** Raise `max` of `FRAME_TYPE` in
@@ -58,7 +58,7 @@ kept identical in the core and in the simulator. Background:
 
 | Miss | Caught by |
 |---|---|
-| Core and simulator tables differ | `test` (the comparison in `tests_flight.rs`) |
+| Core and simulator tables differ | `test` (the comparison in `tests_stabilize.rs`) |
 | Log wire enum missing | build (`test`, `lint`) |
 | `FRAME_TYPE` range not raised | nothing automatic (SITL picks the frame from its own configuration, not from the parameter): the board refuses the value, check it on the desk |
 | Parameter page | `docs` |

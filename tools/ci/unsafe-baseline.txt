@@ -1,4 +1,4 @@
-count crates/board/src/placement/tests.rs 1
+count crates/board/src/placement/tests/statics.rs 1
 count crates/firmware/build/placement.rs 2
 count crates/firmware/src/control.rs 1
 count crates/firmware/src/install.rs 1

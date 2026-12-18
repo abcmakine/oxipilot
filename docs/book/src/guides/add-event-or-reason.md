@@ -15,7 +15,7 @@ format and the firmware's notices.
    at most `MAX_EVENTS_PER_STEP` (8); beyond that the queue counts drops
    instead of overwriting, so do not raise an event every step while a
    condition holds: raise it on the transition.
-3. **Log wire code.** In `crates/log/src/wire.rs`, `impl Wire for Event`,
+3. **Log wire code.** In `crates/log/src/wire/events.rs`, `impl Wire for Event`,
    give it the **next free tag** in both `put` and `get` (today 0..=30 are
    taken). A tag is never reused, also not after a variant is removed:
    an old log would decode into the wrong event.
@@ -23,7 +23,7 @@ format and the firmware's notices.
    (`crates/log/src/lib.rs`, now 22): a reader of the old version refuses
    the new log instead of misreading it.
 5. **Scenarios.** Add the name to `EventName` in
-   `sim/runner/src/scenario.rs` and to `EventName::of` (no wildcard: a
+   `sim/runner/src/scenario_assert.rs` and to `EventName::of` (no wildcard: a
    new `Event` variant does not compile until it is named there), so a
    scenario can assert on it (`check = "events"`, `event = "..."`).
 6. **Pilot visible?** If the pilot must see it at once, add a kind to
@@ -44,7 +44,7 @@ format and the firmware's notices.
    the order that gives the most useful first answer: `arm_reject_reason`
    stops at the first failing check.
 3. **Log wire code.** `wire_enum!(RejectReason { ... })` in
-   `crates/log/src/wire.rs`: next free number (0..=27 are taken), never
+   `crates/log/src/wire/tags.rs`: next free number (0..=27 are taken), never
    reused. Raise `SCHEMA_VERSION`.
 4. **Text.** `crates/report/src/lib.rs` (`oxi_report`, shared by the
    board's notices and the SITL's `prearm:` line): the array
@@ -67,7 +67,7 @@ format and the firmware's notices.
 | Miss | Caught by |
 |---|---|
 | Severity, log `put`, scenario name, notice text | build (exhaustive matches): `test`, `lint` |
-| Log `get` arm missing or tag reused | `test` (the log round-trip tests in `crates/log/src/tests.rs`) when a test logs that event; otherwise nothing |
+| Log `get` arm missing or tag reused | `test` (the log round-trip tests in `crates/log/src/tests/step.rs`) when a test logs that event; otherwise nothing |
 | `SCHEMA_VERSION` not raised | nothing: review it |
 | `REASONS` array too small | build (`test`): the array length is the type |
 | Variant in the type but not in `REASONS` | nothing: the notice prints `?` |

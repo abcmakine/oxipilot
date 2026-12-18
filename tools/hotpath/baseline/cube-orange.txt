@@ -23,13 +23,6 @@ fn	30	76	0	<core_autopilot::params::platform::SystemParams as oxi_params::table:
 fn	54	136	0	<core_autopilot::params::platform::VtxParams as oxi_params::table::Group>::put
 fn	31	80	0	<core_mission::params::LandingParams as oxi_params::table::Group>::put
 fn	24	54	0	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
-fn	423	1104	0	<core_types::command::Command as oxi_log::wire::Wire>::put
-fn	150	356	0	<core_types::mission::MissionItem as oxi_log::wire::Wire>::put
-fn	65	154	0	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
-fn	265	764	0	<core_types::rc::RcInput as oxi_log::wire::Wire>::put
-fn	74	202	0	<core_types::sensor::BatterySample as oxi_log::wire::Wire>::put
-fn	123	338	0	<core_types::sensor::GnssFix as oxi_log::wire::Wire>::put
-fn	48	128	0	<core_types::sensor::RangeSample as oxi_log::wire::Wire>::put
 fn	34	128	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler
 fn	39	156	0	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec
 fn	42	152	0	<core_types::vec::Quat as core_math::ext::QuatExt>::normalize
@@ -39,7 +32,6 @@ fn	270	956	0	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler
 fn	15	54	0	<core_types::vec::Vec3 as core::ops::arith::AddAssign>::add_assign
 fn	15	54	0	<core_types::vec::Vec3 as core::ops::arith::Sub>::sub
 fn	10	36	0	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm
-fn	38	96	0	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 fn	14	44	0	<embassy_stm32::time_driver::driver::RtcDriver as embassy_time_driver::Driver>::now
 fn	116	312	0	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 fn	8	18	0	<u32 as core::ops::arith::AddAssign>::add_assign
@@ -225,7 +217,15 @@ fn	14	32	0	oxi_drivers::imu::stuck_high
 fn	58	172	0	oxi_log::block::BlockWriter<_>::finish
 fn	1150	3198	0	oxi_log::block::BlockWriter<_>::push
 fn	63	174	0	oxi_log::block::put_varint
-fn	69	174	0	oxi_log::nn_tail::_<impl oxi_log::wire::Wire for core_types::nn::NnPortStatus>::put
+fn	69	174	0	oxi_log::nn_tail::_<impl oxi_log::wire::codec::Wire for core_types::nn::NnPortStatus>::put
+fn	423	1104	0	oxi_log::wire::command::_<impl oxi_log::wire::codec::Wire for core_types::command::Command>::put
+fn	265	764	0	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::rc::RcInput>::put
+fn	74	202	0	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::BatterySample>::put
+fn	123	338	0	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::GnssFix>::put
+fn	48	128	0	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::RangeSample>::put
+fn	38	96	0	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::vec::Vec3>::put
+fn	150	356	0	oxi_log::wire::plans::_<impl oxi_log::wire::codec::Wire for core_types::mission::MissionItem>::put
+fn	65	154	0	oxi_log::wire::tags::_<impl oxi_log::wire::codec::Wire for core_types::param::ParamValue>::put
 fn	1604	4522	0	oxi_log::write_outputs
 fn	31	86	0	oxi_params::check
 fn	247	688	0	oxi_params::table::Table::set
@@ -253,15 +253,6 @@ call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_a
 call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_autopilot::params::platform::VtxParams as oxi_params::table::Group>::put
 call	1	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_mission::params::LandingParams as oxi_params::table::Group>::put
 call	2	<core_autopilot::params::Params as oxi_params::table::Table>::put	<core_mission::params::ReturnParams as oxi_params::table::Group>::put
-call	1	<core_types::command::Command as oxi_log::wire::Wire>::put	(cold path)
-call	1	<core_types::mission::MissionItem as oxi_log::wire::Wire>::put	(cold path)
-call	1	<core_types::param::ParamValue as oxi_log::wire::Wire>::put	(cold path)
-call	1	<core_types::rc::RcInput as oxi_log::wire::Wire>::put	(cold path)
-call	1	<core_types::sensor::BatterySample as oxi_log::wire::Wire>::put	(cold path)
-call	1	<core_types::sensor::GnssFix as oxi_log::wire::Wire>::put	(cold path)
-call	1	<core_types::sensor::GnssFix as oxi_log::wire::Wire>::put	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
-call	1	<core_types::sensor::RangeSample as oxi_log::wire::Wire>::put	(cold path)
-call	1	<core_types::sensor::RangeSample as oxi_log::wire::Wire>::put	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 call	3	<core_types::vec::Quat as core_math::ext::QuatExt>::from_euler	libm::math::sincosf::sincosf
 call	1	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec	libm::math::sincosf::sincosf
 call	1	<core_types::vec::Quat as core_math::ext::QuatExt>::from_rotvec	libm::math::sqrt::sqrtf
@@ -274,7 +265,6 @@ call	1	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler	__aeabi_dsub
 call	3	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler	__aeabi_f2d
 call	2	<core_types::vec::Quat as core_math::ext::QuatExt>::to_euler	libm::math::atan2f::atan2f
 call	1	<core_types::vec::Vec3 as core_math::ext::Vec3Ext>::norm	libm::math::sqrt::sqrtf
-call	1	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put	(cold path)
 call	1	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	__aeabi_uldivmod
 call	2	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::gpio::Pin::set
 call	4	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction	platform_embassy::spi::SpiBus::transfer_byte
@@ -740,17 +730,17 @@ call	1	embassy_sync::mutex::Mutex<M,T>::try_lock	core::cell::RefCell<T>::borrow_
 call	1	firmware::log::feed::Feed::flush	firmware::log::ring::FrameRing<_>::push
 call	1	firmware::log::feed::Feed::flush	oxi_log::block::BlockWriter<_>::finish
 call	2	firmware::log::feed::step_frame	(cold path)
-call	1	firmware::log::feed::step_frame	<core_types::command::Command as oxi_log::wire::Wire>::put
-call	1	firmware::log::feed::step_frame	<core_types::mission::MissionItem as oxi_log::wire::Wire>::put
-call	1	firmware::log::feed::step_frame	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
-call	1	firmware::log::feed::step_frame	<core_types::rc::RcInput as oxi_log::wire::Wire>::put
-call	1	firmware::log::feed::step_frame	<core_types::sensor::BatterySample as oxi_log::wire::Wire>::put
-call	1	firmware::log::feed::step_frame	<core_types::sensor::GnssFix as oxi_log::wire::Wire>::put
-call	1	firmware::log::feed::step_frame	<core_types::sensor::RangeSample as oxi_log::wire::Wire>::put
-call	2	firmware::log::feed::step_frame	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 call	1	firmware::log::feed::step_frame	__aeabi_memclr4
 call	1	firmware::log::feed::step_frame	__aeabi_memcpy
 call	1	firmware::log::feed::step_frame	firmware::log::ring::FrameRing<_>::push
+call	1	firmware::log::feed::step_frame	oxi_log::wire::command::_<impl oxi_log::wire::codec::Wire for core_types::command::Command>::put
+call	1	firmware::log::feed::step_frame	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::rc::RcInput>::put
+call	1	firmware::log::feed::step_frame	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::BatterySample>::put
+call	1	firmware::log::feed::step_frame	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::GnssFix>::put
+call	1	firmware::log::feed::step_frame	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::RangeSample>::put
+call	2	firmware::log::feed::step_frame	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::vec::Vec3>::put
+call	1	firmware::log::feed::step_frame	oxi_log::wire::plans::_<impl oxi_log::wire::codec::Wire for core_types::mission::MissionItem>::put
+call	1	firmware::log::feed::step_frame	oxi_log::wire::tags::_<impl oxi_log::wire::codec::Wire for core_types::param::ParamValue>::put
 call	1	firmware::log::ring::FrameRing<_>::push	(cold path)
 call	2	firmware::log::ring::FrameRing<_>::push	firmware::log::ring::FrameRing<_>::used
 call	1	firmware::log::ring::FrameRing<_>::used	(cold path)
@@ -848,22 +838,32 @@ call	1	oxi_drivers::imu::mpu_map::Core<B>::read	oxi_drivers::imu::stuck_high
 call	1	oxi_drivers::imu::mpu_map::Core<B>::read_regs	<platform_embassy::spi::SpiDev as embedded_hal::spi::SpiDevice>::transaction
 call	2	oxi_log::block::BlockWriter<_>::finish	(cold path)
 call	2	oxi_log::block::BlockWriter<_>::push	(cold path)
-call	1	oxi_log::block::BlockWriter<_>::push	<core_types::command::Command as oxi_log::wire::Wire>::put
-call	1	oxi_log::block::BlockWriter<_>::push	<core_types::mission::MissionItem as oxi_log::wire::Wire>::put
-call	1	oxi_log::block::BlockWriter<_>::push	<core_types::param::ParamValue as oxi_log::wire::Wire>::put
-call	1	oxi_log::block::BlockWriter<_>::push	<core_types::rc::RcInput as oxi_log::wire::Wire>::put
-call	1	oxi_log::block::BlockWriter<_>::push	<core_types::sensor::BatterySample as oxi_log::wire::Wire>::put
-call	1	oxi_log::block::BlockWriter<_>::push	<core_types::sensor::GnssFix as oxi_log::wire::Wire>::put
-call	1	oxi_log::block::BlockWriter<_>::push	<core_types::sensor::RangeSample as oxi_log::wire::Wire>::put
-call	3	oxi_log::block::BlockWriter<_>::push	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 call	1	oxi_log::block::BlockWriter<_>::push	__aeabi_memcpy
 call	6	oxi_log::block::BlockWriter<_>::push	oxi_log::block::put_varint
+call	1	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::command::_<impl oxi_log::wire::codec::Wire for core_types::command::Command>::put
+call	1	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::rc::RcInput>::put
+call	1	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::BatterySample>::put
+call	1	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::GnssFix>::put
+call	1	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::RangeSample>::put
+call	3	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::vec::Vec3>::put
+call	1	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::plans::_<impl oxi_log::wire::codec::Wire for core_types::mission::MissionItem>::put
+call	1	oxi_log::block::BlockWriter<_>::push	oxi_log::wire::tags::_<impl oxi_log::wire::codec::Wire for core_types::param::ParamValue>::put
 call	1	oxi_log::block::put_varint	(cold path)
-call	1	oxi_log::nn_tail::_<impl oxi_log::wire::Wire for core_types::nn::NnPortStatus>::put	(cold path)
+call	1	oxi_log::nn_tail::_<impl oxi_log::wire::codec::Wire for core_types::nn::NnPortStatus>::put	(cold path)
+call	1	oxi_log::wire::command::_<impl oxi_log::wire::codec::Wire for core_types::command::Command>::put	(cold path)
+call	1	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::rc::RcInput>::put	(cold path)
+call	1	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::BatterySample>::put	(cold path)
+call	1	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::GnssFix>::put	(cold path)
+call	1	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::GnssFix>::put	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::vec::Vec3>::put
+call	1	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::RangeSample>::put	(cold path)
+call	1	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::sensor::RangeSample>::put	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::vec::Vec3>::put
+call	1	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::vec::Vec3>::put	(cold path)
+call	1	oxi_log::wire::plans::_<impl oxi_log::wire::codec::Wire for core_types::mission::MissionItem>::put	(cold path)
+call	1	oxi_log::wire::tags::_<impl oxi_log::wire::codec::Wire for core_types::param::ParamValue>::put	(cold path)
 call	3	oxi_log::write_outputs	(cold path)
-call	9	oxi_log::write_outputs	<core_types::vec::Vec3 as oxi_log::wire::Wire>::put
 call	1	oxi_log::write_outputs	core_types::event::EventQueue::iter
-call	5	oxi_log::write_outputs	oxi_log::nn_tail::_<impl oxi_log::wire::Wire for core_types::nn::NnPortStatus>::put
+call	5	oxi_log::write_outputs	oxi_log::nn_tail::_<impl oxi_log::wire::codec::Wire for core_types::nn::NnPortStatus>::put
+call	9	oxi_log::write_outputs	oxi_log::wire::inputs::_<impl oxi_log::wire::codec::Wire for core_types::vec::Vec3>::put
 call	1	oxi_params::table::Table::set	<core_autopilot::params::Params as oxi_params::table::Table>::put
 call	1	oxi_params::table::Table::set	core_types::param::ParamId::as_str
 call	9	oxi_params::table::Table::set	memcmp

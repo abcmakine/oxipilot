@@ -56,7 +56,7 @@ gate): `commanded_hop_and_land`, `link_loss_in_hover`,
 events; [Testing](../contributing/testing.md#scenarios)).
 
 Other event kinds (the format's authority is the module comment of
-`sim/runner/src/scenario.rs`): `param` (`param`, `value`: the ground
+`sim/runner/src/scenario.rs`; the kinds are in `scenario_events.rs`): `param` (`param`, `value`: the ground
 station sets a parameter, which the core may refuse;
 `scenarios/gcs/param_rejected_return_alt.toml`); `remote_id`
 (`healthy`) and `remote_id_off` (the transmitter reports every step, or
