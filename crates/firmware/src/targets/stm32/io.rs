@@ -20,6 +20,7 @@ use crate::link::mavlink_link;
 use crate::shared::{BARO_STARTING, BARO_STATE};
 #[cfg(oxi_dual_core)]
 use crate::target::hal_words;
+use crate::target::stack;
 use crate::target::transport::{Transport, radio_link};
 use crate::target::usb_io::{USB_PACKET, UsbResetHook, UsbTx, usb_rx};
 use crate::target::{BaroStart, Irqs};
@@ -114,6 +115,9 @@ pub(crate) async fn io_main(
             if let Some(l) = led {
                 spawner.spawn(led::task(l).unwrap());
             }
+        };
+        (stack) => {
+            spawner.spawn(stack::task().unwrap());
         };
         (battery) => {
             if let Some(b) = bat {

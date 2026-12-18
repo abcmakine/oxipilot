@@ -48,6 +48,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(oxi_traffic)");
     // No DShot reply capture on the K3 (mcu/am67a.toml has no `gpio_dma`).
     println!("cargo::rustc-check-cfg=cfg(oxi_dshot_capture)");
+    // No stack paint on the K3: its start is not cortex-m-rt's (DL-new).
+    println!("cargo::rustc-check-cfg=cfg(oxi_stack_paint)");
 
     let board_path = match env::var("OXI_BOARD") {
         Ok(p) if !p.is_empty() => {

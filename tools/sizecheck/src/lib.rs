@@ -25,7 +25,9 @@ pub const RAM_SECTIONS: &[&str] = &[".data", ".bss", ".uninit"];
 /// the margin a frame of the I/O executors needs (the control state, 13
 /// KB, is built in a call that returns before they start, `main.rs`
 /// `install_ctrl`), and below what the smallest board has today. Raise
-/// it when a stack measurement gives a higher worst case.
+/// it when a stack measurement gives a higher worst case: the STM32
+/// firmware reports its high-water mark (`stack peak` status text, DL-new;
+/// bench GP29, CO21).
 pub const STACK_MIN_B: u64 = 32 * 1024;
 
 /// One section of an ELF file: its name and size in bytes.

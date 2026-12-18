@@ -88,6 +88,10 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
     // The `NN off:` lines already sent (ADR-0054 NNe).
     #[cfg(feature = "nn")]
     let mut nn_off = nn::OffTold::new();
+    // The stack peak this link last sent (DL-new): a deeper one is sent
+    // once, between the rotation's lines.
+    #[cfg(oxi_stack_paint)]
+    let mut stack_told: u32 = 0;
     loop {
         class.wait_connection().await;
         let mut tick: u32 = 0;
@@ -239,6 +243,14 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                 });
                 #[cfg(not(feature = "nn"))]
                 let nn_line: Option<StatusText> = None;
+                #[cfg(oxi_stack_paint)]
+                let stack_line = if tick % 25 == 12 {
+                    crate::target::stack::new_peak(&mut stack_told)
+                } else {
+                    None
+                };
+                #[cfg(not(oxi_stack_paint))]
+                let stack_line: Option<StatusText> = None;
                 if let Some(st) = notices::take() {
                     // An arm refusal or a mode change at once, not in the 1 Hz
                     // rotation; only the rotation's text slot gives way, never
@@ -265,6 +277,9 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                 } else if let Some(st) = nn_line {
                     // The neural-network door's lines (ADR-0054), every
                     // 2 s in turn, while NN_ENABLE is 1.
+                    add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
+                } else if let Some(st) = stack_line {
+                    // A new stack high-water mark, once (DL-new).
                     add(2, &|b, s| encode(&st, s, VEHICLE, b), &mut seq);
                 } else if !radio && tick % 25 == 18 && (usb_show > 0 || tick % 375 == 18) {
                     // The USB receive lines (bench 2026-11-21), one a second
@@ -298,6 +313,11 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                         20 + u32::from(sys) + u32::from(bd) + u32::from(og) + u32::from(osd_on);
                     // The ADS-B line, once a receiver was heard (a silent
                     // port says nothing).
+                    // The stack's high-water mark (DL-new).
+                    #[cfg(oxi_stack_paint)]
+                    let stack_slot = slots;
+                    #[cfg(oxi_stack_paint)]
+                    let slots = slots + 1;
                     #[cfg(oxi_traffic)]
                     let traffic_slot = adsb::heard().then_some(slots);
                     #[cfg(oxi_traffic)]
@@ -337,6 +357,8 @@ pub(crate) async fn mavlink_link(mut class: Transport) -> ! {
                         {
                             crate::target::dual_core::text(s - cores_slot)
                         }
+                        #[cfg(oxi_stack_paint)]
+                        s if s == stack_slot => crate::target::stack::text(),
                         #[cfg(oxi_traffic)]
                         s if Some(s) == traffic_slot => {
                             let mut t = TextBuf { b: [0; 50], n: 0 };
