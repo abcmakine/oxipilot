@@ -100,7 +100,7 @@ Background: [Parameters and storage](../subsystems/parameters.md).
    assertion in `crates/firmware/src/params.rs` fails the firmware build
    when the table outgrows it. The log header carries the table too and
    must stay under `oxi_log::MAX_FIRMWARE_FRAME`; a test in
-   `crates/log/src/tests.rs` keeps it there.
+   `crates/log/src/header/tests.rs` keeps it there.
 
 7. **Expect `hotpath` to ask for its baseline** when the field lands in a
    group the control step reads: the step's field offsets move. Accept it

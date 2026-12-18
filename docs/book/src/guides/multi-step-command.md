@@ -60,7 +60,7 @@ Rules the two calibrations follow, and a new command should too:
 ## Steps for a new one
 
 1. A `Command` variant in `crates/core-types/src/command.rs` and its wire
-   tag in `crates/log/src/wire.rs` (next free number, `SCHEMA_VERSION` up).
+   tag in `crates/log/src/wire/command.rs` (next free number, `SCHEMA_VERSION` up).
 2. The result event(s) in `Event`, with severity, wire tags, scenario
    names and, if the pilot must see them, a notice
    ([Add an event or a reject reason](add-event-or-reason.md)).

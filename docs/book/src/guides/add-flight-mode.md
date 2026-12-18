@@ -42,13 +42,13 @@ compile until each match decides it.
    position is lost in this mode (`enter_failsafe`, or a fall back as
    PositionHold -> AltHold -> Stabilize does). RC switches: `rc_switches`
    leaves the mode switch alone in SafetyOverride and while Return is held.
-5. **Log.** `wire_enum!(FlightMode { ... })` in `crates/log/src/wire.rs`:
+5. **Log.** `wire_enum!(FlightMode { ... })` in `crates/log/src/wire/tags.rs`:
    next free number (0..=8 are taken), never reused; raise
    `SCHEMA_VERSION`.
 6. **MAVLink number.** The variant's discriminant in `FlightMode`
    (`crates/core-types/src/mode.rs`, next free number) and its place in
    `FlightMode::ALL`; the same number in `custom_mode` in
-   `crates/mavlink/src/lib.rs` (the SITL test
+   `crates/mavlink/src/enums.rs` (the SITL test
    `mode_codes_are_the_mavlink_contract` holds the two equal), and the
    table in [MAVLink contract](../reference/mavlink.md). The board and the
    SITL report and decode through `FlightMode::code` and `from_code`.
@@ -62,14 +62,14 @@ compile until each match decides it.
    (raise the array size) and give it a short name. The board's
    `COMMAND_ACK` for a mode request compares the heartbeat's mode with the
    one asked for (`Done` in the firmware's `commands.rs`): nothing to add there.
-9. **Scenarios.** `ModeName` in `sim/runner/src/scenario.rs`,
+9. **Scenarios.** `ModeName` in `sim/runner/src/scenario_assert.rs`,
    `ModeName::of` and `ModeName::mode` (no wildcard: does not compile
    until named; `set_mode` events select it by that name).
 10. **OxiDeck** has its own mode mapping (`mode_from_custom` in
     `src-tauri/src/mavlink_link.rs` of that repository).
 11. **Tests**: entering and refusing (the mode's own
     `crates/core-autopilot/src/tests/<mode>.rs`, as `tests/land.rs`),
-    flying it in SITL (`sim/runner/src/tests_flight.rs`), losing each
+    flying it in SITL (`sim/runner/src/tests_flight.rs` and the files it mounts), losing each
     sensor it needs, and a scenario if it has a failure path.
 12. **Document** it in the modes table, with what it needs.
 

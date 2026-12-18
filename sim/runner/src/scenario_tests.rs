@@ -2,7 +2,13 @@
 //! Scenario parsing, validation and evaluation tests.
 
 use std::cell::RefCell;
+use std::io::Write;
 use std::rc::Rc;
+
+use core_types::{ComplianceConfig, FenceAction};
+use sim_physics::V3;
+
+use crate::{Sim, StepRecord};
 
 use super::*;
 

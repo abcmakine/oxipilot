@@ -29,8 +29,8 @@ Every crate tests itself on the host. Where they are:
   derivatives, the rate split against the per-sample filter, health),
   `crates/core-math/src/tests.rs`, and tests inside `core-control`,
   `core-allocation`, `core-compliance`, `core-mission`, `core-types`.
-- **Formats:** `crates/log/src/tests.rs` (round trips, corrupt frames,
-  header size), `crates/params/src/tests.rs`, `crates/mavlink/src/tests.rs`
+- **Formats:** `crates/log/src/tests/` (round trips, corrupt frames,
+  header size), `crates/params/src/tests.rs`, `crates/mavlink/src/tests/`
   (CRC extras from the definitions, round trips, garbage recovery),
   `crates/board/src/*` (lint, image, ports, firmware stamp),
   `tools/boardlint/tests` (board fixtures that must be rejected).
@@ -47,7 +47,7 @@ Every crate tests itself on the host. Where they are:
 - **Tools:** `tools/replay/src/tests.rs`, `tools/logdec/src/tests.rs`
   (SITL and synthetic normal-mode logs, padding, damage, the gyro
   spectrum), `tools/logdec/src/tests/download.rs` (the log download end
-  to end, below), `tools/logdec/src/tests/analyses.rs` (the flight
+  to end, below), `tools/logdec/src/tests/analyses/` (the flight
   analyses, below), `tools/logget/src/tests.rs` (retries against a
   vehicle that loses messages).
 
@@ -68,7 +68,7 @@ lockstep with seeded noise, so a run is deterministic:
 
 | File | Covers |
 |---|---|
-| `tests_flight.rs` | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles nothing is told about (hover thrust learned), Manual |
+| `tests_flight.rs` and the `tests_<topic>.rs` it mounts (`tests_stabilize.rs`, `tests_althold.rs`, `tests_poshold.rs`, `tests_return_home.rs`, ...) | take-off, modes, landing, RC loss, GNSS and height loss, Return, model error, wind and gusts, every frame, vehicles nothing is told about (hover thrust learned), Manual |
 | `tests_airframe.rs` | the rate loop's base gains across vehicle classes (ADR-0030): the 5-inch plant in a hover and in yaw and roll steps, the props-off bench plant on a table; `airframe_table` (ignored) prints the whole table |
 | `tests_compliance.rs` | geofence breach and restore, Remote ID, the bench profile |
 | `tests_battery.rs` | the battery rules (ADR-0023) on the simulated pack (`SimConfig::battery`, `sim_vehicles::battery`): no sample, USB power and a silent sensor change nothing; arming refused under the warning level; one warning in flight; critical lands where it is, `BAT_CRIT_ACT` 0 and 2; a throttle punch triggers nothing; RC loss during a battery landing; critical during an RC-loss Return lands |
@@ -76,7 +76,7 @@ lockstep with seeded noise, so a run is deterministic:
 | `tests_mission.rs` | mission upload and flight |
 | `tests_timing.rs` | host-side cost of a step (a trend only; numbers are measured on the board) |
 | `tests_watchdog.rs` | a hung core, the virtual watchdog, the restart refusing to arm |
-| `mavlink_link/tests.rs` | the SITL MAVLink contract |
+| `mavlink_link/tests*.rs` | the SITL MAVLink contract |
 | `scenario_tests.rs` | the scenario parser and checks |
 
 Fault injection is part of `Sim`: `set_imu_corrupt`, `hang_core`, wind
@@ -219,7 +219,7 @@ only build-checked; on the board it is a bench check
 `logdec --steps / --vibration / --oscillation / --motors` (or
 `--analyse`) judge a flight from its log
 ([Reading a flight log](../subsystems/log-and-replay.md#reading-a-flight-log)).
-They are tested in `tools/logdec/src/tests/analyses.rs` against known
+They are tested in `tools/logdec/src/tests/analyses/` against known
 answers:
 
 - **Synthetic signals** for the math: a sine comes out at its frequency
