@@ -60,6 +60,7 @@ pub(crate) mod imu_i2c;
 #[cfg(feature = "shm")]
 pub(crate) mod remote;
 pub(crate) mod reset;
+pub(crate) mod stack;
 #[cfg(oxi_family = "stm32h7")]
 mod store_h7;
 pub(crate) mod transport;

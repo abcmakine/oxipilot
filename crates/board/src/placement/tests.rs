@@ -167,6 +167,7 @@ fn todays_f405(r: &Resolved) {
             "hover_save",
             "bdshot",
             "led",
+            "stack",
             "battery",
             "osd",
             "rc",
@@ -221,7 +222,7 @@ control = "m4"
 
 [placement.m4]
 io = ["usb", "usb_rx", "mavlink_usb", "radio_link", "log_encoder", "escid", "hover_save",
-      "bdshot", "led", "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "baro", "syslink"]
+      "bdshot", "led", "stack", "battery", "osd", "rc", "vtx", "gnss", "adsb", "mag", "baro", "syslink"]
 nn = ["nn"]
 thread = ["log_writer"]
 "#;

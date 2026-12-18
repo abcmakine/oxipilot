@@ -17,6 +17,7 @@ count crates/firmware/src/targets/stm32/io.rs 1
 count crates/firmware/src/targets/stm32/mod.rs 5
 count crates/firmware/src/targets/stm32/param_fram.rs 17
 count crates/firmware/src/targets/stm32/setup.rs 1
+count crates/firmware/src/targets/stm32/stack.rs 2
 count crates/oxiboot/src/arm.rs 3
 count crates/oxiboot/src/esp32.rs 17
 count crates/oxiboot/src/esp32_flash.rs 16

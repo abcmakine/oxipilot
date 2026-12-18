@@ -74,6 +74,10 @@ reads = ["outputs"]
 needs = ["gpio"]
 
 [[task]]
+name = "stack"          # the stack's high-water mark (DL496): scans the control core's stack
+movable = false
+
+[[task]]
 name = "battery"
 publishes = ["battery"]
 reads = ["params_table"]
@@ -675,6 +679,12 @@ statics = ["shared::RADIO_UP_BYTES", "shared::RADIO_UP_FRAMES", "shared::WANT_DF
 writes = ["mavlink_usb", "radio_link"]
 share = "core"
 work = "link state written by both links: one copy per link"
+
+[[shared]]
+statics = ["targets::stm32::stack::PEAK"]
+writes = ["stack"]
+reads = ["mavlink_usb", "radio_link"]
+share = "image"
 
 [[shared]]
 statics = ["targets::stm32::usb_io::USB_ABORTS"]
