@@ -11,7 +11,6 @@
 //!   The attitude loop ([`attitude`]) asks for body rates, coordinated in
 //!   a turn; the rate loop ([`rate`]) gives the surface demands. The yaw
 //!   stick is added to the yaw demand; the throttle is the stick's.
-//!   PositionHold flies as Stabilize until the plane has navigation.
 //! - **AltHold** (FW8): the roll stick banks as in Stabilize; pitch holds
 //!   the barometric height and the throttle adds the energy a climb needs,
 //!   without an airspeed sensor ([`althold`]); the pitch stick moves the
@@ -19,10 +18,17 @@
 //! - **Launch detection** (FW8, off by default): armed, the motor stays
 //!   stopped until a throw is detected ([`launch`]); the surfaces fly the
 //!   mode meanwhile.
-//! - **The failsafe, Return, Land, Mission**: the failsafe circle
-//!   ([`failsafe`]): wings level while the link is waited for, then a
-//!   powered circle, then a gliding one; a critical battery glides at
-//!   once.
+//! - **Navigation** (ADR-0060 PN1): with a position, PositionHold and
+//!   Hold circle the point where they were selected, Mission flies its
+//!   legs and circles a waypoint with a hold time, Return climbs on a
+//!   circle, flies home and circles over it; the failsafe's wait for the
+//!   link circles where it began ([`nav`], [`guidance`]). The bank comes
+//!   from the guidance, the height is AltHold's energy controller with
+//!   the target's height.
+//! - **The failsafe without a position, Land, a landing item**: the
+//!   failsafe circle ([`failsafe`]): wings level while the link is waited
+//!   for, then a powered circle, then a gliding one; a critical battery
+//!   glides at once.
 //! - **Without an attitude estimate** a mode that needs one stops the
 //!   motor and holds the surfaces at their trim (Manual keeps flying on
 //!   the sticks).
@@ -39,8 +45,10 @@
 mod althold;
 mod attitude;
 mod failsafe;
+mod guidance;
 mod launch;
 mod mix;
+mod nav;
 pub mod outputs;
 pub mod params;
 mod rate;
@@ -64,22 +72,28 @@ enum Drive {
     Stabilize,
     /// The roll stick as an angle, the height held (AltHold).
     AltHold,
+    /// The navigator's target: the guidance's bank, the target's height
+    /// (ADR-0060); the failsafe circle when there is none to fly.
+    Navigate,
     /// The failsafe circle.
     Failsafe,
 }
 
-const fn drive(mode: FlightMode) -> Drive {
+/// The drive of `mode`; `holding`: the failsafe waits for the link (it
+/// circles where it began when it can navigate).
+const fn drive(mode: FlightMode, holding: bool) -> Drive {
     match mode {
         FlightMode::Disarmed => Drive::Rest,
         FlightMode::Manual => Drive::Sticks,
-        FlightMode::Stabilize | FlightMode::PositionHold => Drive::Stabilize,
+        FlightMode::Stabilize => Drive::Stabilize,
         FlightMode::AltHold => Drive::AltHold,
-        FlightMode::Mission
+        FlightMode::PositionHold
+        | FlightMode::Mission
         | FlightMode::ReturnToLaunch
-        | FlightMode::Land
-        | FlightMode::SafetyOverride
         | FlightMode::Hold
-        | FlightMode::Takeoff => Drive::Failsafe,
+        | FlightMode::Takeoff => Drive::Navigate,
+        FlightMode::SafetyOverride if holding => Drive::Navigate,
+        FlightMode::Land | FlightMode::SafetyOverride => Drive::Failsafe,
     }
 }
 
@@ -94,6 +108,10 @@ pub(crate) struct PlaneState {
     alt: althold::AltHold,
     /// The launch detector.
     launch: launch::Launch,
+    /// PositionHold's circle is set (since the mode was entered).
+    position_held: bool,
+    /// The guidance's last switch distance, m (ADR-0060 section 3).
+    switch_m: f32,
 }
 
 impl PlaneState {
@@ -104,6 +122,8 @@ impl PlaneState {
             circle: failsafe::Circle::new(),
             alt: althold::AltHold::new(),
             launch: launch::Launch::new(),
+            position_held: false,
+            switch_m: 0.0,
         }
     }
 
@@ -149,7 +169,20 @@ impl Autopilot {
             yaw: trim.trim_yaw,
             throttle: 0.0,
         };
-        let drive = drive(self.mode);
+        self.nav.profile = nav::profile(&self.params.fw_nav, self.plane.switch_m);
+        let drive = drive(self.mode, self.fs_hold);
+        let demand = if drive == Drive::Navigate && self.attitude_ok(t) {
+            self.plane_nav(t, &mut out.events)
+        } else {
+            None
+        };
+        if self.mode != FlightMode::PositionHold {
+            self.plane.position_held = false;
+        }
+        let drive = match (drive, demand) {
+            (Drive::Navigate, None) => Drive::Failsafe,
+            (d, _) => d,
+        };
         if drive != Drive::Rest {
             // No plane landing detection yet: armed is in the air.
             self.landed = false;
@@ -157,7 +190,7 @@ impl Autopilot {
         if drive != Drive::Failsafe {
             self.plane.circle.reset();
         }
-        if drive != Drive::AltHold {
+        if !matches!(drive, Drive::AltHold | Drive::Navigate) {
             self.plane.alt.reset();
         }
         let motor_free = if drive == Drive::Rest {
@@ -183,7 +216,9 @@ impl Autopilot {
                 d.yaw += s_yaw;
                 d.throttle = stick_throttle;
             }
-            Drive::Stabilize | Drive::AltHold | Drive::Failsafe if self.attitude_ok(t) => {
+            Drive::Stabilize | Drive::AltHold | Drive::Navigate | Drive::Failsafe
+                if self.attitude_ok(t) =>
+            {
                 let att = self.params.fw_att;
                 let fs = self.params.fw_fs;
                 let r_lim = att.r_lim_deg.to_radians();
@@ -218,6 +253,30 @@ impl Autopilot {
                     let dt = self.config.dt_s();
                     let s = self.plane.alt.update(&gains, &m, &mut self.alt_sp, dt);
                     (s_roll * r_lim, s.pitch_rad, s.throttle)
+                } else if let Some(n) = demand {
+                    // The navigator's height, at the trim throttle; the
+                    // target is the navigator's (AltHold's reach limit
+                    // applies to this step's copy only).
+                    let alt = self.params.fw_alt;
+                    let gains = althold::Gains {
+                        alt: &alt,
+                        att: &att,
+                        fs: &fs,
+                    };
+                    let m = althold::Measured {
+                        alt_m: st.altitude_m(),
+                        climb_mps: st.climb_rate_mps(),
+                        pitch_rad: e.y,
+                        stick_pitch: 0.0,
+                        stick_throttle: 0.0,
+                    };
+                    if self.plane.launch.waiting() {
+                        self.plane.alt.reset();
+                    }
+                    let mut alt_sp = n.alt_m;
+                    let dt = self.config.dt_s();
+                    let s = self.plane.alt.update(&gains, &m, &mut alt_sp, dt);
+                    (n.roll_rad, s.pitch_rad, s.throttle)
                 } else {
                     let holding = self.fs_hold;
                     let battery = self.bat_forced;
@@ -249,14 +308,16 @@ impl Autopilot {
                 d.roll += u[0];
                 d.pitch += u[1];
                 d.yaw += u[2];
-                if drive != Drive::Failsafe {
+                if matches!(drive, Drive::Stabilize | Drive::AltHold) {
                     d.yaw += s_yaw;
                 }
                 d.throttle = throttle;
                 control_mode = ControlMode::AttitudeControl;
             }
             // No attitude: motor off, surfaces at their trim.
-            Drive::Stabilize | Drive::AltHold | Drive::Failsafe => self.plane.rate.reset(),
+            Drive::Stabilize | Drive::AltHold | Drive::Navigate | Drive::Failsafe => {
+                self.plane.rate.reset();
+            }
         }
         if self.kill_switch_on() || !motor_free {
             d.throttle = 0.0;

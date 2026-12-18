@@ -120,6 +120,23 @@ oxi_params::group! {
 }
 
 oxi_params::group! {
+    /// Plane: navigation, the guidance and the acceptance of its targets
+    /// (ADR-0060): PX4's names and defaults.
+    pub struct FwNavParams in "Plane navigation", class PLANE {
+        /// Plane navigation: horizontal acceptance radius of a waypoint; the guidance's switch distance is used when larger (PX4 NAV_ACC_RAD)
+        pub acc_rad_m: f32 = 10.0 as "NAV_ACC_RAD", range 0.05..=200.0, unit "m";
+        /// Plane navigation: loiter radius of Hold, PositionHold, Return over home and a waypoint with a hold time; negative counter-clockwise (PX4 NAV_LOITER_RAD)
+        pub loiter_rad_m: f32 = 80.0 as "NAV_LOITER_RAD", range -1000.0..=1000.0, unit "m";
+        /// Plane navigation: vertical acceptance radius of a waypoint and of Return's climb (PX4 NAV_FW_ALT_RAD)
+        pub fw_alt_rad_m: f32 = 10.0 as "NAV_FW_ALT_RAD", range 0.05..=200.0, unit "m";
+        /// Plane guidance: period of the path-following law; longer is gentler (PX4 NPFG_PERIOD)
+        pub npfg_period_s: f32 = 10.0 as "NPFG_PERIOD", range 1.0..=100.0, unit "s";
+        /// Plane guidance: damping ratio of the path-following law (PX4 NPFG_DAMPING)
+        pub npfg_damping: f32 = 0.7 as "NPFG_DAMPING", range 0.1..=1.0;
+    }
+}
+
+oxi_params::group! {
     /// The vehicle class, in a build that carries more than one (DL71,
     /// ADR-0052 section 2 item 6).
     pub struct ClassParams in "Vehicle class" {

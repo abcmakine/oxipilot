@@ -193,10 +193,12 @@ fn full_roll_stick_banks_to_fw_r_lim_on_both_airframes_and_every_seed() {
 }
 
 #[test]
-fn a_lower_fw_r_lim_and_a_steeper_fw_fs_bank_are_flown() {
-    // The limits are parameters: FW_R_LIM 30 caps the stick's bank, and
-    // FW_FS_BANK 25 is the failsafe circle's bank (RC lost at 14 s, the
-    // circle from the hold's end, about 19.5 s).
+fn a_lower_fw_r_lim_caps_the_stick_and_the_navigation() {
+    // The limit is a parameter: FW_R_LIM 30 caps the stick's bank, and
+    // the navigation's (ADR-0060): RC lost at 14 s with a position, the
+    // hold circles where it was lost and Return turns home and climbs on a
+    // circle, never past the limit. (FW_FS_BANK flies the circle only
+    // without a position: core test `plane::tests`.)
     let right = Some([2000, 1500, 1600, 1500]);
     let script = [
         (5.5, CENTRED_60),
@@ -204,7 +206,7 @@ fn a_lower_fw_r_lim_and_a_steeper_fw_fs_bank_are_flown() {
         (13.0, CENTRED_60),
         (14.0, None),
     ];
-    let params = [("FW_R_LIM", 30.0), ("FW_FS_BANK", 25.0)];
+    let params = [("FW_R_LIM", 30.0)];
     let (mut bank, mut circle) = (f32::MIN, (f32::MAX, f32::MIN));
     fly_stabilize(
         PlaneParams::trainer_1kg(),
@@ -216,11 +218,14 @@ fn a_lower_fw_r_lim_and_a_steeper_fw_fs_bank_are_flown() {
             if (9.0..13.0).contains(&t) {
                 bank = bank.max(roll);
             }
-            if t > 24.0 {
+            if t > 14.5 {
                 circle = (circle.0.min(roll), circle.1.max(roll));
             }
         },
     );
     assert!((26.0..34.0).contains(&bank), "stick bank {bank}");
-    assert!(circle.0 > 21.0 && circle.1 < 29.0, "circle bank {circle:?}");
+    assert!(
+        circle.1 > 15.0 && circle.0 > -34.0 && circle.1 < 34.0,
+        "navigation bank {circle:?}"
+    );
 }

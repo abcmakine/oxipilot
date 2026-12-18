@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Return: its phases (climb in place, go home, wait over home, descend),
+//! Return: its phases (climb in place, go home, wait over home, descend;
+//! a class whose profile ends Return in a circle stays over home),
 //! their targets, and the measurement of its progress check (D7c). What
 //! a stalled Return becomes (Land, the fence's forced landing) is the
 //! failsafe's (`failsafe.rs`).
@@ -24,7 +25,14 @@ impl Navigator {
             self.rtl_alt_m = self.rtl_alt_m.min(self.home_alt_m + ceiling);
         }
         let climb = Vec3::new(st.pos_ned_m.x, st.pos_ned_m.y, -self.rtl_alt_m);
-        let sp = self.point(SetpointKind::Position, climb, st);
+        // A class that cannot stop climbs on a loiter circle around the
+        // point (PX4's fixed-wing Return climbs so).
+        let kind = if self.profile.can_hold_point {
+            SetpointKind::Position
+        } else {
+            SetpointKind::Loiter
+        };
+        let sp = self.point(kind, climb, st);
         self.set_current(sp);
         self.triplet.next = self.home_point(SetpointKind::Position, st);
         self.rtl_phase = RtlPhase::Climb;
@@ -44,7 +52,9 @@ impl Navigator {
     ) -> Option<RtlPhase> {
         let home = self.home_ne?;
         let next = match self.rtl_phase {
-            RtlPhase::Climb if st.altitude_m() >= self.rtl_alt_m - 0.5 => Some(RtlPhase::Return),
+            RtlPhase::Climb if st.altitude_m() >= self.rtl_alt_m - self.climb_accept_m() => {
+                Some(RtlPhase::Return)
+            }
             RtlPhase::Return => {
                 let d = libm::sqrtf(
                     (st.pos_ned_m.x - home[0]) * (st.pos_ned_m.x - home[0])
@@ -55,7 +65,11 @@ impl Navigator {
                     && v < self.profile.return_arrive_speed_mps)
                     .then_some(RtlPhase::Loiter)
             }
-            RtlPhase::Loiter if t.duration_since(self.rtl_phase_since) >= loiter => {
+            // A class whose Return ends in a circle stays over home.
+            RtlPhase::Loiter
+                if self.profile.return_end == ReturnEnd::Land
+                    && t.duration_since(self.rtl_phase_since) >= loiter =>
+            {
                 Some(RtlPhase::Descend)
             }
             RtlPhase::Climb | RtlPhase::Loiter | RtlPhase::Descend => None,
@@ -76,6 +90,18 @@ impl Navigator {
             }
         }
         next
+    }
+
+    /// How far under the return height the climb counts as done, m:
+    /// half a metre for a class that holds a point, the profile's
+    /// vertical acceptance for one that climbs on a circle (PX4's
+    /// loiter-to-altitude).
+    fn climb_accept_m(&self) -> f32 {
+        if self.profile.can_hold_point {
+            0.5
+        } else {
+            self.profile.alt_accept_m
+        }
     }
 
     /// Home at the return height as a set point of `kind` (invalid

@@ -378,7 +378,7 @@ benched by the coordinator before the merge (DL303).
 FW1 first. FW2 needs FW1. FW3 needs FW2 (a plane build to run) and can
 run beside FW4 (other area). FW5 needs FW2 and FW4. FW6 needs FW3 and
 FW5. FW7 and FW8 need FW5. Navigation (Position, Return, Mission, Land,
-geofence) is its own ADR after FW8.
+geofence) is its own ADR after FW8: ADR-0060 (stages PN1..).
 
 **FW8 as built (2026-12-04, decision-log rows DL426 and
 DL427).** AltHold (`plane/althold.rs`) is section 4 item 4 and

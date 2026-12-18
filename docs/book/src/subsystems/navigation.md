@@ -3,7 +3,8 @@
 
 Module: `crates/core-autopilot/src/navigator/` (ADR-0056). The navigator
 decides **where the vehicle should be** in the automatic modes; the
-vehicle class (today the multirotor) decides how to get there. It is one
+vehicle class (the multirotor, and the plane since ADR-0060 PN1) decides
+how to get there. It is one
 for every vehicle class, as PX4's navigator is.
 
 Stage reached: **NV2, the triplet**. NV1 moved today's navigation code
@@ -14,7 +15,9 @@ is byte-equal before and after each. ADR-0057 NP4 added the Hold and
 Takeoff modes and the guided commands (`DO_REPOSITION`,
 `DO_CHANGE_ALTITUDE`): their points are the navigator's, set as the
 triplet's `current` like every other (`hold_at`, `takeoff_point`,
-`guided_point`).
+`guided_point`). ADR-0060 PN1 (ADR-0056 NV6) gave the plane its profile:
+the navigator's answers for a class that cannot stop (below) changed no
+multirotor behaviour.
 
 ## The triplet
 
@@ -65,17 +68,18 @@ which is `current` unless the class moved it.
 
 `NavProfile` (`core_types::nav`) is what differs between classes; the
 navigator reads it and never branches on the class. The multirotor's is
-`NAV_PROFILE` in `multirotor/navigation.rs`:
+`NAV_PROFILE` in `multirotor/navigation.rs`; the plane's is built from
+its parameters each step (`plane/nav.rs`, `profile`):
 
-| Field | Multirotor | Effect |
-|---|---|---|
-| `can_hold_point` | yes | it can stop and hover in place |
-| `lands_in_place` | yes | it lands vertically where it is |
-| `accept_radius_m` | 1 m (`core-mission`'s `DEFAULT_ACCEPT_RADIUS_M`) | a waypoint without its own radius is reached within it |
-| `alt_accept_m` | 1 m | a waypoint's height is reached within it |
-| `loiter_radius_min_m` | 0 | a Loiter holds the point |
-| `return_end` | `Land` | Return descends over home and lands |
-| `return_arrive_radius_m`, `return_arrive_speed_mps` | 1 m, 0.5 m/s (`RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS`) | Return has arrived over home |
+| Field | Multirotor | Plane | Effect |
+|---|---|---|---|
+| `can_hold_point` | yes | no | it can stop in place; a plane's Return climbs on a circle (done within `alt_accept_m` of the height), a held waypoint is a circle, a waypoint flown past is reached |
+| `lands_in_place` | yes | no | it lands vertically where it is |
+| `accept_radius_m` | 1 m (`core-mission`'s `DEFAULT_ACCEPT_RADIUS_M`) | `NAV_ACC_RAD`, or the guidance's switch distance if larger | a waypoint without its own radius is reached within it |
+| `alt_accept_m` | 1 m | `NAV_FW_ALT_RAD` | a waypoint's height is reached within it |
+| `loiter_radius_min_m` | 0 | `NAV_LOITER_RAD` | a Loiter holds the point, or circles it (negative: counter-clockwise); a circle is reached on its radius |
+| `return_end` | `Land` | `Loiter` | Return descends over home and lands, or circles over home at the return height |
+| `return_arrive_radius_m`, `return_arrive_speed_mps` | 1 m, 0.5 m/s (`RTL_ARRIVE_RADIUS_M`, `RTL_ARRIVE_SPEED_MPS`) | `NAV_ACC_RAD` + the circle's radius, any speed | Return has arrived over home |
 
 ## What it owns
 
@@ -190,9 +194,10 @@ navigator module, in the stage that first needs to change one.
   7b; today's direct return is the first), its phases in
   `navigator/rtl.rs`; the progress check measures per phase in
   `return_progress`.
-- **A new class profile**: a `NavProfile` const in the class's folder
-  (as `multirotor/navigation.rs`), given to `Navigator::new` for that
-  class; a number the navigator needs that differs between classes is a
+- **A new class profile**: a `NavProfile` in the class's folder (a
+  const as `multirotor/navigation.rs`, or built from parameters each
+  step as `plane/nav.rs`), given to `Navigator::new` or set as
+  `nav.profile` for that class; a number the navigator needs that differs between classes is a
   new profile field, never a branch on the class. The class decides how
   it reads the triplet (ADR-0056 section 5).
 - **A slower rate**: the navigator runs in the step today; moving it to a
