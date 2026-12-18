@@ -14,7 +14,9 @@ workspace = true
 
 [dependencies]
 core-types.workspace = true
-core-autopilot.workspace = true
+# A plane log's header names the plane vehicle (ADR-0052): a build
+# without the class refuses its tag and the whole log with it.
+core-autopilot = { workspace = true, features = ["plane"] }
 oxi-log = { workspace = true, features = ["alloc", "nn"] }
 
 [dev-dependencies]
