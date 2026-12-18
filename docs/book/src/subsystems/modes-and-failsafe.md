@@ -116,7 +116,9 @@ on all three axes.
 
 The operator's landing: `Command::Land` or `SetMode(Land)`, from the
 ground station (`DO_SET_MODE` 7, `NAV_LAND`), the mode switch (an
-`RC_MODEn` slot set to 7) or any other source.
+`RC_MODEn` slot set to 7) or any other source. A plane lands its own
+way (a descending circle, the flare; [the plane](plane.md), ADR-0060
+PN3); the rest of this section is the multirotor's.
 
 - **Entry** from any armed mode, a failsafe hold included
   (`enter_land`). Refused while disarmed (`NotArmed`), without attitude
@@ -797,7 +799,10 @@ on as any other (DL467). Under `BAT_EMERG_V` a cell for 2 s (the
 emergency level, PX4's `BAT_EMERGEN_THR`) it lands where it is whatever
 the critical action chose, Return included (`BAT_CRIT_ACT` 0 still only
 warns), once a flight; a pack that reached it is refused at arming until
-it is replaced (DL490). Details: [Battery monitoring](battery.md), ADR-0023.
+it is replaced (DL490). A plane with a position returns at the critical
+level whatever `BAT_CRIT_ACT` asks beyond a warning, and lands at the
+emergency level (ADR-0060 Q4). Details: [Battery monitoring](battery.md),
+ADR-0023.
 
 A geofence breach in the air forces the configured action (Return, else
 the SafetyOverride landing; or the landing directly with the action
@@ -913,6 +918,8 @@ estimate (F3, [Estimator](estimator.md#resets-and-the-setpoints)).
 
 `Autopilot::update_landed` decides whether the ground is holding the
 vehicle; the modes use it to idle the motors and start the disarm timer.
+A plane has its own detection (`plane/landed.rs`, [the plane](plane.md));
+the steps below are the multirotor's.
 
 1. **Suspicion:** a descent is wanted (negative climb setpoint, or the
    throttle stick at the bottom in Stabilize and Manual) and the vertical speed stays within 0.15 m/s

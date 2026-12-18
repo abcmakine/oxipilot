@@ -7,8 +7,8 @@ use super::*;
 
 impl Autopilot {
     /// The critical battery level in the air (ADR-0023): `BAT_CRIT_ACT` 1
-    /// lands where it is, 2 returns home (lands when Return is not
-    /// possible), 0 only warns. Once a flight. A landing already under way
+    /// lands where it is (a plane returns, ADR-0060 Q4), 2 returns home
+    /// (lands when Return is not possible), 0 only warns. Once a flight. A landing already under way
     /// (Land, the failsafe descent) is kept: it is the more severe action,
     /// as in PX4's failsafe order. Return is replaced by Land when the
     /// action is Land. On the ground nothing happens (arming is refused
@@ -37,7 +37,14 @@ impl Autopilot {
             return;
         }
         self.bat_forced = true;
-        if act == 2 && self.can_return(t) {
+        // A class that cannot land in place returns on the critical level
+        // whatever the action, when it can (ADR-0060 Q4: PX4's fixed-wing
+        // Return; the landing is the emergency level's).
+        #[cfg(feature = "plane")]
+        let returns = act == 2 || !self.nav.profile.lands_in_place;
+        #[cfg(not(feature = "plane"))]
+        let returns = act == 2;
+        if returns && self.can_return(t) {
             if self.mode != FlightMode::ReturnToLaunch {
                 self.enter_return(t, events);
             }

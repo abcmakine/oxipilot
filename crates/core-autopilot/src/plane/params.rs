@@ -137,6 +137,33 @@ oxi_params::group! {
 }
 
 oxi_params::group! {
+    /// Plane: take-off, landing, the landed detection and Return's
+    /// descent (ADR-0060 PN2, PN3): PX4's names and defaults.
+    pub struct FwLandParams in "Plane take-off and landing", class PLANE {
+        /// Plane: height above home of the Takeoff mode (PX4 MIS_TAKEOFF_ALT, its fixed-wing default)
+        pub tko_alt_m: f32 = 25.0 as "MIS_TAKEOFF_ALT", range 1.0..=200.0, unit "m";
+        /// Plane take-off: lowest pitch of the climb-out, and the pitch held in the hand before the throw (PX4 FW_TKO_PITCH_MIN)
+        pub tko_pitch_min_deg: f32 = 10.0 as "FW_TKO_PITCH_MIN", range -5.0..=45.0, unit "deg";
+        /// Plane landing: glide slope of the approach; its sink rate at FW_AIRSPD_TRIM in the descending circle (PX4 FW_LND_ANG)
+        pub lnd_ang_deg: f32 = 5.0 as "FW_LND_ANG", range 1.0..=15.0, unit "deg";
+        /// Plane landing: height above home the flare starts at, at least (PX4 FW_LND_FLALT)
+        pub flalt_m: f32 = 0.5 as "FW_LND_FLALT", range 0.0..=25.0, unit "m";
+        /// Plane landing: lowest pitch in the flare (PX4 FW_LND_FL_PMIN)
+        pub fl_pmin_deg: f32 = 2.5 as "FW_LND_FL_PMIN", range -5.0..=15.0, unit "deg";
+        /// Plane landing: highest pitch in the flare (PX4 FW_LND_FL_PMAX)
+        pub fl_pmax_deg: f32 = 15.0 as "FW_LND_FL_PMAX", range 0.0..=45.0, unit "deg";
+        /// Plane landing: sink rate the flare aims for; more sink raises the nose (PX4 FW_LND_FL_SINK)
+        pub fl_sink_mps: f32 = 0.25 as "FW_LND_FL_SINK", range 0.0..=2.0, unit "m/s";
+        /// Plane Return: height above home of its circle over home, when the return height is higher (PX4 RTL_DESCEND_ALT)
+        pub rtl_descend_alt_m: f32 = 30.0 as "RTL_DESCEND_ALT", range 2.0..=500.0, unit "m";
+        /// Plane landed detection: highest ground speed of a landed plane, 0.7 of it without an airspeed sensor (PX4 LNDFW_VEL_XY_MAX)
+        pub vel_xy_max_mps: f32 = 5.0 as "LNDFW_VEL_XY_MAX", range 0.5..=10.0, unit "m/s";
+        /// Plane landed detection: highest climb or sink rate of a landed plane (PX4 LNDFW_VEL_Z_MAX)
+        pub vel_z_max_mps: f32 = 1.0 as "LNDFW_VEL_Z_MAX", range 0.1..=20.0, unit "m/s";
+    }
+}
+
+oxi_params::group! {
     /// The vehicle class, in a build that carries more than one (DL71,
     /// ADR-0052 section 2 item 6).
     pub struct ClassParams in "Vehicle class" {

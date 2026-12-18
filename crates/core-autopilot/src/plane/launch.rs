@@ -11,7 +11,9 @@
 //!
 //! Whether the detection is on is read at arming, not in flight: a plane
 //! that was flying when the parameter was set does not lose its motor.
-//! Once released the motor stays free until the plane is disarmed.
+//! Once released the motor stays free until the plane is disarmed, or
+//! until a take-off is started on the ground: a take-off waits for the
+//! throw whatever the parameter says (ADR-0060 PN2, [`Launch::wait`]).
 
 use core_types::Timestamp;
 
@@ -57,6 +59,14 @@ impl Launch {
     /// The plane was disarmed: the next arming reads the parameter again.
     pub(crate) fn reset(&mut self) {
         self.phase = Phase::Disarmed;
+    }
+
+    /// A take-off starts on the ground: the motor waits for the throw from
+    /// now, detection on or off (ADR-0060 PN2). Waiting already: no change.
+    pub(crate) fn wait(&mut self) {
+        if !self.waiting() {
+            self.phase = Phase::Waiting(None);
+        }
     }
 
     /// One armed step at `t` with the forward specific force
@@ -164,6 +174,30 @@ mod tests {
         assert!(l.update(ms(0), 0.0, &FwLaunchParams::default()));
         // Turned on while flying: the motor stays free.
         assert!(l.update(ms(1), 0.0, &on()));
+    }
+
+    #[test]
+    fn a_take_off_waits_for_the_throw_with_detection_off() {
+        let p = FwLaunchParams::default();
+        let mut l = Launch::new();
+        assert!(l.update(ms(0), 0.0, &p));
+        l.wait();
+        assert!(l.waiting());
+        assert!(!l.update(ms(1), 0.0, &p));
+        // The throw (the parameters' threshold and time) frees it.
+        let mut freed = None;
+        for k in 10..200 {
+            if l.update(ms(k), 50.0, &p) && freed.is_none() {
+                freed = Some(k);
+            }
+        }
+        assert_eq!(freed, Some(60));
+        // Waiting already: a second call does not restart the count.
+        let mut l = Launch::new();
+        l.wait();
+        let _ = l.update(ms(0), 50.0, &p);
+        l.wait();
+        assert!(l.update(ms(50), 50.0, &p));
     }
 
     #[test]

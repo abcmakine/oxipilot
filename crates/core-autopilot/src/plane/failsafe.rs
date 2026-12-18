@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The plane's failsafe without navigation (ADR-0052 section 6 items 3
 //! to 5, stage FW5): what the plane flies in a mode the pilot does not
-//! fly (the failsafe, Return, Land, Mission).
+//! fly (the failsafe, Return, Land, Mission) when it has no position to
+//! navigate with.
 //!
 //! - **Hold** (the shared failsafe's `FS_HOLD_T`, waiting for the link):
 //!   wings level, pitch level, the motor at `FW_THR_TRIM`.
@@ -12,8 +13,12 @@
 //!   failsafe's descent) goes straight to it: no motor.
 //!
 //! The shared supervision decides the mode; this decides the plane's
-//! setpoints in it. Return, Mission and Land have no navigation for a
-//! plane yet, so they fly the same circle, on the same timer: the shared
+//! setpoints in it. With a position the plane navigates instead
+//! (ADR-0060): RC loss goes to Return (after the failsafe's hold, a circle
+//! where the link was lost), Return circles over home down to
+//! `RTL_DESCEND_ALT`, Land lands with the motor (PN3), and the battery's
+//! critical level returns, its emergency level lands (Q4). Without one,
+//! Return, Mission and Land fly this circle on the same timer: the shared
 //! Return's progress check turns a circling Return into Land after a few
 //! seconds (it never comes nearer home), and that must not cut the
 //! powered circle short.

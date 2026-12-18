@@ -59,7 +59,8 @@ impl Autopilot {
         self.enter_guided(t, FlightMode::Hold, events);
     }
 
-    /// `SetMode(Takeoff)`: climb in place to `TKO_ALT_MAX` above home
+    /// `SetMode(Takeoff)`: climb in place to `TKO_ALT_MAX` (a plane's
+    /// `MIS_TAKEOFF_ALT`, [`Self::takeoff_alt_m`]) above home
     /// (under the fence ceiling; already higher: the present height),
     /// then Hold there. From the ground or in the air.
     pub(crate) fn enter_takeoff(&mut self, t: Timestamp, events: &mut EventQueue) {
@@ -73,9 +74,19 @@ impl Autopilot {
             return;
         }
         let st = self.estimator.state(t);
-        let above_home =
-            (st.altitude_m() - self.nav.home_alt_m).max(self.params.landing.takeoff_alt_max_m);
+        let above_home = (st.altitude_m() - self.nav.home_alt_m).max(self.takeoff_alt_m());
         self.climb_in_place(t, above_home, events);
+    }
+
+    /// The take-off height above home when none is given: `TKO_ALT_MAX`,
+    /// a plane's `MIS_TAKEOFF_ALT` (ADR-0060 PN2; PX4's fixed-wing
+    /// default, far above a multirotor's).
+    pub(crate) fn takeoff_alt_m(&self) -> f32 {
+        #[cfg(feature = "plane")]
+        if self.is_plane() {
+            return self.params.fw_lnd.tko_alt_m;
+        }
+        self.params.landing.takeoff_alt_max_m
     }
 
     /// Why a take-off that holds the horizontal position (the Takeoff

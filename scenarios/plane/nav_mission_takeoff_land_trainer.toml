@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# ADR-0060 PN2, PN3: a whole mission on the trainer, from the hand to the
+# ground. Armed in the hand, the mission starts with a take-off item to
+# 30 m; the motor waits for the throw (north, at 22 s), the climb-out
+# holds the heading at the throw, then the legs at 40 m: 400 m north,
+# 300 m east, back south. The Land item lands straight ahead on the
+# course flown (south): a level leg until the FW_LND_ANG glide slope
+# (5 deg) meets it, down the slope, the flare at FW_LND_FLALT (or
+# FW_LND_FL_TIME of sink), the motor off; landed (LNDFW_*), it disarms.
+[scenario]
+name = "nav_mission_takeoff_land_trainer"
+description = "Trainer: a mission takes off from the hand, flies its legs and lands straight ahead on its Land item, then disarms"
+vehicle = "plane"
+duration_s = 150.0
+seed = 612
+initial_alt_m = 1.8
+
+[scenario.geofence]
+radius_m = 5000.0
+ceiling_m = 500.0
+action = "warn"
+
+[[events]]
+t_s = 0.0
+kind = "rc"
+sticks = [1500, 1500, 1000, 1500]
+
+[[events]]
+t_s = 20.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 1.0
+kind = "mission"
+items = [
+  { item = "takeoff", alt_m = 30.0 },
+  { item = "waypoint", north_m = 400.0, east_m = 0.0, alt_m = 40.0 },
+  { item = "waypoint", north_m = 400.0, east_m = 300.0, alt_m = 40.0 },
+  { item = "waypoint", north_m = 0.0, east_m = 300.0, alt_m = 40.0 },
+  { item = "land" },
+]
+
+[[events]]
+t_s = 20.3
+kind = "command"
+command = "mission_start"
+
+[[events]]
+t_s = 22.0
+kind = "launch"
+speed_mps = 11.0
+
+[[assert]]
+check = "events"
+event = "MissionAccepted"
+min = 1
+
+[[assert]]
+check = "mode"
+equals = "Mission"
+from_s = 20.4
+to_s = 100.0
+
+[[assert]]
+check = "max_motor_cmd"
+max = 0.0
+from_s = 20.4
+to_s = 21.9
+
+[[assert]]
+check = "max_cross_track_m"
+line_ne_m = [0.0, 0.0, 500.0, 0.0]
+max = 5.0
+from_s = 22.0
+to_s = 28.0
+
+[[assert]]
+check = "max_alpha_deg"
+max = 9.0
+from_s = 22.3
+
+[[assert]]
+check = "max_alt_m"
+max = 50.0
+
+# The Land item begins at the last waypoint (about 95 s): straight on
+# south, down the slope, the flare (from the home height, 1.8 m above the
+# ground in the hand: the float is long), the touchdown about 650 m from
+# home, then the disarm.
+[[assert]]
+check = "max_cross_track_m"
+line_ne_m = [0.0, 300.0, -600.0, 300.0]
+max = 5.0
+from_s = 100.0
+to_s = 125.0
+
+[[assert]]
+check = "touchdown_time_s"
+min = 110.0
+max = 140.0
+from_s = 22.5
+
+[[assert]]
+check = "touchdown_speed_mps"
+max = 2.0
+from_s = 22.5
+
+[[assert]]
+check = "touchdown_home_dist_m"
+max = 700.0
+from_s = 22.5
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 131.0

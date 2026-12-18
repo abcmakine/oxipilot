@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# ADR-0052 FW5 (section 6 item 4): a critical battery. The trainer climbs
-# in Stabilize (70 % throttle, 10 deg up) on a 4-cell 1 Ah pack at half
-# charge; at about 35 s and 57 m the voltage under load falls to
-# BAT_CRIT_V (3.3 V a cell). The battery
-# failsafe (BAT_CRIT_ACT 1, Land) gives the plane its descending circle at
-# once: the motor stops whatever the throttle stick says, it banks to
-# FW_FS_BANK and glides down circling at FW_FS_PITCH until it lands.
+# ADR-0060 Q4 (PN3): the battery levels of a plane with a position. The
+# trainer climbs in Stabilize (70 % throttle, 10 deg up) on a 4-cell 1 Ah
+# pack at half charge; at about 35 s and 57 m the voltage under load falls
+# to BAT_CRIT_V (3.3 V a cell). BAT_CRIT_ACT is 1 (Land) but a plane
+# cannot land in place, so the critical level returns (PX4's fixed-wing
+# Return); at about 66 s the voltage reaches BAT_EMERG_V and the plane
+# lands where it is: Land's descending circle with the motor, the flare,
+# the landed detection, the disarm. (Without a position the critical
+# level glides at once, as before: the plane host tests.)
 
 [scenario]
 name = "plane_battery_descent_trainer"
-description = "Trainer: a critical battery stops the motor and glides it down circling"
+description = "Trainer: a critical battery returns, an emergency one lands with the motor, flares and disarms"
 vehicle = "plane"
-duration_s = 100.0
+duration_s = 160.0
 seed = 514
 initial_alt_m = 1.8
 battery = { cells = 4, charge = 0.5, capacity_ah = 1.0 }
@@ -66,25 +68,22 @@ to_s = 34.0
 
 [[assert]]
 check = "mode"
-equals = "Land"
+equals = "ReturnToLaunch"
 from_s = 34.8
+to_s = 65.0
 
+[[assert]]
+check = "mode"
+equals = "Land"
+from_s = 66.5
+to_s = 113.0
+
+# Land's circle with the motor, at NAV_LOITER_RAD (80 m).
 [[assert]]
 check = "max_motor_cmd"
-max = 0.0
-from_s = 34.8
-
-[[assert]]
-check = "max_roll_deg"
-max = 20.0
-from_s = 40.0
-to_s = 65.0
-
-[[assert]]
-check = "min_roll_deg"
-min = 10.0
-from_s = 40.0
-to_s = 65.0
+min = 0.2
+from_s = 66.5
+to_s = 100.0
 
 [[assert]]
 check = "max_alpha_deg"
@@ -93,10 +92,15 @@ from_s = 6.3
 
 [[assert]]
 check = "touchdown_time_s"
-min = 60.0
-from_s = 34.8
+min = 100.0
+from_s = 66.5
 
 [[assert]]
 check = "touchdown_speed_mps"
-max = 5.0
-from_s = 34.8
+max = 2.0
+from_s = 66.5
+
+[[assert]]
+check = "mode"
+equals = "Disarmed"
+from_s = 125.0
