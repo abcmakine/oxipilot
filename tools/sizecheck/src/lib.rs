@@ -8,7 +8,7 @@
 //! of `.data` and `.oxi_cpu_data`; static RAM is `.data`, `.bss` and
 //! `.uninit` (the stack is not counted: it takes what the link leaves).
 //! The CPU-only statics the link puts in a region of their own
-//! (`.oxi_cpu_data`, `.oxi_cpu_bss`: the F405's CCM RAM, DL401, DL-new)
+//! (`.oxi_cpu_data`, `.oxi_cpu_bss`: the F405's CCM RAM, DL401, DL499)
 //! are counted apart; the linker refuses an image whose region overflows. These are the sums the
 //! gates computed with `llvm-size -A` and awk before this tool.
 

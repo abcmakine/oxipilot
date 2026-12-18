@@ -58,7 +58,7 @@ core::arch::global_asm!(
     "subs r3, #1",
     "bne 1b",
     // The CPU-only statics with an initial value (the MCU table's
-    // CPU-only region, DL-new: the F405's CCM RAM) copied from their
+    // CPU-only region, DL499: the F405's CCM RAM) copied from their
     // image in flash, as cortex-m-rt does `.data` right after this
     // returns. All three bounds are word aligned (build.rs); on a chip
     // without such a region the two ends are equal: nothing copied.

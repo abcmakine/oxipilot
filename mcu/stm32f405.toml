@@ -441,7 +441,7 @@ length = 0x10000
 dma = []
 # CPU-only (ADR-0058 RC1): the build places the firmware's CPU-only statics
 # here (the log's frame and stream rings, DL401; the log's step queue and
-# the plans' storage, DL-new); the generated memory.x adds this region, the
+# the plans' storage, DL499); the generated memory.x adds this region, the
 # start-up copies or zeroes it. Its clock (RCC_AHB1ENR.CCMDATARAMEN)
 # is on at reset and OxiBoot leaves it on.
 offers = ["cpu_only"]

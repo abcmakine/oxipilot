@@ -141,7 +141,7 @@ boot; with the two rings in CCM it is about 43 KB (GEPRC F405, 2026-12-03).
 
 A CPU-only static whose initial value is not all zero (an enum
 placeholder, an `Option` whose `None` is a niche) takes the input section
-`.data.oxi_cpu.*` instead (DL-new): a second output section,
+`.data.oxi_cpu.*` instead (DL499): a second output section,
 `.oxi_cpu_data`, in the same region, loaded from FLASH right after
 `.data`'s image; `__pre_init` copies it from `__sioxi_cpu_data` to
 `__soxi_cpu_data..__eoxi_cpu_data` before it zeroes `.oxi_cpu_bss`. Today

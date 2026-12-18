@@ -561,4 +561,4 @@ marked "not used" was not used on `main` when the log was split
 | DL496 | 2026-12-18 | Worker | A plane fixture board (`example-wing`) in the gates' board set; the STM32 firmware reports its stack high-water mark (painted stack, bounded scan in an I/O task) |
 | DL497 | 2026-12-18 | Worker | Plane navigation (ADR-0060 PN1): NPFG-shaped guidance on the ground velocity, Hold/Mission/Return as circles and legs through the navigator profile, RC loss with a position to Return |
 | DL498 | 2026-12-18 | Worker | `logdec` and `replay` are built with the plane class, so a plane log decodes and replays (it was refused as "a header does not decode") |
-| DL-new | 2026-12-18 | Worker | CPU-only statics with an initial value (`.data.oxi_cpu.*`) go to the CPU-only region, copied at start-up; the F405 log step queue and plans storage move to CCM (+28.6 KB stack) |
+| DL499 | 2026-12-18 | Worker | CPU-only statics with an initial value (`.data.oxi_cpu.*`) go to the CPU-only region, copied at start-up; the F405 log step queue and plans storage move to CCM (+28.6 KB stack) |

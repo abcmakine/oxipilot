@@ -87,7 +87,7 @@ pub(super) fn generated_memory_x(
 /// `memory.x`: its line in the MEMORY block, and two output sections
 /// there that take the CPU-only statics: `.oxi_cpu_data` the ones with an
 /// initial value (input sections `.data.oxi_cpu.*`, `src/log/feed.rs`,
-/// `src/plans.rs`; DL-new), loaded from FLASH right after `.data`'s
+/// `src/plans.rs`; DL499), loaded from FLASH right after `.data`'s
 /// image, and `.oxi_cpu_bss` the all-zero ones (`.bss.oxi_cpu.*`,
 /// `src/log/ring.rs`). They are inserted before cortex-m-rt's `.bss`, so
 /// their patterns are matched before `.data.*` and `.bss.*`; cortex-m-rt
