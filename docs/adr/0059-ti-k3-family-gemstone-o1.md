@@ -34,7 +34,7 @@ the flight computer.
 
 The Embassy HAL for the K3 R5F is a separate project, `embassy-k3`:
 - Repository: `abcmakine/embassy-k3`, branch `embassy-conventions`.
-- Licence: MIT OR Apache-2.0.
+- Licence: Apache-2.0 (MIT OR Apache-2.0 until 2026-12-21, DL503).
 - It is written by its own session and kept to the quality the Embassy
   community would take. Nothing specific to oxipilot goes into it.
 - A problem in the HAL or in the board's Linux side goes to that project;
@@ -153,7 +153,7 @@ The Gemstone O1 differs from our STM32 boards in these ways:
 5. **The dependency on `embassy-k3`.**
    - It is a git dependency pinned to a revision at or after `20db920`,
      until it is published on crates.io.
-   - Its licence (MIT OR Apache-2.0) is allowed by `docs/licensing.md`.
+   - Its licence (Apache-2.0 since 2026-12-21, DL503) is allowed by `docs/licensing.md`.
    - **Rule:** an STM32 build must not need access to the `embassy-k3`
      repository, which is private today.
    - Cargo resolves optional dependencies into the lock file. Stage K1
